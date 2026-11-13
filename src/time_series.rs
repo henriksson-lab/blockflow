@@ -11,8 +11,8 @@
 //!
 //! | piece | what it is |
 //! |---|---|
-//! | [`TimeSeriesImage`] | a `t[,c][,z],y,x` multiscale image: axes, levels, spacing, timeline, one frame as an [`AttachedImage`] |
-//! | [`LabelStack`] | a `t[,z],y,x` `uint64` label pyramid under construction: one plane per frame, a stored time chunk of one |
+//! | [`crate::time_series::TimeSeriesImage`] | a `t[,c][,z],y,x` multiscale image: axes, levels, spacing, timeline, one frame as an [`AttachedImage`] |
+//! | [`crate::time_series::LabelStack`] | a `t[,z],y,x` `uint64` label pyramid under construction: one plane per frame, a stored time chunk of one |
 //!
 //! # Why a time chunk of one
 //!

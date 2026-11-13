@@ -1,0 +1,4147 @@
+{
+  "cpu_model": "Intel(R) Xeon(R) Gold 6138 CPU @ 2.00GHz",
+  "matched_parameters": {
+    "floor": 0.01,
+    "offset": 0.0,
+    "sensitivity_cutoff": 0.01,
+    "initialization": "flat, preserving each implementation definition",
+    "boundary": "expanded latent domain with normalized missing observations",
+    "precision": "f32"
+  },
+  "numerical_differences": [
+    "C flat value uses observed sum / expanded voxel count; Blockflow uses observation mean",
+    "C SHB and Blockflow use different iteration/extrapolation indexing",
+    "C extrapolation is floored at background; Blockflow clamps extrapolation at zero",
+    "C RL uses 1e-6 ratios outside observations; Blockflow uses zero"
+  ],
+  "recorded_date": "2026-11-13",
+  "shape": [
+    56,
+    90,
+    120
+  ],
+  "psf_shape": [
+    5,
+    7,
+    9
+  ],
+  "method": "shb",
+  "requested_threads": 4,
+  "repeats": 3,
+  "counts": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    8,
+    12,
+    16,
+    20,
+    24
+  ],
+  "original_revision": "76c7bbe1d0713a9ed330740dd2052afd3b84741d",
+  "original_tracked_diff": "",
+  "compiler": "cc (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "host_platform": "Linux-6.8.0-58-generic-x86_64-with-glibc2.35",
+  "build_options": [
+    "Release",
+    "ENABLE_GPU=OFF",
+    "ENABLE_NATIVE_OPTIMIZATION=ON",
+    "FFTW_MEASURE",
+    "LTO as enabled by upstream CMake"
+  ],
+  "link_command": [
+    "/usr/bin/cc",
+    "-march=native",
+    "-mtune=native",
+    "-O3",
+    "-DNDEBUG",
+    "-flto=auto",
+    "-fno-fat-lto-objects",
+    "/tmp/blockflow-original-shb-4/reference.o",
+    "CMakeFiles/dw.dir/src/dw.c.o",
+    "CMakeFiles/dw.dir/src/dw_background.c.o",
+    "CMakeFiles/dw.dir/src/dw_dots.c.o",
+    "CMakeFiles/dw.dir/src/dw_imshift.c.o",
+    "CMakeFiles/dw.dir/src/dw_maxproj.c.o",
+    "CMakeFiles/dw.dir/src/dw_psf.c.o",
+    "CMakeFiles/dw.dir/src/dw_psf_sted.c.o",
+    "CMakeFiles/dw.dir/src/dw_tiff_merge.c.o",
+    "CMakeFiles/dw.dir/src/dw_png.c.o",
+    "CMakeFiles/dw.dir/src/dw_util.c.o",
+    "CMakeFiles/dw.dir/src/dw_nuclei.c.o",
+    "CMakeFiles/dw.dir/src/dw_align_dots.c.o",
+    "CMakeFiles/dw.dir/src/fim.c.o",
+    "CMakeFiles/dw.dir/src/fim_tiff.c.o",
+    "CMakeFiles/dw.dir/src/ftab.c.o",
+    "CMakeFiles/dw.dir/src/method_identity.c.o",
+    "CMakeFiles/dw.dir/src/method_rl.c.o",
+    "CMakeFiles/dw.dir/src/method_shb.c.o",
+    "CMakeFiles/dw.dir/src/tiling.c.o",
+    "CMakeFiles/dw.dir/src/fft.c.o",
+    "CMakeFiles/dw.dir/src/gmlfit.c.o",
+    "CMakeFiles/dw.dir/src/sparse_preprocess.c.o",
+    "CMakeFiles/dw.dir/src/sparse_preprocess_cli.c.o",
+    "CMakeFiles/dw.dir/src/quickselect.c.o",
+    "CMakeFiles/dw.dir/src/npio.c.o",
+    "CMakeFiles/dw.dir/src/qalign.c.o",
+    "-o",
+    "/tmp/blockflow-original-shb-4/original-deconwolf-reference",
+    "-L/tmp/blockflow-deconwolf-c/src/kdtree",
+    "-L/tmp/blockflow-deconwolf-c/src/trafo",
+    "-Wl,-rpath,/tmp/blockflow-deconwolf-c/src/kdtree:/tmp/blockflow-deconwolf-c/src/trafo:/tmp/blockflow-deconwolf-c-release/src/kdtree:/tmp/blockflow-deconwolf-c-release/src/trafo:",
+    "src/kdtree/libkdtree.so",
+    "src/trafo/libtrafo.so",
+    "-lm",
+    "/usr/lib/x86_64-linux-gnu/libtiff.so",
+    "/usr/lib/x86_64-linux-gnu/libgsl.so",
+    "/usr/lib/x86_64-linux-gnu/libgslcblas.so",
+    "/usr/lib/x86_64-linux-gnu/libpng.so",
+    "/usr/lib/x86_64-linux-gnu/libfftw3.so",
+    "/usr/lib/x86_64-linux-gnu/libfftw3f.so",
+    "/usr/lib/x86_64-linux-gnu/libfftw3f_omp.so",
+    "/usr/lib/gcc/x86_64-linux-gnu/11/libgomp.so",
+    "/usr/lib/x86_64-linux-gnu/libpthread.a",
+    "/usr/lib/x86_64-linux-gnu/libz.so",
+    "-Wl,--wrap=dw_ensuredir",
+    "-Wl,--wrap=fftwf_import_wisdom_from_filename",
+    "-Wl,--wrap=fftwf_export_wisdom_to_filename"
+  ],
+  "warmups": [
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.10609981,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7595647056,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032817124,
+        "forward_seconds": 0.044423097,
+        "adjoint_seconds": 0.022696485
+      },
+      "process_seconds": 0.141801972175017
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.060427509,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7608982824,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012703353,
+        "forward_seconds": 0.022817815,
+        "adjoint_seconds": 0.013119594
+      },
+      "process_seconds": 0.09043672191910446
+    },
+    {
+      "seconds": 1.21293725,
+      "iterations": 1,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "process_seconds": 1.2308150329627097
+    }
+  ],
+  "curves": {
+    "blockflow-whole": [
+      {
+        "iterations": 1,
+        "seconds": 0.110606845,
+        "mse_to_truth": 2.1878641371901386,
+        "peak_rss_kib": 43520
+      },
+      {
+        "iterations": 2,
+        "seconds": 0.173090454,
+        "mse_to_truth": 0.8216361974023635,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 3,
+        "seconds": 0.251123312,
+        "mse_to_truth": 0.4800839343209841,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 4,
+        "seconds": 0.265419611,
+        "mse_to_truth": 0.4829564307033296,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 5,
+        "seconds": 0.317449176,
+        "mse_to_truth": 0.6209638183469782,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 8,
+        "seconds": 0.45678543,
+        "mse_to_truth": 1.3643132590535754,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 12,
+        "seconds": 0.657869167,
+        "mse_to_truth": 2.865937745009588,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 16,
+        "seconds": 0.856785427,
+        "mse_to_truth": 4.925967273279774,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 20,
+        "seconds": 1.084200464,
+        "mse_to_truth": 7.549142874041228,
+        "peak_rss_kib": 46400
+      },
+      {
+        "iterations": 24,
+        "seconds": 1.249015813,
+        "mse_to_truth": 10.72547134324379,
+        "peak_rss_kib": 46400
+      }
+    ],
+    "blockflow-tiled": [
+      {
+        "iterations": 1,
+        "seconds": 0.061439869,
+        "mse_to_truth": 2.1878636555516877,
+        "peak_rss_kib": 30400
+      },
+      {
+        "iterations": 2,
+        "seconds": 0.083643896,
+        "mse_to_truth": 0.8216362206596418,
+        "peak_rss_kib": 31680
+      },
+      {
+        "iterations": 3,
+        "seconds": 0.108597726,
+        "mse_to_truth": 0.48008393019538836,
+        "peak_rss_kib": 31680
+      },
+      {
+        "iterations": 4,
+        "seconds": 0.121061722,
+        "mse_to_truth": 0.4829564006395137,
+        "peak_rss_kib": 32320
+      },
+      {
+        "iterations": 5,
+        "seconds": 0.143936182,
+        "mse_to_truth": 0.6209638699981116,
+        "peak_rss_kib": 32000
+      },
+      {
+        "iterations": 8,
+        "seconds": 0.193505434,
+        "mse_to_truth": 1.3643131878235677,
+        "peak_rss_kib": 32000
+      },
+      {
+        "iterations": 12,
+        "seconds": 0.283898588,
+        "mse_to_truth": 2.865937978993884,
+        "peak_rss_kib": 32320
+      },
+      {
+        "iterations": 16,
+        "seconds": 0.40644164,
+        "mse_to_truth": 4.925966558958765,
+        "peak_rss_kib": 32000
+      },
+      {
+        "iterations": 20,
+        "seconds": 0.441511894,
+        "mse_to_truth": 7.549143118976721,
+        "peak_rss_kib": 32000
+      },
+      {
+        "iterations": 24,
+        "seconds": 0.501007818,
+        "mse_to_truth": 10.725470188630704,
+        "peak_rss_kib": 32000
+      }
+    ],
+    "deconwolf-c": [
+      {
+        "iterations": 1,
+        "seconds": 0.050266682,
+        "mse_to_truth": 8.910862445432416,
+        "peak_rss_kib": 27792
+      },
+      {
+        "iterations": 2,
+        "seconds": 0.059625928,
+        "mse_to_truth": 2.1878636176324204,
+        "peak_rss_kib": 30676
+      },
+      {
+        "iterations": 3,
+        "seconds": 0.067888203,
+        "mse_to_truth": 0.8198786319123698,
+        "peak_rss_kib": 33556
+      },
+      {
+        "iterations": 4,
+        "seconds": 0.074422741,
+        "mse_to_truth": 0.4566508469150633,
+        "peak_rss_kib": 33240
+      },
+      {
+        "iterations": 5,
+        "seconds": 0.085897316,
+        "mse_to_truth": 0.4221076614458264,
+        "peak_rss_kib": 33556
+      },
+      {
+        "iterations": 8,
+        "seconds": 0.109947776,
+        "mse_to_truth": 0.9065682956300323,
+        "peak_rss_kib": 33560
+      },
+      {
+        "iterations": 12,
+        "seconds": 0.144437938,
+        "mse_to_truth": 2.137504897410829,
+        "peak_rss_kib": 33560
+      },
+      {
+        "iterations": 16,
+        "seconds": 0.188967967,
+        "mse_to_truth": 3.9242079650313966,
+        "peak_rss_kib": 33560
+      },
+      {
+        "iterations": 20,
+        "seconds": 0.212337494,
+        "mse_to_truth": 6.2750491145403995,
+        "peak_rss_kib": 33556
+      },
+      {
+        "iterations": 24,
+        "seconds": 0.241170273,
+        "mse_to_truth": 9.188471245572373,
+        "peak_rss_kib": 33460
+      }
+    ]
+  },
+  "equal_quality_target_mse": 0.48488477366419397,
+  "quality_slack": 0.01,
+  "equal_quality": {
+    "blockflow-whole": {
+      "iterations": 3,
+      "seconds": 0.251123312,
+      "mse_to_truth": 0.4800839343209841,
+      "peak_rss_kib": 46400
+    },
+    "blockflow-tiled": {
+      "iterations": 3,
+      "seconds": 0.108597726,
+      "mse_to_truth": 0.48008393019538836,
+      "peak_rss_kib": 31680
+    },
+    "deconwolf-c": {
+      "iterations": 4,
+      "seconds": 0.074422741,
+      "mse_to_truth": 0.4566508469150633,
+      "peak_rss_kib": 33240
+    }
+  },
+  "original_over_blockflow_equal_quality_speedups": {
+    "blockflow-whole": 0.296359347952531,
+    "blockflow-tiled": 0.6853066241921124
+  },
+  "incremental_seconds_per_requested_iteration": {
+    "blockflow-whole": 0.04949604208695652,
+    "blockflow-tiled": 0.01911164995652174,
+    "deconwolf-c": 0.008300156130434782
+  },
+  "observed_input_mse": 5.10788387262957,
+  "scope": "Native unmodified C solver objects versus Blockflow resident solver; setup included, fixture/result I/O excluded; FFTW_MEASURE wisdom primed before repeated runs. Cache I/O alone is redirected. Whole Blockflow uses one active worker; tiled mode uses up to requested workers. CPU only, not OpenCL/GPU.",
+  "records": [
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.116013269,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7595647056,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032917712,
+        "forward_seconds": 0.048163713,
+        "adjoint_seconds": 0.023962164
+      },
+      "iterations": 1,
+      "repeat": 0,
+      "peak_rss_kib": 43520,
+      "mse_to_truth": 2.1878641371901386
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.061439869,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7608982824,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.014419764,
+        "forward_seconds": 0.022548837,
+        "adjoint_seconds": 0.013710501
+      },
+      "iterations": 1,
+      "repeat": 0,
+      "peak_rss_kib": 29760,
+      "mse_to_truth": 2.1878636555516877
+    },
+    {
+      "seconds": 0.050266682,
+      "iterations": 1,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 27792,
+      "mse_to_truth": 8.910862445432416
+    },
+    {
+      "seconds": 0.046320087,
+      "iterations": 1,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 27800,
+      "mse_to_truth": 8.910862445432416
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.0618037,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7608982824,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012313459,
+        "forward_seconds": 0.024355186,
+        "adjoint_seconds": 0.015676465
+      },
+      "iterations": 1,
+      "repeat": 1,
+      "peak_rss_kib": 30400,
+      "mse_to_truth": 2.1878636555516877
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.110475092,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7595647056,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033174385,
+        "forward_seconds": 0.043105955,
+        "adjoint_seconds": 0.02357532
+      },
+      "iterations": 1,
+      "repeat": 1,
+      "peak_rss_kib": 43520,
+      "mse_to_truth": 2.1878641371901386
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.110606845,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7595647056,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033024359,
+        "forward_seconds": 0.042743411,
+        "adjoint_seconds": 0.022689466
+      },
+      "iterations": 1,
+      "repeat": 2,
+      "peak_rss_kib": 43520,
+      "mse_to_truth": 2.1878641371901386
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.060574881,
+      "report": {
+        "iterations": 1,
+        "converged": false,
+        "poisson_divergence": 423552.7608982824,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013698543,
+        "forward_seconds": 0.024499343,
+        "adjoint_seconds": 0.014743927
+      },
+      "iterations": 1,
+      "repeat": 2,
+      "peak_rss_kib": 30400,
+      "mse_to_truth": 2.1878636555516877
+    },
+    {
+      "seconds": 0.054377354,
+      "iterations": 1,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 27792,
+      "mse_to_truth": 8.910862445432416
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.179423162,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 321892.79344084,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.037414506,
+        "forward_seconds": 0.077152469,
+        "adjoint_seconds": 0.052307706999999995
+      },
+      "iterations": 2,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.8216361974023635
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.082413612,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 321892.79528913286,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013522145,
+        "forward_seconds": 0.033480051999999996,
+        "adjoint_seconds": 0.022777644
+      },
+      "iterations": 2,
+      "repeat": 0,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 0.8216362206596418
+    },
+    {
+      "seconds": 0.059625928,
+      "iterations": 2,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 30280,
+      "mse_to_truth": 2.1878636176324204
+    },
+    {
+      "seconds": 0.055478392,
+      "iterations": 2,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 30676,
+      "mse_to_truth": 2.1878636176324204
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.083643896,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 321892.79528913286,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013307028,
+        "forward_seconds": 0.033449817,
+        "adjoint_seconds": 0.024174110999999998
+      },
+      "iterations": 2,
+      "repeat": 1,
+      "peak_rss_kib": 31360,
+      "mse_to_truth": 0.8216362206596418
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.173090454,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 321892.79344084,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.034764441,
+        "forward_seconds": 0.074321532,
+        "adjoint_seconds": 0.052465882
+      },
+      "iterations": 2,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.8216361974023635
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.163145515,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 321892.79344084,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032631628,
+        "forward_seconds": 0.072999412,
+        "adjoint_seconds": 0.046382013
+      },
+      "iterations": 2,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.8216361974023635
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.091336501,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 321892.79528913286,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013888364,
+        "forward_seconds": 0.034179452,
+        "adjoint_seconds": 0.031351873
+      },
+      "iterations": 2,
+      "repeat": 2,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 0.8216362206596418
+    },
+    {
+      "seconds": 0.060681879,
+      "iterations": 2,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 30676,
+      "mse_to_truth": 2.1878636176324204
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.21953443,
+      "report": {
+        "iterations": 3,
+        "converged": false,
+        "poisson_divergence": 314001.9965295704,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.034318395,
+        "forward_seconds": 0.10199213900000001,
+        "adjoint_seconds": 0.072493812
+      },
+      "iterations": 3,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.4800839343209841
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.108597726,
+      "report": {
+        "iterations": 3,
+        "converged": false,
+        "poisson_divergence": 314001.9969105051,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012617865,
+        "forward_seconds": 0.048891021,
+        "adjoint_seconds": 0.034908673
+      },
+      "iterations": 3,
+      "repeat": 0,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 0.48008393019538836
+    },
+    {
+      "seconds": 0.06626028,
+      "iterations": 3,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 0.8198786319123698
+    },
+    {
+      "seconds": 0.067888203,
+      "iterations": 3,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33236,
+      "mse_to_truth": 0.8198786319123698
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.134188585,
+      "report": {
+        "iterations": 3,
+        "converged": false,
+        "poisson_divergence": 314001.9969105051,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013744814,
+        "forward_seconds": 0.048858443,
+        "adjoint_seconds": 0.059067519
+      },
+      "iterations": 3,
+      "repeat": 1,
+      "peak_rss_kib": 31360,
+      "mse_to_truth": 0.48008393019538836
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.255834325,
+      "report": {
+        "iterations": 3,
+        "converged": false,
+        "poisson_divergence": 314001.9965295704,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.03782462,
+        "forward_seconds": 0.120609604,
+        "adjoint_seconds": 0.08593671
+      },
+      "iterations": 3,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.4800839343209841
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.251123312,
+      "report": {
+        "iterations": 3,
+        "converged": false,
+        "poisson_divergence": 314001.9965295704,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.037041596,
+        "forward_seconds": 0.12294985,
+        "adjoint_seconds": 0.080138538
+      },
+      "iterations": 3,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.4800839343209841
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.10167859,
+      "report": {
+        "iterations": 3,
+        "converged": false,
+        "poisson_divergence": 314001.9969105051,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.01420077,
+        "forward_seconds": 0.042693638,
+        "adjoint_seconds": 0.032240748
+      },
+      "iterations": 3,
+      "repeat": 2,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 0.48008393019538836
+    },
+    {
+      "seconds": 0.069185836,
+      "iterations": 3,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33556,
+      "mse_to_truth": 0.8198786319123698
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.272281126,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 311123.4620895819,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033163321,
+        "forward_seconds": 0.1296558,
+        "adjoint_seconds": 0.097931988
+      },
+      "iterations": 4,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.4829564307033296
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.120440359,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 311123.46206283645,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013591604,
+        "forward_seconds": 0.051426871,
+        "adjoint_seconds": 0.043520365000000005
+      },
+      "iterations": 4,
+      "repeat": 0,
+      "peak_rss_kib": 32320,
+      "mse_to_truth": 0.4829564006395137
+    },
+    {
+      "seconds": 0.075149052,
+      "iterations": 4,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33240,
+      "mse_to_truth": 0.4566508469150633
+    },
+    {
+      "seconds": 0.070172674,
+      "iterations": 4,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33236,
+      "mse_to_truth": 0.4566508469150633
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.121061722,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 311123.46206283645,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012445083,
+        "forward_seconds": 0.05204104,
+        "adjoint_seconds": 0.044297744
+      },
+      "iterations": 4,
+      "repeat": 1,
+      "peak_rss_kib": 32320,
+      "mse_to_truth": 0.4829564006395137
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.265419611,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 311123.4620895819,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.0316963,
+        "forward_seconds": 0.13097356100000002,
+        "adjoint_seconds": 0.09128953499999999
+      },
+      "iterations": 4,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.4829564307033296
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.263106449,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 311123.4620895819,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.03276752,
+        "forward_seconds": 0.128238176,
+        "adjoint_seconds": 0.090187836
+      },
+      "iterations": 4,
+      "repeat": 2,
+      "peak_rss_kib": 45760,
+      "mse_to_truth": 0.4829564307033296
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.133174388,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 311123.46206283645,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013946128,
+        "forward_seconds": 0.057170852,
+        "adjoint_seconds": 0.049411443
+      },
+      "iterations": 4,
+      "repeat": 2,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 0.4829564006395137
+    },
+    {
+      "seconds": 0.074422741,
+      "iterations": 4,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33548,
+      "mse_to_truth": 0.4566508469150633
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.317449176,
+      "report": {
+        "iterations": 5,
+        "converged": false,
+        "poisson_divergence": 309190.8267487102,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032964106,
+        "forward_seconds": 0.15500048100000002,
+        "adjoint_seconds": 0.116605691
+      },
+      "iterations": 5,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.6209638183469782
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.13960396,
+      "report": {
+        "iterations": 5,
+        "converged": false,
+        "poisson_divergence": 309190.82629431144,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013324985,
+        "forward_seconds": 0.060553487999999996,
+        "adjoint_seconds": 0.053787024
+      },
+      "iterations": 5,
+      "repeat": 0,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 0.6209638699981116
+    },
+    {
+      "seconds": 0.082931727,
+      "iterations": 5,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33240,
+      "mse_to_truth": 0.4221076614458264
+    },
+    {
+      "seconds": 0.085897316,
+      "iterations": 5,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 0.4221076614458264
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.143936182,
+      "report": {
+        "iterations": 5,
+        "converged": false,
+        "poisson_divergence": 309190.82629431144,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013120606,
+        "forward_seconds": 0.062915137,
+        "adjoint_seconds": 0.05570982100000001
+      },
+      "iterations": 5,
+      "repeat": 1,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 0.6209638699981116
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.321053744,
+      "report": {
+        "iterations": 5,
+        "converged": false,
+        "poisson_divergence": 309190.8267487102,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033236439,
+        "forward_seconds": 0.15646350699999997,
+        "adjoint_seconds": 0.119924492
+      },
+      "iterations": 5,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.6209638183469782
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.31168089,
+      "report": {
+        "iterations": 5,
+        "converged": false,
+        "poisson_divergence": 309190.8267487102,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033478883,
+        "forward_seconds": 0.152023056,
+        "adjoint_seconds": 0.11491440200000001
+      },
+      "iterations": 5,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 0.6209638183469782
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.155797622,
+      "report": {
+        "iterations": 5,
+        "converged": false,
+        "poisson_divergence": 309190.82629431144,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012755796,
+        "forward_seconds": 0.063756279,
+        "adjoint_seconds": 0.066943583
+      },
+      "iterations": 5,
+      "repeat": 2,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 0.6209638699981116
+    },
+    {
+      "seconds": 0.091611183,
+      "iterations": 5,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33556,
+      "mse_to_truth": 0.4221076614458264
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.499507084,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 305039.4640473846,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032407148,
+        "forward_seconds": 0.253643581,
+        "adjoint_seconds": 0.20172697700000003
+      },
+      "iterations": 8,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 1.3643132590535754
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.192442972,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 305039.4631514923,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.014287864,
+        "forward_seconds": 0.08242463,
+        "adjoint_seconds": 0.08243228500000002
+      },
+      "iterations": 8,
+      "repeat": 0,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 1.3643131878235677
+    },
+    {
+      "seconds": 0.110413946,
+      "iterations": 8,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33236,
+      "mse_to_truth": 0.9065682956300323
+    },
+    {
+      "seconds": 0.108262371,
+      "iterations": 8,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 0.9065682956300323
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.193505434,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 305039.4631514923,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012759203,
+        "forward_seconds": 0.08543257499999998,
+        "adjoint_seconds": 0.08289221699999999
+      },
+      "iterations": 8,
+      "repeat": 1,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 1.3643131878235677
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.454324957,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 305039.4640473846,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033378292,
+        "forward_seconds": 0.23249175000000002,
+        "adjoint_seconds": 0.177419235
+      },
+      "iterations": 8,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 1.3643132590535754
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.45678543,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 305039.4640473846,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033826028,
+        "forward_seconds": 0.23164526200000002,
+        "adjoint_seconds": 0.18018464
+      },
+      "iterations": 8,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 1.3643132590535754
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.205588266,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 305039.4631514923,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.014917636,
+        "forward_seconds": 0.093823408,
+        "adjoint_seconds": 0.08488168300000001
+      },
+      "iterations": 8,
+      "repeat": 2,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 1.3643131878235677
+    },
+    {
+      "seconds": 0.109947776,
+      "iterations": 8,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 0.9065682956300323
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.650024512,
+      "report": {
+        "iterations": 12,
+        "converged": false,
+        "poisson_divergence": 301179.68279082765,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.034983861,
+        "forward_seconds": 0.336505611,
+        "adjoint_seconds": 0.266945993
+      },
+      "iterations": 12,
+      "repeat": 0,
+      "peak_rss_kib": 46720,
+      "mse_to_truth": 2.865937745009588
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.289183808,
+      "report": {
+        "iterations": 12,
+        "converged": false,
+        "poisson_divergence": 301179.6827893065,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013231094,
+        "forward_seconds": 0.1243798,
+        "adjoint_seconds": 0.138285146
+      },
+      "iterations": 12,
+      "repeat": 0,
+      "peak_rss_kib": 32320,
+      "mse_to_truth": 2.865937978993884
+    },
+    {
+      "seconds": 0.144437938,
+      "iterations": 12,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33236,
+      "mse_to_truth": 2.137504897410829
+    },
+    {
+      "seconds": 0.140589497,
+      "iterations": 12,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 2.137504897410829
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.266296989,
+      "report": {
+        "iterations": 12,
+        "converged": false,
+        "poisson_divergence": 301179.6827893065,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.014271489,
+        "forward_seconds": 0.11560862700000002,
+        "adjoint_seconds": 0.124098124
+      },
+      "iterations": 12,
+      "repeat": 1,
+      "peak_rss_kib": 32320,
+      "mse_to_truth": 2.865937978993884
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.657869167,
+      "report": {
+        "iterations": 12,
+        "converged": false,
+        "poisson_divergence": 301179.68279082765,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032635562,
+        "forward_seconds": 0.338377825,
+        "adjoint_seconds": 0.274329461
+      },
+      "iterations": 12,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 2.865937745009588
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.667452629,
+      "report": {
+        "iterations": 12,
+        "converged": false,
+        "poisson_divergence": 301179.68279082765,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032415533,
+        "forward_seconds": 0.343873176,
+        "adjoint_seconds": 0.27986387799999995
+      },
+      "iterations": 12,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 2.865937745009588
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.283898588,
+      "report": {
+        "iterations": 12,
+        "converged": false,
+        "poisson_divergence": 301179.6827893065,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013582325,
+        "forward_seconds": 0.130383915,
+        "adjoint_seconds": 0.128184648
+      },
+      "iterations": 12,
+      "repeat": 2,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 2.865937978993884
+    },
+    {
+      "seconds": 0.147589408,
+      "iterations": 12,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 2.137504897410829
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.853944347,
+      "report": {
+        "iterations": 16,
+        "converged": false,
+        "poisson_divergence": 298289.0847594475,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.031353367,
+        "forward_seconds": 0.447088472,
+        "adjoint_seconds": 0.363562409
+      },
+      "iterations": 16,
+      "repeat": 0,
+      "peak_rss_kib": 46720,
+      "mse_to_truth": 4.925967273279774
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.438708715,
+      "report": {
+        "iterations": 16,
+        "converged": false,
+        "poisson_divergence": 298289.0862796055,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013423007,
+        "forward_seconds": 0.19455146199999998,
+        "adjoint_seconds": 0.22616071499999996
+      },
+      "iterations": 16,
+      "repeat": 0,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 4.925966558958765
+    },
+    {
+      "seconds": 0.198447986,
+      "iterations": 16,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 3.9242079650313966
+    },
+    {
+      "seconds": 0.172812402,
+      "iterations": 16,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 3.9242079650313966
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.345786815,
+      "report": {
+        "iterations": 16,
+        "converged": false,
+        "poisson_divergence": 298289.0862796055,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012121891,
+        "forward_seconds": 0.158437317,
+        "adjoint_seconds": 0.16308569
+      },
+      "iterations": 16,
+      "repeat": 1,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 4.925966558958765
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.856785427,
+      "report": {
+        "iterations": 16,
+        "converged": false,
+        "poisson_divergence": 298289.0847594475,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.031859357,
+        "forward_seconds": 0.450898868,
+        "adjoint_seconds": 0.36094176800000005
+      },
+      "iterations": 16,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 4.925967273279774
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.867120163,
+      "report": {
+        "iterations": 16,
+        "converged": false,
+        "poisson_divergence": 298289.0847594475,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.035073908,
+        "forward_seconds": 0.4555748910000001,
+        "adjoint_seconds": 0.365041189
+      },
+      "iterations": 16,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 4.925967273279774
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.40644164,
+      "report": {
+        "iterations": 16,
+        "converged": false,
+        "poisson_divergence": 298289.0862796055,
+        "current_slot": 2,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.014611328,
+        "forward_seconds": 0.175221355,
+        "adjoint_seconds": 0.204031195
+      },
+      "iterations": 16,
+      "repeat": 2,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 4.925966558958765
+    },
+    {
+      "seconds": 0.188967967,
+      "iterations": 16,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33552,
+      "mse_to_truth": 3.9242079650313966
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 1.102598429,
+      "report": {
+        "iterations": 20,
+        "converged": false,
+        "poisson_divergence": 296002.165449377,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032001994,
+        "forward_seconds": 0.5866119719999999,
+        "adjoint_seconds": 0.47872577500000013
+      },
+      "iterations": 20,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 7.549142874041228
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.494294519,
+      "report": {
+        "iterations": 20,
+        "converged": false,
+        "poisson_divergence": 296002.1660277648,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013519816,
+        "forward_seconds": 0.240245512,
+        "adjoint_seconds": 0.228413676
+      },
+      "iterations": 20,
+      "repeat": 0,
+      "peak_rss_kib": 31680,
+      "mse_to_truth": 7.549143118976721
+    },
+    {
+      "seconds": 0.212337494,
+      "iterations": 20,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33556,
+      "mse_to_truth": 6.2750491145403995
+    },
+    {
+      "seconds": 0.204410364,
+      "iterations": 20,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33552,
+      "mse_to_truth": 6.2750491145403995
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.416958689,
+      "report": {
+        "iterations": 20,
+        "converged": false,
+        "poisson_divergence": 296002.1660277648,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.01241651,
+        "forward_seconds": 0.188281557,
+        "adjoint_seconds": 0.203768623
+      },
+      "iterations": 20,
+      "repeat": 1,
+      "peak_rss_kib": 32320,
+      "mse_to_truth": 7.549143118976721
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 1.084200464,
+      "report": {
+        "iterations": 20,
+        "converged": false,
+        "poisson_divergence": 296002.165449377,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.031512083,
+        "forward_seconds": 0.572721787,
+        "adjoint_seconds": 0.46832153000000004
+      },
+      "iterations": 20,
+      "repeat": 1,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 7.549142874041228
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 1.053660682,
+      "report": {
+        "iterations": 20,
+        "converged": false,
+        "poisson_divergence": 296002.165449377,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.033601455,
+        "forward_seconds": 0.559733291,
+        "adjoint_seconds": 0.44875272699999996
+      },
+      "iterations": 20,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 7.549142874041228
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.441511894,
+      "report": {
+        "iterations": 20,
+        "converged": false,
+        "poisson_divergence": 296002.1660277648,
+        "current_slot": 1,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013017469,
+        "forward_seconds": 0.208916553,
+        "adjoint_seconds": 0.20677228699999994
+      },
+      "iterations": 20,
+      "repeat": 2,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 7.549143118976721
+    },
+    {
+      "seconds": 0.213828813,
+      "iterations": 20,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 6.2750491145403995
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 1.249015813,
+      "report": {
+        "iterations": 24,
+        "converged": false,
+        "poisson_divergence": 294151.2904269029,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032013736,
+        "forward_seconds": 0.666733481,
+        "adjoint_seconds": 0.539341917
+      },
+      "iterations": 24,
+      "repeat": 0,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 10.72547134324379
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.524978669,
+      "report": {
+        "iterations": 24,
+        "converged": false,
+        "poisson_divergence": 294151.2915548058,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012709803,
+        "forward_seconds": 0.230551585,
+        "adjoint_seconds": 0.269122058
+      },
+      "iterations": 24,
+      "repeat": 0,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 10.725470188630704
+    },
+    {
+      "seconds": 0.241850912,
+      "iterations": 24,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 0,
+      "peak_rss_kib": 33292,
+      "mse_to_truth": 9.188471245572373
+    },
+    {
+      "seconds": 0.238835551,
+      "iterations": 24,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 1,
+      "peak_rss_kib": 33560,
+      "mse_to_truth": 9.188471245572373
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.501007818,
+      "report": {
+        "iterations": 24,
+        "converged": false,
+        "poisson_divergence": 294151.2915548058,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.012974336,
+        "forward_seconds": 0.22792101199999992,
+        "adjoint_seconds": 0.247862242
+      },
+      "iterations": 24,
+      "repeat": 1,
+      "peak_rss_kib": 32320,
+      "mse_to_truth": 10.725470188630704
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 1.261340912,
+      "report": {
+        "iterations": 24,
+        "converged": false,
+        "poisson_divergence": 294151.2904269029,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.036267667,
+        "forward_seconds": 0.6632380240000001,
+        "adjoint_seconds": 0.548337584
+      },
+      "iterations": 24,
+      "repeat": 1,
+      "peak_rss_kib": 46720,
+      "mse_to_truth": 10.72547134324379
+    },
+    {
+      "mode": "blockflow-whole",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 1.24628063,
+      "report": {
+        "iterations": 24,
+        "converged": false,
+        "poisson_divergence": 294151.2904269029,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          60,
+          96,
+          128
+        ],
+        "block_shape": [
+          60,
+          96,
+          128
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 2995200,
+          "plan_allowance_bytes": 9892608,
+          "bytes_per_worker": 29539328,
+          "active_workers": 1,
+          "admitted_bytes": 56647916
+        },
+        "setup_seconds": 0.032939871,
+        "forward_seconds": 0.6595902320000001,
+        "adjoint_seconds": 0.5422083919999999
+      },
+      "iterations": 24,
+      "repeat": 2,
+      "peak_rss_kib": 46400,
+      "mse_to_truth": 10.72547134324379
+    },
+    {
+      "mode": "blockflow-tiled",
+      "shape": [
+        56,
+        90,
+        120
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.492055505,
+      "report": {
+        "iterations": 24,
+        "converged": false,
+        "poisson_divergence": 294151.2915548058,
+        "current_slot": 0,
+        "latent_shape": [
+          60,
+          96,
+          128
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          54,
+          72
+        ],
+        "block_shape": [
+          30,
+          48,
+          64
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 14215680,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 575424,
+          "plan_allowance_bytes": 1090048,
+          "bytes_per_worker": 4467600,
+          "active_workers": 4,
+          "admitted_bytes": 33756652
+        },
+        "setup_seconds": 0.013259911,
+        "forward_seconds": 0.22576619,
+        "adjoint_seconds": 0.24055331
+      },
+      "iterations": 24,
+      "repeat": 2,
+      "peak_rss_kib": 32000,
+      "mse_to_truth": 10.725470188630704
+    },
+    {
+      "seconds": 0.241170273,
+      "iterations": 24,
+      "threads": 4,
+      "mode": "deconwolf-c",
+      "repeat": 2,
+      "peak_rss_kib": 33460,
+      "mse_to_truth": 9.188471245572373
+    }
+  ],
+  "quality_target_beats_noisy_input": true,
+  "fftw_version": "3.3.8",
+  "blockflow_build": "standard Cargo --release; runtime FFT SIMD dispatch; no target-cpu=native or LTO override",
+  "original_shb_one_count_output_range": 0.0,
+  "original_shb_two_counts_vs_blockflow_one_rmse": 1.2249687718656254e-06
+}

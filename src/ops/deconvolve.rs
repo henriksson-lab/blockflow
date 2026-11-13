@@ -4,135 +4,35 @@
 // forward-project, compare, back-project, multiply — not adapted from any
 // implementation of it.
 //
-// Iterative deconvolution: recover an estimate whose blur by a **known** kernel
-// agrees with what was observed.
+// Spatial, separable Richardson–Lucy deconvolution against a known PSF.
 //
-// Which of the two families this is, and why
-// ------------------------------------------
-// Deconvolution comes in two families whose reach could not be more different,
-// and the choice between them is the whole design of this file.
+// This BlockOp performs a stated number of updates inside one application.
+// The estimate starts from the observations. Each update has two correlations,
+// so n iterations with per-axis radius r require a halo of 2rn. The original
+// observation is retained throughout the loop; feeding each intermediate
+// estimate back as a new observation would compute a different algorithm.
 //
-// | family | how it inverts | what it reads to write one voxel |
-// |---|---|---|
-// | **frequency domain** (Wiener, or an FFT-accelerated iterative form) | one global transform, a per-frequency division, one inverse transform | **the whole volume** — a Fourier coefficient is a sum over every voxel |
-// | **spatial domain, iterative** (the one implemented here) | repeated correlation against the kernel itself | a compact neighbourhood per iteration, `2r` per axis, `2rn` after `n` of them |
+// A finite PSF is local even when an FFT evaluates its convolution. It does
+// not require a whole-image transform: overlap-save windows retain only a
+// valid core. `ops::convolve::TransformConvolveOp` implements that pattern.
+// The newer `ops::deconvolution` solver combines bounded f32 FFTs with RL/SHB
+// and exchanges stored outputs between convolution passes, keeping the halo
+// independent of the number of iterations. Use that solver for arbitrary 3D
+// PSFs and disk-backed large-image iteration. A global Fourier-domain inverse
+// such as Wiener filtering has a different dependency and is not what this
+// finite-PSF iteration computes.
 //
-// This module implements the **spatial** form, and the reason is what a global
-// dependency costs *this* framework rather than a general preference. A reach
-// that spans an axis is [`crate::reach::AxisReach::All`], which is a planning
-// barrier **by type**: `decomposition` resolves it to a single block, so the
-// volume must fit in memory at once — which is the one thing an out-of-core
-// framework exists not to require — and a distributed run of it hands one worker
-// everything and the rest nothing. Its cost is under-priced on top of that: a
-// `cost_per_voxel` multiplied by the voxel count is a linear model, and a
-// transform is `n log n` with a constant nothing here would have measured.
+// The spatial operation here remains useful for small separable kernels and
+// byte-identical results across block grids. Its halo is derived from the
+// kernel and iteration count, never chosen separately. Nonzero outer taps
+// make the 2rn dependency tight. Both correlations clamp at the supplied
+// buffer's edges; sufficient halo discards invented values at internal seams,
+// while real volume faces keep the same clamped boundary convention as the
+// resident reference. The newer solver instead uses an expanded latent
+// domain and normalized missing-data boundaries; their edge models differ.
 //
-// The spatial form gives all of that up for a stated price: it is iterative
-// rather than closed-form, so it approaches the answer instead of computing it,
-// and its reach grows **linearly with the iteration count**. At `n` iterations of
-// a kernel of radius `r` it reaches `2rn`, which is a real number that a caller
-// can make too large — and when they do, the guard says so at planning time
-// instead of a transform silently serialising the run.
-//
-// **What the frequency-domain form would need.** Unbuilt, and deliberately — but
-// buildable, so the list is a specification rather than an obstacle.
-//
-// | what it needs | state |
-// |---|---|
-// | a transform, with the zero padding and the real-input symmetry a volume of arbitrary extent needs | **done**, in [`crate::ops::fft`], for **two** axes. Its normalisation convention is stated there: forward unnormalised, inverse carries `1/N` |
-// | the **third** axis | **done.** [`crate::ops::fft::RealTransform3`] is a real transform along the last axis and `transform_lanes` along the other two, because a `[d0, d1, w]` row-major buffer *is* a `[d0, d1 * w]` one to a first-axis pass |
-// | a place to put the spectrum | **not needed, and the reason is the useful part.** [`crate::voxels::Voxels`] has eleven element variants and none of them is complex, so a `BlockOp` cannot hand a spectrum to the next op. A frequency-domain form is therefore *one* op that transforms, divides and inverse-transforms internally — which it is anyway, since there is nothing useful to do with a spectrum in this pipeline — and never exposes one. The ops survey's G3 row asked for a complex element type and was **refused** on that argument; [`crate::ops::convolve::TransformConvolveOp`] is the demonstration — a frequency-domain `BlockOp` with a bounded reach, decomposition-invariant to the bit, whose spectrum never leaves one `apply` |
-// | `reach_spec` returning [`crate::reach::Reach::all`] | the barrier declared rather than detected, exactly as [`crate::ops::watershed`] declares its own |
-// | a `cost_per_voxel` honest about `log n` | **the binding problem.** The trait's per-voxel shape cannot express it, so the cost model has to grow a term before the planner can compare a transform against anything. Until it does, an FFT deconvolution would be priced as though it were linear, and `docs/design/BLOCK_OPS.md` is blunt about what a wrong model costs: the search returns the optimum for whatever model it is given |
-// | the padding rule for a *convolution* rather than a correlation | **available.** [`crate::ops::fft::minimal_wrap_free_length`] is stated for a lag window; a linear convolution with a kernel of radius `r` is the same rule with the window `[-r, r]`, which is where a spatial-domain kernel's own reach already lives |
-//
-// So what stops it is the cost model and the planning barrier, which is where
-// the argument at the top of this file put it. Nothing of it is started here.
-//
-// The iteration
-// -------------
-// One step, per voxel, with `d` the observation, `u` the current estimate, `h`
-// the kernel and `h*` its reflection:
-//
-// ```text
-// u <- u . ( (d / (u (*) h)) (*) h* )
-// ```
-//
-// Read left to right that is: blur the estimate the way the instrument would
-// have; divide the observation by it to get a per-voxel correction ratio;
-// spread that ratio back through the same kernel reflected; scale the estimate
-// by it. The estimate starts as the observation itself — a fixed point of the
-// step wherever the observation already agrees with its own blur, which is
-// everywhere the volume is flat — and that initialisation is what the reach
-// below is derived for; a flat starting estimate would reach `r(2n-1)` instead.
-//
-// Every step multiplies a non-negative estimate by a non-negative correction, so
-// an estimate that starts non-negative stays non-negative for a non-negative
-// observation. That is why this family is used at all, and it is why the kernel
-// here **requires non-negative weights** rather than accepting any: with a
-// negative tap the blurred estimate can vanish where the estimate does not, and
-// the guarded division would be carrying the model rather than protecting it.
-//
-// The reach, and where its three factors come from
-// ------------------------------------------------
-// `reach = 2 * radius * iterations`, per axis. Derived, in
-// [`Deconvolution::reach`], from the two things it follows from and from nothing
-// else — there is no field that sets it and no argument that could feed it the
-// halo.
-//
-// The derivation is one recursion. To write `u'(v)` the step above reads:
-//
-// * `u(v)` itself, for the leading factor;
-// * the ratio within `r` of `v`, because the back-projection is a correlation;
-// * and each of those ratios reads the blurred estimate at its own voxel, which
-//   reads `u` within another `r`.
-//
-// So one step reads `u` within `2r` and `d` within `r`. With `u` initialised to
-// `d`, `n` steps read `d` within `2rn` — the other term, `2r(n-1) + r`, is
-// strictly smaller and never binds.
-//
-// It is **tight**, and both factors are visible in the test that checks it. The
-// outermost tap of the kernel is required to be non-zero (`PointSpread::new`
-// refuses a kernel whose end tap is zero, because such a kernel *is* a narrower
-// kernel and would make the reach a voxel wider than what the answer depends
-// on), so the chain above genuinely reaches `2rn`: understating it by one, on
-// any axis, at any iteration count, changes the answer at the seams.
-//
-// Why this is one op rather than `n` of them in a `Chain::sequence`
-// ----------------------------------------------------------------
-// It looks like a loop of identical steps and it is not one, in a way that is a
-// fact about the algorithm rather than about this crate. The step has **two**
-// operands — the running estimate and the fixed observation — and it reads the
-// observation afresh every time. `Chain::Sequence` hands each child exactly one
-// buffer, the previous child's output, so a chain of `n` one-step ops would feed
-// step `k` its own predecessor's estimate *as the observation*, which is a
-// different and much worse algorithm that converges to something else.
-// `Chain::Parallel` does not help either: its branches share one input and are
-// joined once, so it expresses a diamond and not a recurrence.
-//
-// So the iteration count is a parameter of one op, the reach is derived from it,
-// and the loop lives inside `apply` where the two operands can both be in scope.
-// A framework that wanted the other form would need a chain node that carries a
-// second, invariant input past its children — which is a change to `Chain`, not
-// to an op.
-//
-// Edge behaviour
-// --------------
-// Both correlations clamp at the array they are handed, which is the convention
-// every neighbourhood op in this module already uses and which the shared
-// separable pass in `ridge` implements. At a real volume boundary that is the
-// whole story and the whole-volume reference clamps identically; at a block seam
-// it is deliberately wrong, and the halo guard is what converts that into a loud
-// failure instead of a quiet one.
-//
-// Costs
-// -----
-// Measured; see [`cost_report`], which is runnable and prints the table the
-// constants at the bottom of this file were read off. The figure
-// `cost_per_voxel` returns is for the **whole op**, all iterations included,
-// because that is what one `apply` costs; the per-iteration figure is the same
-// number divided by the iteration count, and [`cost_for`] is written that way
-// round so it is visible which is which.
+// Cost figures describe the entire stated iteration count. `cost_report`
+// measures the spatial implementation, and `cost_for` scales by iterations.
 
 use ndarray::{Array3, ArrayView3, ArrayViewMut3};
 

@@ -36,6 +36,7 @@ members = [
     "examples/tile-stitching",
     "examples/atlas-registration",
     "examples/physical-plane-sampling",
+    "examples/deconvolution-ome-zarr",
     "examples/cell-density",
     "examples/vessel-graph",
 ]

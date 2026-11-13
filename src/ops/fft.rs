@@ -22,10 +22,10 @@
 // A Fourier coefficient is a sum over **every** element of its input. There is
 // no halo that makes one, no block-local form that approaches one, and no
 // [`crate::reach::Reach`] short of [`crate::reach::AxisReach::All`] that
-// describes one honestly. `ops::deconvolve`'s header says exactly this about
-// the frequency-domain form it declined to build, and it is still true: this is
-// a **resident kernel**, and the crate says so here rather than dressing it in a
-// lattice it cannot honour.
+// describes a global transform honestly. This is a resident transform kernel;
+// its input can also be a bounded overlap-save window. A finite-PSF convolution
+// remains local when evaluated through such windows, as `ops::convolve` and
+// `ops::deconvolution` demonstrate.
 //
 // [`crate::ops::watershed`] shows what declaring the barrier looks like when the
 // op's *shape* still fits — reach `All`, one block, and the memory cost written

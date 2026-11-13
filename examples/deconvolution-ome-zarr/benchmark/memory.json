@@ -1,0 +1,639 @@
+{
+  "scope": "Streamed synthetic source, real uncompressed Zarr state, release binary, no compiler active during measurements.",
+  "block_zyx": [
+    16,
+    32,
+    48
+  ],
+  "psf_zyx": [
+    5,
+    7,
+    9
+  ],
+  "disk_memory_budget_bytes": 16777216,
+  "largest_observation_bytes": 46624000,
+  "latent_volume_ratio_large_over_small": 64,
+  "observed_volume_ratio_large_over_small": 81.56068069861173,
+  "peak_rss_ratio_large_over_small": 1.1290322580645162,
+  "peak_rss_ratio_8_over_2_iterations": 1.0303030303030303,
+  "admitted_bytes_constant_with_volume_and_iterations": true,
+  "resident_split_over_whole_time_ratio": 1.6206673935190978,
+  "disk_over_resident_split_time_ratio": 2.94687460978812,
+  "tuned_resident_split_over_whole_time_ratio": 1.2258404549721893,
+  "tuned_disk_over_resident_split_time_ratio": 2.087144034241001,
+  "records": [
+    {
+      "mode": "disk",
+      "shape": [
+        28,
+        58,
+        88
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.076922008,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 69989.40872149006,
+        "current_slot": 1,
+        "latent_shape": [
+          32,
+          64,
+          96
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          20,
+          40,
+          60
+        ],
+        "block_shape": [
+          16,
+          32,
+          48
+        ],
+        "blocks": 8,
+        "memory": {
+          "resident_input_and_state_bytes": 0,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 198400,
+          "plan_allowance_bytes": 1079296,
+          "bytes_per_worker": 1758320,
+          "active_workers": 2,
+          "admitted_bytes": 4799436
+        },
+        "setup_seconds": 0.008462823,
+        "forward_seconds": 0.041640756,
+        "adjoint_seconds": 0.026524054999999998
+      },
+      "case": "disk-small",
+      "workers_requested": 2,
+      "memory_budget_bytes": 16777216,
+      "peak_rss_kib": 9920,
+      "scratch_arrays": [
+        "estimate0",
+        "estimate1",
+        "estimate2",
+        "ratio"
+      ],
+      "scratch_stored_bytes": 3148452
+    },
+    {
+      "mode": "disk",
+      "shape": [
+        60,
+        122,
+        184
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.569622321,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 660370.028714447,
+        "current_slot": 1,
+        "latent_shape": [
+          64,
+          128,
+          192
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          20,
+          40,
+          60
+        ],
+        "block_shape": [
+          16,
+          32,
+          48
+        ],
+        "blocks": 64,
+        "memory": {
+          "resident_input_and_state_bytes": 0,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 198400,
+          "plan_allowance_bytes": 1079296,
+          "bytes_per_worker": 1758320,
+          "active_workers": 2,
+          "admitted_bytes": 4799436
+        },
+        "setup_seconds": 0.028044058,
+        "forward_seconds": 0.305158128,
+        "adjoint_seconds": 0.23615560000000002
+      },
+      "case": "disk-medium",
+      "workers_requested": 2,
+      "memory_budget_bytes": 16777216,
+      "peak_rss_kib": 10560,
+      "scratch_arrays": [
+        "estimate0",
+        "estimate1",
+        "estimate2",
+        "ratio"
+      ],
+      "scratch_stored_bytes": 25168556
+    },
+    {
+      "mode": "disk",
+      "shape": [
+        124,
+        250,
+        376
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 4.935187712,
+      "report": {
+        "iterations": 2,
+        "converged": false,
+        "poisson_divergence": 5716967.609860067,
+        "current_slot": 1,
+        "latent_shape": [
+          128,
+          256,
+          384
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          20,
+          40,
+          60
+        ],
+        "block_shape": [
+          16,
+          32,
+          48
+        ],
+        "blocks": 512,
+        "memory": {
+          "resident_input_and_state_bytes": 0,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 198400,
+          "plan_allowance_bytes": 1079296,
+          "bytes_per_worker": 1758320,
+          "active_workers": 2,
+          "admitted_bytes": 4799436
+        },
+        "setup_seconds": 0.166801246,
+        "forward_seconds": 2.65253522,
+        "adjoint_seconds": 2.115730588
+      },
+      "case": "disk-large",
+      "workers_requested": 2,
+      "memory_budget_bytes": 16777216,
+      "peak_rss_kib": 11200,
+      "scratch_arrays": [
+        "estimate0",
+        "estimate1",
+        "estimate2",
+        "ratio"
+      ],
+      "scratch_stored_bytes": 201329328
+    },
+    {
+      "mode": "disk",
+      "shape": [
+        60,
+        122,
+        184
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 2.282143097,
+      "report": {
+        "iterations": 8,
+        "converged": false,
+        "poisson_divergence": 334841.54956361034,
+        "current_slot": 1,
+        "latent_shape": [
+          64,
+          128,
+          192
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          20,
+          40,
+          60
+        ],
+        "block_shape": [
+          16,
+          32,
+          48
+        ],
+        "blocks": 64,
+        "memory": {
+          "resident_input_and_state_bytes": 0,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 198400,
+          "plan_allowance_bytes": 1079296,
+          "bytes_per_worker": 1758320,
+          "active_workers": 2,
+          "admitted_bytes": 4799436
+        },
+        "setup_seconds": 0.033951706,
+        "forward_seconds": 1.3064545920000001,
+        "adjoint_seconds": 0.9414802459999999
+      },
+      "case": "disk-more-iterations",
+      "workers_requested": 2,
+      "memory_budget_bytes": 16777216,
+      "peak_rss_kib": 10880,
+      "scratch_arrays": [
+        "estimate0",
+        "estimate1",
+        "estimate2",
+        "ratio"
+      ],
+      "scratch_stored_bytes": 25168556
+    },
+    {
+      "mode": "resident",
+      "shape": [
+        32,
+        64,
+        96
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.118891625,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 80617.30310049176,
+        "current_slot": 2,
+        "latent_shape": [
+          36,
+          70,
+          104
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          36,
+          72,
+          108
+        ],
+        "block_shape": [
+          36,
+          70,
+          104
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 4979712,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 1140480,
+          "plan_allowance_bytes": 4291600,
+          "bytes_per_worker": 10790640,
+          "active_workers": 1,
+          "admitted_bytes": 21207532
+        },
+        "setup_seconds": 0.024193488,
+        "forward_seconds": 0.052917369,
+        "adjoint_seconds": 0.038079138
+      },
+      "case": "resident-whole",
+      "workers_requested": 1,
+      "memory_budget_bytes": 268435456,
+      "peak_rss_kib": 20800
+    },
+    {
+      "mode": "resident",
+      "shape": [
+        32,
+        64,
+        96
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.19268378,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 80617.29806913843,
+        "current_slot": 2,
+        "latent_shape": [
+          36,
+          70,
+          104
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          16,
+          30,
+          45
+        ],
+        "block_shape": [
+          12,
+          24,
+          35
+        ],
+        "blocks": 27,
+        "memory": {
+          "resident_input_and_state_bytes": 4979712,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 88320,
+          "plan_allowance_bytes": 1239756,
+          "bytes_per_worker": 590580,
+          "active_workers": 1,
+          "admitted_bytes": 6903468
+        },
+        "setup_seconds": 0.00881181,
+        "forward_seconds": 0.09106183500000001,
+        "adjoint_seconds": 0.088618455
+      },
+      "case": "resident-split",
+      "workers_requested": 1,
+      "memory_budget_bytes": 268435456,
+      "peak_rss_kib": 12800
+    },
+    {
+      "mode": "disk",
+      "shape": [
+        32,
+        64,
+        96
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.567814939,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 80617.29806913843,
+        "current_slot": 2,
+        "latent_shape": [
+          36,
+          70,
+          104
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          16,
+          30,
+          45
+        ],
+        "block_shape": [
+          12,
+          24,
+          35
+        ],
+        "blocks": 27,
+        "memory": {
+          "resident_input_and_state_bytes": 0,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 88320,
+          "plan_allowance_bytes": 1239756,
+          "bytes_per_worker": 751860,
+          "active_workers": 1,
+          "admitted_bytes": 2085036
+        },
+        "setup_seconds": 0.005747073,
+        "forward_seconds": 0.312245857,
+        "adjoint_seconds": 0.24978323700000002
+      },
+      "case": "disk-split",
+      "workers_requested": 1,
+      "memory_budget_bytes": 16777216,
+      "peak_rss_kib": 9280,
+      "scratch_arrays": [
+        "estimate0",
+        "estimate1",
+        "estimate2",
+        "ratio"
+      ],
+      "scratch_stored_bytes": 4357288
+    },
+    {
+      "mode": "resident",
+      "shape": [
+        64,
+        128,
+        192
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.797049333,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 646421.9731920122,
+        "current_slot": 2,
+        "latent_shape": [
+          68,
+          134,
+          200
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          72,
+          135,
+          200
+        ],
+        "block_shape": [
+          68,
+          134,
+          200
+        ],
+        "blocks": 1,
+        "memory": {
+          "resident_input_and_state_bytes": 35449856,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 7853760,
+          "plan_allowance_bytes": 23375536,
+          "bytes_per_worker": 74922320,
+          "active_workers": 1,
+          "admitted_bytes": 141606572
+        },
+        "setup_seconds": 0.097824519,
+        "forward_seconds": 0.37668840800000003,
+        "adjoint_seconds": 0.29960722
+      },
+      "case": "resident-whole-medium",
+      "workers_requested": 1,
+      "memory_budget_bytes": 268435456,
+      "peak_rss_kib": 106560
+    },
+    {
+      "mode": "resident",
+      "shape": [
+        64,
+        128,
+        192
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 0.977055317,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 646421.9923220664,
+        "current_slot": 2,
+        "latent_shape": [
+          68,
+          134,
+          200
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          27,
+          54,
+          75
+        ],
+        "block_shape": [
+          23,
+          45,
+          67
+        ],
+        "blocks": 27,
+        "memory": {
+          "resident_input_and_state_bytes": 35449856,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 443232,
+          "plan_allowance_bytes": 2077060,
+          "bytes_per_worker": 3421644,
+          "active_workers": 1,
+          "admitted_bytes": 41396892
+        },
+        "setup_seconds": 0.027333215,
+        "forward_seconds": 0.452401371,
+        "adjoint_seconds": 0.47253473700000004
+      },
+      "case": "resident-tuned-medium",
+      "workers_requested": 1,
+      "memory_budget_bytes": 268435456,
+      "peak_rss_kib": 49600
+    },
+    {
+      "mode": "disk",
+      "shape": [
+        64,
+        128,
+        192
+      ],
+      "psf_shape": [
+        5,
+        7,
+        9
+      ],
+      "seconds": 2.039255176,
+      "report": {
+        "iterations": 4,
+        "converged": false,
+        "poisson_divergence": 646421.9923220664,
+        "current_slot": 2,
+        "latent_shape": [
+          68,
+          134,
+          200
+        ],
+        "observed_start": [
+          2,
+          3,
+          4
+        ],
+        "transform_shape": [
+          27,
+          54,
+          75
+        ],
+        "block_shape": [
+          23,
+          45,
+          67
+        ],
+        "blocks": 27,
+        "memory": {
+          "resident_input_and_state_bytes": 0,
+          "psf_bytes": 5100,
+          "shared_spectrum_bytes": 443232,
+          "plan_allowance_bytes": 2077060,
+          "bytes_per_worker": 4531164,
+          "active_workers": 1,
+          "admitted_bytes": 7056556
+        },
+        "setup_seconds": 0.034204721,
+        "forward_seconds": 1.101011872,
+        "adjoint_seconds": 0.9036837480000001
+      },
+      "case": "disk-tuned-medium",
+      "workers_requested": 1,
+      "memory_budget_bytes": 16777216,
+      "peak_rss_kib": 11940,
+      "scratch_arrays": [
+        "estimate0",
+        "estimate1",
+        "estimate2",
+        "ratio"
+      ],
+      "scratch_stored_bytes": 29959772
+    }
+  ],
+  "recorded_date": "2026-11-13"
+}

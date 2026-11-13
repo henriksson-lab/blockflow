@@ -51,7 +51,8 @@
 // | `label` | scattered points into a volume as **names** rather than a sum | the same `fragments -> volume` shape as `voxelize` with a **stated collision rule** instead of an accumulation order: two points meeting on a voxel cannot be added, and `min` over the labels is invariant under every gather order by construction rather than by a sort |
 // | `sliding` | a windowed statistic over a histogram carried along a scan line | the first op whose kernel has **state between voxels**, so the answer depends on the order voxels are visited in — and the first with a stated *element type* constraint, since a histogram needs a bounded integer domain and refuses a float rather than binning it |
 // | `reconstruct` | grey reconstruction, and the h-maxima transform over it | the first `IterativeOp` here: a **fixed point** whose substage count is a function of the data, reached at the external reach of *one* substage — the third answer to transitivity, beside a wide halo and a fragment-and-join |
-// | `deconvolve` | iterative deconvolution against a **known** kernel | the first op whose reach is a function of a **parameter the caller chooses**: `2r` per axis per iteration, `2rn` after `n` of them. That is the price of declining the frequency-domain family, whose reach spans the volume and is therefore `AxisReach::All` by type — a single block, in memory at once, on one worker. Not a second `reconstruct`: that one is an `IterativeOp` whose substage count is data-dependent and reached at the external reach of *one* substage; this is a `BlockOp` that folds a **stated** iteration count into its own halo |
+// | `deconvolve` | spatial iterative deconvolution against a known separable kernel | one `BlockOp` folds the stated iteration count into its halo, `2rn` per axis; FFT acceleration of a finite-PSF convolution can also have bounded reach, as `convolve::TransformConvolveOp` demonstrates |
+// | `deconvolution` | independent finite-PSF Richardson–Lucy and SHB deconvolution | cached f32 real FFTs, per-pass halos, normalized missing-data boundaries, global stopping, and four reusable disk-backed state images; includes a resident helper and OME-Zarr example |
 // | `configuration` | a mask rewritten by a table indexed on the 3x3x3 neighbourhood | the first op whose rule is **data rather than code** — 2^27 entries the caller supplies — and the first written as *both* shells over one kernel, so what a stated pass count and a fixed point cost differently is a comparison rather than an argument |
 // | `mixing` | a K-ary reach-0 shell (`TupleOp`), its kernel trait and the per-voxel matrix | the first op parameterised by **arity** rather than by a window — K co-located arrays in, K' out, every value read at the voxel it is written to. A window is what `Reach` describes and needs an axis to be stated over; arity needs only somewhere for the operands to come from, which is why this became reachable when a run could be handed images it did not compute. This is the register's G10 closed |
 // | `watershed` | a cost volume partitioned into one basin per seed | the first op that **declares itself a planning barrier** rather than being one by arithmetic: its answer is a function of one global queue's pop order, so `AxisReach::All` is the honest reach and the cost of saying so is written down as memory per voxel rather than as an adjective |
@@ -323,6 +324,7 @@ pub mod components;
 pub mod configuration;
 pub mod coordinates;
 pub mod cost;
+pub mod deconvolution;
 pub mod deconvolve;
 pub mod destripe;
 pub mod detect;

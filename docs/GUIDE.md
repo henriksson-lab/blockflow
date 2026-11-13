@@ -305,6 +305,22 @@ round-trip validation. `SurfaceBandOp` remains a height-field band mask.
 
 Both default `accepts` to `F64` only, like `BlockOp`.
 
+### 4.10 Finite PSF deconvolution
+
+`ops::deconvolution` provides independent f32 Richardson–Lucy and SHB solvers
+for arbitrary finite, nonnegative 3D PSFs. `deconvolve` is the resident helper;
+`solve` runs over `Source` and `StateStore` region interfaces. With feature
+`zarr`, `ZarrSource` reads a selected `AttachedImage` and `ZarrState` maintains
+four reusable chunked scratch arrays. A PSF-radius halo is exchanged per
+convolution pass, independently of the iteration count. The solver uses
+`BlockGrid` and shared memory leases directly; it does not use the current
+whole-volume private buffers of `IterativeOp`. See
+[the OME-Zarr example](../examples/deconvolution-ome-zarr/README.md) for the
+runnable pipeline, missing-data boundary model, normalization, stopping rules,
+memory accounting and benchmark commands. The older `ops::deconvolve` BlockOp
+remains a spatial separable fixed-count operation with halo `2rn` and clamped
+boundaries.
+
 ## 5. Doing less work
 
 What the framework already skips, and what an op has to skip itself. Measured

@@ -52,6 +52,31 @@ compilation. See [BENCHMARKS.md](BENCHMARKS.md) for each run's timed region,
 counts, measurements, output checks, and reproduction commands. Earlier
 results are archived in [OLD_BENCHMARKS.md](OLD_BENCHMARKS.md).
 
+## Deconvolution
+
+[Finite-PSF RL and SHB deconvolution](examples/deconvolution-ome-zarr/README.md)
+includes an OME-Zarr runner, explicit numerical conventions, and
+[saved benchmark report and raw measurements](examples/deconvolution-ome-zarr/benchmark/README.md).
+Original **Deconwolf C** is the primary reference. The report compares the
+optimized CPU implementation using matched inputs, reconstruction-quality
+targets and worker counts, and preserves the initial measurements.
+The earlier 1.49–2.31x speedups are against **deconwolf-rs**, not original C.
+On the smaller CPU fixture (56×90×120 image, 5×7×9 PSF), the optimized
+one-worker implementation matches C iteration throughput:
+
+| Method | Blockflow ms/update | Original C ms/update |
+| --- | ---: | ---: |
+| SHB | 24.34 | 24.84 |
+| RL | 25.59 | 26.99 |
+
+These 2–5% differences are treated as parity. Eight-tile, four-worker SHB
+retains a 14% iteration-cost penalty, while reaching the shared quality target
+faster. All 61 sampled outputs remain bitwise identical to the initial
+Blockflow implementation. See the
+[current benchmark results](examples/deconvolution-ome-zarr/benchmark/README.md#current-optimized-cpu-implementation)
+for five-run measurements, quality curves, cold/warm timing, memory scaling,
+raw records and reproduction commands.
+
 ## Whole-slide StarDist annotation example
 
 [`examples/stardist-ome-zarr`](examples/stardist-ome-zarr) shows normal

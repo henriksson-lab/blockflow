@@ -2,8 +2,8 @@
 //
 //! Out-of-core intensity pyramids for an **existing** OME-Zarr image.
 //!
-//! [`plan_pyramid`] reads an image group's multiscale metadata and decides the
-//! missing levels; [`build_pyramid`] writes them. Level 0 and every level that
+//! [`crate::intensity_pyramid::plan_pyramid`] reads an image group's multiscale metadata and decides the
+//! missing levels; [`crate::intensity_pyramid::build_pyramid`] writes them. Level 0 and every level that
 //! already exists are only ever read. Each new level is computed from the level
 //! before it, and the group's `multiscales[0].datasets` list is extended last,
 //! by a byte splice that leaves every other byte of the (often very large)
@@ -41,7 +41,7 @@
 //! the output represents the window, not the location of its winning sample.
 //! Clipped edge windows retain this regular lattice; their available samples'
 //! centroid can differ from the nominal centre.
-//! [`PyramidOptions::half_voxel_translation`] may be set to `false` for legacy
+//! [`crate::intensity_pyramid::PyramidOptions::half_voxel_translation`] may be set to `false` for legacy
 //! scale-only compatibility. That opt-out does not change the pooling kernel
 //! and intentionally loses voxel-centre alignment across levels. It is not the
 //! convention for first-sample decimation, which is a different sampling method.
@@ -61,7 +61,7 @@
 //! `f64` copy and the first reduction). `wave_units` is per level: just enough
 //! units that a wave holds about `8 * workers` sub-blocks (so every worker is
 //! busy even when one shard holds hundreds of chunks), and never more than
-//! fits in half of [`PyramidOptions::memory_budget`].
+//! fits in half of [`crate::intensity_pyramid::PyramidOptions::memory_budget`].
 
 use std::fs;
 use std::io::Write;
@@ -97,7 +97,7 @@ pub enum ShardChoice {
     Shape(Vec<usize>),
 }
 
-/// What [`plan_pyramid`] and [`build_pyramid`] are asked to do.
+/// What [`crate::intensity_pyramid::plan_pyramid`] and [`crate::intensity_pyramid::build_pyramid`] are asked to do.
 #[derive(Clone, Debug)]
 pub struct PyramidOptions {
     pub method: Downsample,
@@ -167,7 +167,7 @@ pub struct PlannedLevel {
     pub layout: StorageLayout,
 }
 
-/// Everything [`build_pyramid`] needs, and everything `--dry-run` prints.
+/// Everything [`crate::intensity_pyramid::build_pyramid`] needs, and everything `--dry-run` prints.
 #[derive(Clone, Debug)]
 pub struct PyramidPlan {
     /// The image group the levels are read from.
@@ -270,7 +270,7 @@ impl PyramidPlan {
     }
 }
 
-/// Progress of [`build_pyramid`]: called after every wave.
+/// Progress of [`crate::intensity_pyramid::build_pyramid`]: called after every wave.
 #[derive(Clone, Debug)]
 pub struct PyramidProgress {
     /// Index into `plan.new_levels`.

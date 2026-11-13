@@ -17,7 +17,7 @@
 //!   records every relationship a directory scan would otherwise have to
 //!   invent. A scan is never allowed to.
 //!
-//! Both yield [`SeriesRef`]s in a stable order.
+//! Both yield [`crate::collection::SeriesRef`]s in a stable order.
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};

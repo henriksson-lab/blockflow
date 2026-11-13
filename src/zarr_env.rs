@@ -1137,10 +1137,18 @@ impl StoredArray {
     /// partial-decode path, so a caller who can align their blocks can see
     /// whether they did.
     fn read_as<T: ElementOwned + VoxelElement>(&self, region: &Region) -> Result<Voxels> {
+        self.read_as_opt::<T>(region, &zarrs::array::codec::api::CodecOptions::default())
+    }
+
+    fn read_as_opt<T: ElementOwned + VoxelElement>(
+        &self,
+        region: &Region,
+        options: &zarrs::array::codec::api::CodecOptions,
+    ) -> Result<Voxels> {
         let subset = self.subset(region)?;
         let data: Vec<T> = self
             .array
-            .retrieve_array_subset(&subset)
+            .retrieve_array_subset_opt(&subset, options)
             .map_err(Error::backend)?;
         let shape = block_shape(region)?;
         let array = Array3::from_shape_vec((shape[0], shape[1], shape[2]), data).map_err(|_| {
@@ -1441,6 +1449,21 @@ pub struct AttachedImage {
 }
 
 impl AttachedImage {
+    /// Cached metadata and serial chunk decoding for bounded iterative reads.
+    pub(crate) fn region_reader(&self) -> Result<AttachedRegionReader> {
+        let array = self.open(0)?;
+        // Decoding a selected channel/time can still materialize a whole
+        // physical chunk. Include all axes, not just its projected z,y,x view.
+        let decoded_chunk_bytes = crate::zarr_layout::read_chunk_shape(&array.array)?
+            .into_iter()
+            .fold(array.dtype.size_of() as u64, |bytes, d| {
+                bytes.saturating_mul(d as u64)
+            });
+        Ok(AttachedRegionReader {
+            array,
+            decoded_chunk_bytes,
+        })
+    }
     /// The whole of the array in `dir`.
     pub fn at(dir: impl Into<PathBuf>) -> Self {
         Self {
@@ -1532,6 +1555,33 @@ impl AttachedImage {
             self.selection.clone(),
             Some(identity),
         )
+    }
+}
+
+pub(crate) struct AttachedRegionReader {
+    array: StoredArray,
+    decoded_chunk_bytes: u64,
+}
+
+impl AttachedRegionReader {
+    pub(crate) fn shape(&self) -> [usize; 3] {
+        std::array::from_fn(|a| self.array.shape[a])
+    }
+
+    pub(crate) fn decoded_chunk_bytes(&self) -> u64 {
+        self.decoded_chunk_bytes
+    }
+
+    pub(crate) fn dtype(&self) -> Dtype {
+        self.array.dtype
+    }
+
+    pub(crate) fn read(&self, region: &Region) -> Result<Voxels> {
+        region_within(region, &self.array.shape, "attached region reader")?;
+        let options = zarrs::array::codec::api::CodecOptions::default().with_concurrent_target(1);
+        by_dtype!(self.array.dtype, |Element| self
+            .array
+            .read_as_opt::<Element>(region, &options))
     }
 }
 

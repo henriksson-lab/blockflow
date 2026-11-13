@@ -16,6 +16,10 @@ register.
 | **C** | [`geometry-and-registration.md`](geometry-and-registration.md) | geometric transforms, resampling and coordinate conventions, registration primitives, mosaicking, projections and reslicing, surfaces |
 | **D** | [`channels-and-time.md`](channels-and-time.md) | the channel axis, the time axis, tracking, and whether the crate needs a fourth axis at all |
 
+A later [course comparison](../imageanalysis-course-gaps.md) checks current
+implementations against the local image-analysis course and identifies candidates
+for future support, including calibration and quantitative microscopy.
+
 ---
 
 ## 1. What this survey is, and what it is not

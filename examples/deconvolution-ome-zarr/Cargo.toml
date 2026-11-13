@@ -1,0 +1,13 @@
+[package]
+name = "blockflow-deconvolution-ome-zarr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+default-run = "blockflow-deconvolution-ome-zarr"
+
+[dependencies]
+blockflow = { path = "../..", features = ["zarr"] }
+clap = { version = "4.5", features = ["derive"] }
+ndarray = "0.17"
+serde_json = "1"
