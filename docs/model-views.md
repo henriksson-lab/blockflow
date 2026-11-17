@@ -97,3 +97,39 @@ caller-selected lists and checkpoint compatibility, and output ownership.
 `cargo test --release --locked -p blockflow --test sampling` checks existing
 sampler policies, budgets and value/gradient behavior alongside the shared
 roundoff fix. No worker ABI or GPU dependency changes are included.
+
+## Bounded materialization
+
+`model_view_sampling::materialize` samples one explicitly selected channel and
+ time point through the existing `SampleSource`/`sample_points` path. Callers
+assemble multiple declared channels by looping selections. `SelectedSource`
+asserts dataset revision, channel, time, stored level and coordinate units;
+identities are checked against the view, not independently discovered from a
+`SampleSource`, whose interface exposes only calibrated layout and pixels.
+
+This first primitive requires a genuine selected stored grid: `actual_grid`
+must equal `stored_grid`. A physical-pitch request is supported when it resolves
+to that same genuine grid. A changed resolved grid fails explicitly until an
+actual resampled-source adapter exists. It does not replace two resamplings with
+one. Final `ModelView.grid` centres may be oblique, reflected, planar or cropped;
+they are sampled directly using an explicit `linear` extraction record.
+
+`FullAcquisition` declares a rectangular acquisition cell domain.
+`ExportedCrop` instead proves an integer crop of that full selected level, with
+unchanged calibration. Coverage distinguishes outside those half-open acquisition
+cells, inside cells but unsupported centre interpolation, unexported crop
+context, source-masked unknown values, and acquired values (including zero).
+Invalid values are NaN with explicit statuses. Per-view coverage descriptors are
+not opened or used to override source validity; the result records
+`declared_view_coverage_consumed=false`. This is not a physical tissue mask.
+
+An optional `ViewRegion` owns a bounded output core. The memory budget includes
+owned output values/statuses, batch coordinates/results, and existing sampler
+workspace including declared source cache/decoder scratch. Small descriptors,
+allocator overhead, and unrelated caller memory are excluded. Chunk-read and
+decoded-byte limits apply cumulatively across batches. No partial output is
+returned after an IO or budget error. Changing batch size preserves values and
+coverage but may change source read counts; no extra cache is introduced.
+
+Run `cargo test --release --locked -p blockflow --test model_view_sampling` for
+analytic ramp, physical alignment, coverage and cumulative-budget regressions.

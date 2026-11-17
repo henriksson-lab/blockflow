@@ -194,6 +194,8 @@ pub mod model_training;
 pub mod model_worker;
 /// Physical volume/plane model views and output geometry; no model runtime.
 pub mod model_views;
+/// Bounded single-channel model-view materialization via the existing sampler.
+pub mod model_view_sampling;
 pub mod net;
 /// The `.npy` array file format: a header, an element type, a memory order and
 /// a flat contiguous buffer. Whole arrays of any rank, `Voxels` for the rank-3
