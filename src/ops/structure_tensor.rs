@@ -61,6 +61,12 @@
 //! which term binds is the mistake that document exists to avoid. If a
 //! measurement later says the feature stack binds, this is where the saving is.
 
+#[path = "tensor_eigensystem.rs"]
+mod eigensystem;
+pub use eigensystem::{
+    psd_eigensystem, tensor_axis_into, PsdEigensystem, TensorAxisOutputs, TensorCalibration,
+};
+
 use ndarray::{Array3, ArrayView3, ArrayViewMut3};
 
 use crate::dtype::Dtype;
@@ -253,6 +259,84 @@ impl StructureTensor {
         }
         let dim = (input.shape()[0], input.shape()[1], input.shape()[2]);
 
+        let integrated = self.integrated_components(input)?;
+
+        // 4. The decomposition, which is `ridge`'s. One closed form in the
+        //    crate, and its documented care about repeated roots and scaling is
+        //    care this op inherits rather than repeats.
+        for i in 0..dim.0 {
+            for j in 0..dim.1 {
+                for k in 0..dim.2 {
+                    let tensor = [
+                        integrated[0][[i, j, k]],
+                        integrated[1][[i, j, k]],
+                        integrated[2][[i, j, k]],
+                        integrated[3][[i, j, k]],
+                        integrated[4][[i, j, k]],
+                        integrated[5][[i, j, k]],
+                    ];
+                    let values = symmetric_eigenvalues(tensor);
+                    for which in 0..3 {
+                        out[which][[i, j, k]] = values[which];
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Six once-computed smoothed gradient products in ARRAY-axis order
+    /// `[00,11,22,01,02,12]`, still INDEX derivatives. This does not infer
+    /// acquisition support. Use an explicit TensorCalibration for physical axes.
+    pub fn components_into<T>(
+        &self,
+        input: ArrayView3<'_, T>,
+        out: [ArrayViewMut3<'_, f64>; 6],
+    ) -> Result<()>
+    where
+        T: Copy + Into<f64>,
+    {
+        for slot in &out {
+            shapes_agree(input.shape(), slot.shape(), "structure tensor components")?;
+        }
+        let components = self.integrated_components(input)?;
+        for (component, mut slot) in components.iter().zip(out) {
+            slot.assign(component);
+        }
+        Ok(())
+    }
+
+    /// Compute tensor components ONCE and output physical-XYZ minimum axis,
+    /// sorted eigenvalues, numerical validity, trace and line uniqueness.
+    /// Sigma/rho remain in ARRAY voxels. Calibration must explicitly map array
+    /// axes to XYZ and index derivatives to one physical length unit.
+    ///
+    /// Supplied known fractions are separate uncertainty from a support-aware
+    /// caller; this unmasked Gaussian kernel cannot derive them. Absent support
+    /// is NaN unknown, never declared full support or a calibrated confidence.
+    pub fn axis_into<T>(
+        &self,
+        input: ArrayView3<'_, T>,
+        calibration: TensorCalibration,
+        known_weight_fraction: Option<ArrayView3<'_, f64>>,
+        out: TensorAxisOutputs<'_>,
+    ) -> Result<()>
+    where
+        T: Copy + Into<f64>,
+    {
+        let components = self.integrated_components(input)?;
+        tensor_axis_into(
+            components.each_ref().map(|a| a.view()),
+            calibration,
+            known_weight_fraction,
+            out,
+        )
+    }
+
+    fn integrated_components<T>(&self, input: ArrayView3<'_, T>) -> Result<[Array3<f64>; 6]>
+    where
+        T: Copy + Into<f64>,
+    {
+        let dim = (input.shape()[0], input.shape()[1], input.shape()[2]);
         // 1. The image at the derivative scale.
         let mut smoothed = Array3::<f64>::zeros(dim);
         let derivative = [
@@ -316,28 +400,7 @@ impl StructureTensor {
             )?;
         }
 
-        // 4. The decomposition, which is `ridge`'s. One closed form in the
-        //    crate, and its documented care about repeated roots and scaling is
-        //    care this op inherits rather than repeats.
-        for i in 0..dim.0 {
-            for j in 0..dim.1 {
-                for k in 0..dim.2 {
-                    let tensor = [
-                        integrated[0][[i, j, k]],
-                        integrated[1][[i, j, k]],
-                        integrated[2][[i, j, k]],
-                        integrated[3][[i, j, k]],
-                        integrated[4][[i, j, k]],
-                        integrated[5][[i, j, k]],
-                    ];
-                    let values = symmetric_eigenvalues(tensor);
-                    for which in 0..3 {
-                        out[which][[i, j, k]] = values[which];
-                    }
-                }
-            }
-        }
-        Ok(())
+        Ok(integrated)
     }
 }
 
