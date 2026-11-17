@@ -173,11 +173,38 @@ pub fn sampling_working_bytes(layout: &SourceLayout, points: usize) -> Result<us
     let chunk = mul(count(shape)?, add(layout.dtype.size_of(), 1)?)?;
     add(add(requests, layout.additional_workspace_bytes)?, chunk)
 }
+/// Snap only inverse-coordinate roundoff, never a half-voxel extension.
+/// `operand_scale` bounds absolute physical-to-index arithmetic magnitudes.
+/// This is an arithmetic roundoff estimate, not a certified interval bound.
+/// The named precision policy limits supported index uncertainty; it is not
+/// proof that other coordinate representations could not resolve the query.
+/// Non-finite queries retain ordinary outside status.
+pub const MAX_SAMPLE_INDEX_ROUNDOFF: f64 = 1e-6;
+
+pub(crate) fn snap_sample_index(value: f64, operand_scale: f64) -> Result<f64> {
+    if !value.is_finite() {
+        return Ok(value);
+    }
+    let error = 16. * f64::EPSILON * (operand_scale + value.abs()).max(1.);
+    if !error.is_finite() || error >= MAX_SAMPLE_INDEX_ROUNDOFF {
+        return Err(Error::invalid(
+            "physical sample coordinate exceeds supported index-roundoff policy (1e-6 voxel)",
+        ));
+    }
+    let nearest = value.round();
+    Ok(if (value - nearest).abs() <= error {
+        nearest
+    } else {
+        value
+    })
+}
+
 /// Fill caller-owned results. Integer values are numerically converted to f64;
 /// U64/I64 above its exact integer range therefore lose precision. At the upper
 /// acquisition boundary the gradient is the inward linear-cell derivative.
-/// Singleton axes have zero gradient. Indices within eight relative machine
-/// epsilons of an integer snap to that centre; interior knots use the forward
+/// Singleton axes have zero gradient. Integer snapping uses a roundoff estimate
+/// from physical operand magnitudes and inverse spacing, subject to
+/// [`MAX_SAMPLE_INDEX_ROUNDOFF`]; interior knots use the forward
 /// cell derivative. A masked/nonfinite contributing value
 /// invalidates the value only for nonzero value weight. Gradient validity is
 /// separate, so an isolated valid pixel keeps its value at its exact centre.
@@ -214,16 +241,24 @@ pub fn sample_points(
     for (point, p) in positions_xyz.iter().enumerate() {
         let q: [f64; 3] =
             std::array::from_fn(|i| (p[i] - layout.origin_xyz[i]) / layout.spacing_xyz[i]);
+        // Preserve non-finite/remote outside behavior before precision checks.
+        // A whole index outside the centre domain cannot be boundary roundoff
+        // under the supported subvoxel precision policy.
+        if (0..3).any(|i| {
+            !q[i].is_finite() || q[i] < -1. || q[i] > (layout.shape_zyx[2 - i] - 1) as f64 + 1.
+        }) {
+            stats.outside_points += 1;
+            continue;
+        }
         // Roundoff in the physical->index inverse must not turn an exact
         // observed centre into a tiny masked interpolation across a tear.
-        let q = q.map(|v| {
-            let nearest = v.round();
-            if (v - nearest).abs() <= 8. * f64::EPSILON * v.abs().max(1.) {
-                nearest
-            } else {
-                v
-            }
-        });
+        let mut q = q;
+        for i in 0..3 {
+            q[i] = snap_sample_index(
+                q[i],
+                (p[i].abs() + layout.origin_xyz[i].abs()) / layout.spacing_xyz[i],
+            )?;
+        }
         if (0..3)
             .any(|i| !q[i].is_finite() || q[i] < 0. || q[i] > (layout.shape_zyx[2 - i] - 1) as f64)
         {

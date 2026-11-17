@@ -192,6 +192,8 @@ pub mod model_segment;
 pub mod model_training;
 /// Versioned, bounded wire contract for server-configured native model workers.
 pub mod model_worker;
+/// Physical volume/plane model views and output geometry; no model runtime.
+pub mod model_views;
 pub mod net;
 /// The `.npy` array file format: a header, an element type, a memory order and
 /// a flat contiguous buffer. Whole arrays of any rank, `Voxels` for the rank-3
