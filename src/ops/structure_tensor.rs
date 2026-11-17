@@ -63,9 +63,12 @@
 
 #[path = "tensor_eigensystem.rs"]
 mod eigensystem;
+#[path = "support_tensor.rs"]
+mod support;
 pub use eigensystem::{
     psd_eigensystem, tensor_axis_into, PsdEigensystem, TensorAxisOutputs, TensorCalibration,
 };
+pub use support::{support_weighted_components, SupportWeightedTensor};
 
 use ndarray::{Array3, ArrayView3, ArrayViewMut3};
 
