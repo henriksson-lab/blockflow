@@ -42,6 +42,9 @@ correctness model.
 | Question | Explanation |
 | --- | --- |
 | What do images, phases and tasks represent? | [Data model](data-model.qmd) |
+| How do channels, time, series and pyramid levels fit together? | [Multidimensional acquisitions](multidimensional.qmd) |
+| What happens from a stored chunk to a finished output? | [One complete execution story](execution-story.qmd) |
+| Which decisions are automatic and which must I configure? | [Automatic choices](automatic-choices.qmd) |
 | Which neighboring data must a block receive? | [Dependencies and halos](halos.qmd) |
 | Who chooses phase boundaries and block grids? | [Planning](planning.qmd) |
 | When does composing operations save storage? | [Fusion](fusion.qmd) |

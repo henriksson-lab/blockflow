@@ -103,3 +103,9 @@ When an example exposes `--block`, `--workers` and `--memory-mb`, record them
 alongside the algorithm parameters. Those flags are CLI-specific; not every
 example uses the same names. Inspect the resulting phase geometry and measure a
 representative crop before choosing a full-image configuration.
+
+For the complete calculation behind one actual-shaped task, see the
+[execution story](../design/execution-story.qmd): it separates the owned core,
+requested halo region and full decoded source chunks. The
+[automatic-choice guide](../design/automatic-choices.qmd) distinguishes caller
+settings from planner selection and backend output chunking.

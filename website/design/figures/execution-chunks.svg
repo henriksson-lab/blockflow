@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="660" viewBox="0 0 1000 660" role="img" aria-labelledby="title desc">
+<title id="title">Compute core, halo read and intersected storage chunks</title>
+<desc id="desc">An x-y view of the selected 512 by 512 image. Source chunks are 64 by 64. The owned core covers 128 through 255. A radius-three filter requests 125 through 258, touching four chunks per axis. With four z chunks, a cold read intersects 64 source chunks.</desc>
+<rect width="1000" height="660" fill="white"/>
+<g font-family="sans-serif" font-size="16" fill="#28333b">
+<text x="55" y="30" font-size="21" font-weight="600">One smoothing task in the selected spatial volume</text>
+<text x="55" y="57">Storage grid in x/y; indices are voxel coordinates.</text>
+<rect x="55" y="95" width="512" height="512" fill="#f7f9fa"/>
+<rect x="119" y="159" width="256" height="256" fill="#f6f0de"/>
+<rect x="183" y="223" width="128" height="128" fill="#e6f3f5"/>
+<path d="M55 95v512 M55 95h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="55" y="83" font-size="12" text-anchor="middle">0</text>
+<text x="45" y="99" font-size="12" text-anchor="end">0</text>
+<path d="M119 95v512 M55 159h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="119" y="83" font-size="12" text-anchor="middle">64</text>
+<text x="45" y="163" font-size="12" text-anchor="end">64</text>
+<path d="M183 95v512 M55 223h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="183" y="83" font-size="12" text-anchor="middle">128</text>
+<text x="45" y="227" font-size="12" text-anchor="end">128</text>
+<path d="M247 95v512 M55 287h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="247" y="83" font-size="12" text-anchor="middle">192</text>
+<text x="45" y="291" font-size="12" text-anchor="end">192</text>
+<path d="M311 95v512 M55 351h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="311" y="83" font-size="12" text-anchor="middle">256</text>
+<text x="45" y="355" font-size="12" text-anchor="end">256</text>
+<path d="M375 95v512 M55 415h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="375" y="83" font-size="12" text-anchor="middle">320</text>
+<text x="45" y="419" font-size="12" text-anchor="end">320</text>
+<path d="M439 95v512 M55 479h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="439" y="83" font-size="12" text-anchor="middle">384</text>
+<text x="45" y="483" font-size="12" text-anchor="end">384</text>
+<path d="M503 95v512 M55 543h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="503" y="83" font-size="12" text-anchor="middle">448</text>
+<text x="45" y="547" font-size="12" text-anchor="end">448</text>
+<path d="M567 95v512 M55 607h512" fill="none" stroke="#9caab3" stroke-width="1"/>
+<text x="567" y="83" font-size="12" text-anchor="middle">512</text>
+<text x="45" y="611" font-size="12" text-anchor="end">512</text>
+<rect x="180" y="220" width="134" height="134" fill="none" stroke="#6b4fa0" stroke-width="4"/>
+<rect x="183" y="223" width="128" height="128" fill="none" stroke="#2a7f8f" stroke-width="2"/>
+<text x="247" y="285" text-anchor="middle" font-weight="600">Owned core</text>
+<text x="247" y="307" text-anchor="middle">[128,256)²</text>
+<text x="615" y="125" font-weight="600" fill="#2a7f8f">Compute core</text>
+<text x="615" y="151">128 × 128 outputs in this plane</text>
+<text x="615" y="193" font-weight="600" fill="#6b4fa0">Requested halo read</text>
+<text x="615" y="219">[125,259) on each axis</text>
+<text x="615" y="245">134 × 134 source samples</text>
+<text x="615" y="287" font-weight="600" fill="#8a6a12">Intersected source chunks</text>
+<text x="615" y="313">Chunk indices 1, 2, 3, 4</text>
+<text x="615" y="339">4 × 4 = 16 chunks per z slab</text>
+<text x="615" y="381" font-weight="600">Now include z</text>
+<text x="615" y="407">Core [16,32), read [13,35)</text>
+<text x="615" y="433">Chunk depth 8 → 4 z chunks</text>
+<text x="615" y="459">4 × 4 × 4 = 64 chunks</text>
+<text x="615" y="501">4 MiB decoded u16 chunk payload</text>
+<text x="615" y="527">versus 0.753 MiB requested samples</text>
+<text x="615" y="569">This is a cold-read accounting example.</text>
+<text x="615" y="595">A shared cache can reuse chunks.</text>
+</g></svg>

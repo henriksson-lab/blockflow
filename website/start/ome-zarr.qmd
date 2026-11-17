@@ -119,3 +119,8 @@ Finally, distinguish an OME image-group path from a raw Zarr array path. The
 OME selector expects image metadata; some examples intentionally accept the
 directory containing one array's `zarr.json`. Check the example's input contract
 instead of adding or removing `/0` until a path opens.
+
+See [multidimensional acquisitions](../design/multidimensional.qmd) for a worked
+time/channel selection, singleton 2D axes and series publication. The
+[complete execution story](../design/execution-story.qmd) follows that selection
+through storage chunks, compute blocks and publication.

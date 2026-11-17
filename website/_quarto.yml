@@ -69,6 +69,9 @@ website:
         href: design/index.qmd
         contents:
           - design/data-model.qmd
+          - design/multidimensional.qmd
+          - design/execution-story.qmd
+          - design/automatic-choices.qmd
           - design/halos.qmd
           - design/planning.qmd
           - design/fusion.qmd

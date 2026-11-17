@@ -45,6 +45,14 @@ region, the halo, makes local computations agree across block boundaries. The
 plan records those requirements before execution; scheduling changes when and
 where work runs while preserving the declared computation.
 
+## Follow one acquisition through the system
+
+Three connected explanations use the same two-channel time series. Start with
+[how acquisition dimensions become spatial volumes](design/multidimensional.qmd),
+follow [one smoothing and thresholding run](design/execution-story.qmd), then
+see [which choices Blockflow makes automatically](design/automatic-choices.qmd).
+The example keeps storage chunks, compute blocks and source halos distinct.
+
 ## Practical boundaries
 
 Blockflow is experimental and its API is evolving. Pin a Git revision for

@@ -107,3 +107,8 @@ The scheduler can adjust concurrency and ready-task order while honoring the
 recorded decomposition. It cannot repair a wrong required reach or invent a
 new phase partition. This is the boundary between [planning](planning.qmd)
 and [execution policy](scheduler.qmd).
+
+For a decision-by-decision account of explicit assembly, opt-in searches and
+runtime defaults, see [what Blockflow chooses automatically](automatic-choices.qmd).
+The [execution story](execution-story.qmd) follows an explicit grid through
+source chunk reads and output writes.

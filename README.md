@@ -27,7 +27,7 @@ This crate aims to resolve the problem using the following ingredients:
 
 * Operations are represented as a DAG (direct acyclic graph), representing dependencies
 * Borrowing from database query planners, statistics about compute times are gathered during execution 
-* A 6d scheduler figures out the best order and adapts in realtime based on statistics
+* A dependency-aware scheduler orders ready tasks and adapts concurrency within the planned spatial block geometry
 * Designed for multiple compute nodes, GPUs and heterogenous compute environments from day one
 * OME-Zarr is used to enable distributed computing on chunks of image data
 
