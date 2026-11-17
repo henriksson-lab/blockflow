@@ -2,35 +2,116 @@
 title: "Correctness contracts"
 ---
 
-Blockflow's flexibility depends on a small number of contracts that must remain true when blocks, execution order or hardware change.
+Blockflow's checks make execution geometry reviewable, but they cannot discover
+an algorithm's undeclared dependency by inspecting its arithmetic. Correctness
+comes from a chain of explicit contracts: the operation tells the truth, the
+plan provisions it, the graph orders its producers, and the executor publishes
+only valid owned outputs.
 
 ```{mermaid}
 %%| label: fig-design-correctness
-%%| fig-cap: "Declared requirements, plan validation, execution rules and reference tests support one another."
-flowchart LR
-  A["Operation declares requirements"] --> B["Plan validates geometry, sources and types"]
-  B --> C["Executor honors dependencies and ownership"]
-  C --> D["Tests compare valid outputs and failure cases"]
+%%| fig-cap: "Each layer checks a different claim. A later layer cannot repair a missing algorithm requirement."
+flowchart TB
+  A["Operation: true dependencies and types"] --> B["Plan: sufficient source geometry"]
+  B --> C["Graph: producers cover each read"]
+  C --> D["Executor: wait, compute and commit valid output"]
+  D --> E["Independent numerical and seam tests"]
 ```
 
-## Geometry and ownership
+## Dependency declarations are scientific claims
 
-An operation's required reach must be independent of the plan's granted halo. Producer outputs must cover every consumer read in the correct image and coordinate space. Owned cores tile the output; halos supply context rather than extra ownership.
+[`BlockOp::reach`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) and [`BlockOp::reach_spec`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) state what the algorithm needs beyond
+an output position. They must be derived from the kernel and its parameters,
+independently of the halo selected by the plan. If an implementation reads
+three neighbors but declares one, a plan that faithfully supplies one can still
+produce a complete, plausible, wrong image.
 
-For detected objects, choose an anchor and emit the object only from the block owning that anchor. Fitting windows and suppression neighborhoods still need adequate context. This prevents duplicate or missing results at internal seams.
+The geometry check can detect a granted halo narrower than the **declared**
+reach. It cannot detect a declaration that understates the real kernel. That
+last claim needs a mathematical derivation and numerical tests. A finite Gaussian
+support, derivative radius, interpolation footprint or convolution support should
+be calculated from the exact implementation, including rounding and truncation.
 
-## Types and explicit sources
+Additional operands must be declared with [`SourceInput`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L524) or represented by an
+explicit source leaf. Fetching an unplanned image from inside a kernel would
+hide producer dependencies, buffer lifetimes and resource costs from the plan.
+[`Dtype`](https://github.com/henriksson-lab/blockflow/blob/main/src/dtype.rs#L22) acceptance and production likewise belong in the contract: successful
+allocation does not prove that a kernel implements integer labels or floating
+intensity with the requested semantics.
 
-An op declares accepted input types and its produced type. The default `BlockOp` acceptance is `F64`; feeding another type requires an explicit supported implementation or conversion. Additional operands must be named so the plan can validate dependencies, retain source images and charge buffers.
+## Valid output is a geometric property
 
-## Declared algebraic shortcuts
+[`BlockGeometry`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L342) distinguishes a core, read region and valid output. A kernel
+may calculate its entire supplied buffer, but only the region with satisfied
+dependencies may be committed. Across a phase, those valid outputs must cover
+the intended domain exactly. [`boxes_tile_exactly`](https://github.com/henriksson-lab/blockflow/blob/main/src/tiling.rs#L157) checks the partition rather
+than trusting that a caller's nominal block size implies complete coverage.
 
-Uniform-block skipping requires an explicit `constant_maps_to` declaration. Dirty-block skipping requires a stationary iterative update. Within-block slicing needs a slicing declaration. The executor must not infer these properties just because an operation looks local or because one input happened to be empty.
+Internal block edges are not true image boundaries. A clamped derivative can
+be well defined at the outer face of an image and still be wrong if it clamps
+at every tile seam. The operation's [`Anchor`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L44) preserves where the buffer lies in
+the global domain so the same boundary policy can apply consistently.
 
-For unordered fragment processing, order-independence is checked against reversed input traversal. A reduction that uses floating-point addition may need an explicit reproducibility policy rather than assuming mathematical commutativity implies identical machine results.
+Mapped source geometry needs equivalent care. A consumer on a different grid
+must wait for every producer region covering its actual source footprint.
+[`TaskGraph`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L103) checks those dependencies per image; producer block indices need not
+match consumer block indices.
 
-## Verification strategy
+## Order, global state and fixed points
 
-Compare multiple block grids, seam positions and worker counts against an independent numerical or resident reference. Include true image boundaries, anisotropic spacing, invalid values, additional sources and deliberately insufficient resources where relevant. Bitwise equality is appropriate when the arithmetic order is preserved; use justified tolerances when an algorithm changes reduction or approximation order.
+A reduction must see every contribution it promises to use. [`FragmentOp::barrier`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263)
+is a binding ordering property, while [`SchedulePriority`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) only ranks already
+ready tasks. Substituting phase-major preference for a barrier can produce an
+answer that depends on which worker happened to finish first.
 
-A performance comparison must verify equivalent outputs and clearly state timing boundaries. Run Rust examples, tests and measurements in release mode. Faster execution is useful only after the geometry and numerical behavior have been checked.
+[`Coverage`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L198) distinguishes a complete stream containing empty block contributions
+from one in which required contributions were never written. [`SeamFold`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1211) makes
+order-independence claims explicit. Floating-point accumulation can change with
+partition and traversal even when an algebraic sum looks associative; use an
+accumulator and contract suited to the required reproducibility.
+
+[`IterativeOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274) adds a temporal contract. Every substage reads a consistent
+previous state, and the next state becomes visible only after its blocks finish.
+A fixed iteration count is not a proof of a fixed point. The executor's
+[`SubstageLimit`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L185) guards runaway work and returns failure when the operation has
+not converged. The [iteration page](iteration.qmd) explains which operations use
+that route and why tile-local convergence is insufficient.
+
+## Safe shortcuts need stronger declarations
+
+A uniform block can be skipped only when every relevant operation declares the
+correct [`BlockOp::constant_maps_to`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) result over the supplied read extent. A
+zero core with nonzero halo is not necessarily a uniform input to a stencil.
+Likewise, missing metadata is not a proof that an object region is empty.
+
+[`FragmentOp::prepare`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) can avoid pixel work using declared summaries, but its
+completed output must still satisfy pixel and fragment coverage. A shortcut is
+part of the algorithm's contract, not a scheduler guess based on values that
+were never read.
+
+[`Slicing`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L623) is another independent promise. A kernel with bounded reach may still
+carry scan state and be unsafe to cut inside one block. [`IterativeOp::stationary`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274)
+permits dirty-block skipping only when repeated unchanged operand windows
+produce unchanged results regardless of substage index. A false declaration of
+safe slicing or stationarity can preserve plausible output shapes while changing
+values.
+
+## Tests should target the possible wrong answers
+
+Use an independent resident or mathematical oracle on a small enough fixture.
+Then vary block shape, seam placement, worker count and legal scheduling policy.
+Include true edges, anisotropic dimensions, extra inputs and invalid samples.
+An identity transform or all-zero image alone can let a broken halo pass
+vacuously; include features deliberately crossing seams.
+
+For a radius-two filter followed by a radius-one filter, test both the correctly
+composed radius-three dependency and an intentionally insufficient grant. For a
+fixed point, include a propagation corridor crossing several blocks and an
+oscillating rule that must reach the guard. For branch and fragment reductions,
+change traversal order as well as block boundaries.
+
+Bitwise identity is a strong and appropriate requirement when arithmetic order
+is unchanged. When a solver or reduction intentionally changes floating-point
+order, use an independently justified tolerance or task-specific metric and
+state the convention. Performance measurements are useful only after those
+output controls pass, and Rust measurements use release builds.

@@ -2,26 +2,123 @@
 title: "Calibration and restoration"
 ---
 
-These examples form useful building blocks for quantitative fluorescence workflows. Run each independently first; acquisition compatibility remains the application's responsibility.
+Quantitative fluorescence workflows often need several calibrations, but each
+calibration answers a different question. Camera maps describe detector response,
+a PSF describes spatial blur, and spectral controls describe channel mixing.
+Run each prepared example independently before connecting them to real data.
+Compatibility of acquisitions, units and noise models remains explicit.
 
 ```{mermaid}
-flowchart LR
-  D[Repeated dark and flat images] --> C[Camera calibration]
-  B[Isolated bead image] --> P[PSF fitting]
-  P --> R[RL or SHB restoration]
-  S[Fluorescence image] --> R
-  U[Pure and blank controls] --> N[Calibrated NNLS]
+%%| label: fig-calibration-products
+%%| fig-cap: "Calibration outputs parameterize later image computations; the separate branches do not imply that their noise assumptions are interchangeable."
+flowchart TB
+  D["Repeated dark and flat images"] --> C["Camera maps and signed correction"]
+  B["Isolated bead image"] --> P["Measured and fitted PSFs"]
+  P --> R["RL or SHB reconstruction"]
+  S["Nonnegative sample image"] --> R
+  U["Blank and pure controls"] --> N["Spectral matrix and NNLS images"]
 ```
 
-| Example | Produces | Main constraint |
-| --- | --- | --- |
-| [Camera calibration](https://github.com/henriksson-lab/blockflow/tree/main/examples/camera-calibration) | Offset, gain, temporal dark-noise and validity maps; signed corrected image | Matched sensor frames and stable repeated acquisitions; no illumination-field model |
-| [PSF fitting](https://github.com/henriksson-lab/blockflow/tree/main/examples/psf-fit-ome-zarr) | Empirical and fitted Gaussian PSFs plus rejection diagnostics | Isolated unsaturated beads, Poisson-only fit, finite output window |
-| [Deconvolution](https://github.com/henriksson-lab/blockflow/tree/main/examples/deconvolution-ome-zarr) | Restored f32 OME-Zarr and run report | Nonnegative observations and finite PSF on the selected voxel grid |
-| [Spectral unmixing](https://github.com/henriksson-lab/blockflow/tree/main/examples/spectral-unmixing) | Nonnegative component images, residual and validity diagnostics | Registered detector channels and identifiable control-derived spectra |
+## Camera maps from repeated frames
 
-The PSF example's outputs can be supplied to the deconvolution CLI as PSF array paths. Check voxel spacing and crop support before doing so: normalization cannot restore tails removed by an undersized PSF window.
+The [camera example](https://github.com/henriksson-lab/blockflow/tree/main/examples/camera-calibration)
+uses dark repeats and at least three illuminated levels. For each sensor pixel,
+[`RepeatMomentsKernel`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/camera.rs#L60) updates a mean, unbiased sample variance and count using
+stable repeated-frame statistics. It processes a bounded batch of frames and
+retains three disk-backed statistics maps between batches. Memory therefore does
+not grow with the total number of repeats.
 
-Camera correction preserves negative noisy values. Do not feed those directly into a Poisson-only spot likelihood or nonnegative-observation deconvolution model. The examples intentionally expose their differing statistical assumptions.
+[`CameraCalibrationKernel`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/camera.rs#L192) fits variance in ADU squared against dark-subtracted
+mean in ADU. The slope is inverse gain when gain is expressed as electrons per
+ADU. The regression has a free intercept; the measured dark variance is retained
+separately rather than silently forcing the fit through an assumed read-noise
+term. Invalid or saturated measurements reduce the usable sample count.
 
-The deconvolution example has a [saved original-C benchmark](https://github.com/henriksson-lab/blockflow/tree/main/examples/deconvolution-ome-zarr/benchmark). Compare matched inputs, worker counts and reconstruction quality; iteration count alone is not a complete comparison.
+[`ApplyCameraKernel`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/camera.rs#L279) computes `(sample - offset) * gain` and preserves negative
+noise fluctuations. The output is a signed measurement, not a nonnegative
+estimate produced by clipping. Inspect gain, fit-quality and validity maps before
+using the corrected image. Dark variance includes dark-current shot noise and
+other temporal effects unless those are negligible; the example does not
+separate them automatically or estimate an illumination flat field.
+
+```bash
+cargo run --release -p blockflow-camera-calibration -- \
+  prepare --out /tmp/camera-demo
+cargo run --release -p blockflow-camera-calibration -- \
+  run --config /tmp/camera-demo/config.json --out /tmp/camera-demo/calibrated
+```
+
+The prepared fixture has controlled moments and a known invalid pixel. It tests
+the software route; its exact recovery is not a claim about experimental
+precision with only a few acquired frames. Keep exposure, temperature and camera
+settings matched while changing illumination between calibration levels.
+
+## Fit a PSF from beads
+
+The [PSF example](https://github.com/henriksson-lab/blockflow/tree/main/examples/psf-fit-ome-zarr)
+first builds a LoG response image and then uses [`BeadFitOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/psf_fit/planned.rs#L270) to fit raw source
+windows around isolated response maxima. Detection and fitting use different
+images: fitting a sharpened response would not measure the acquisition's PSF.
+Each anchor is owned by one output core, while fitting and crowding tests read
+explicit neighborhoods across seams.
+
+Accepted fits contribute equally after background subtraction, subpixel
+alignment and flux normalization. [`PsfAccumulator`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/psf_fit/planned.rs#L107) pools both measured patches
+and fitted Gaussian models into small summaries. The measured PSF can preserve
+asymmetry; the model PSF is smoother but assumes independent axis-aligned
+Gaussian widths. Both are finite crops, so inspect tail support and the reported
+model mass inside the output crop before normalizing away truncation evidence.
+
+```bash
+cargo run --release -p blockflow-psf-fit-ome-zarr -- \
+  prepare --out /tmp/psf-demo
+cargo run --release -p blockflow-psf-fit-ome-zarr -- \
+  run --input /tmp/psf-demo/beads --out /tmp/psf-demo/fitted \
+  --saturation 4095 --workers 2 --memory-mb 512
+```
+
+Inspect `beads.csv` and `summary.json`, not only the final PSF. A low detection
+threshold can add noise peaks that make good beads appear crowded. Finite bead
+diameter, saturated cores, insufficient windows and spatially varying optics
+all limit the interpretation. This is an observed bead response under a
+Poisson-only fit, not finite-bead correction or a camera read-noise likelihood.
+
+## Reconstruct with a finite PSF
+
+The [deconvolution example](https://github.com/henriksson-lab/blockflow/tree/main/examples/deconvolution-ome-zarr)
+accepts either exported PSF array. Match the PSF's sampling grid to the image;
+a kernel measured at a different voxel spacing does not become compatible just
+because it has unit sum.
+
+The region [`Source`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolution/solver.rs#L45) and [`StateStore`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolution/solver.rs#L62) interfaces let the RL/SHB solver exchange
+halos for each convolution pass. With [`ZarrState`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolution/zarr.rs#L62), four scratch images retain
+state on disk; iteration count does not multiply a single giant input halo.
+This is separate from the current generic iterative executor's resident state
+buffers. Boundary normalization, initialization and stopping rules are part of
+the reconstruction definition and are recorded by the example.
+
+Camera-corrected negative values cannot be passed unchanged to its nonnegative
+observation model. Clipping is a statistical change, not an innocent storage
+conversion. Check the example's input contract before joining calibration steps.
+For speed, compare both iteration throughput and time to a common reconstruction
+quality in the [saved original-C benchmark](https://github.com/henriksson-lab/blockflow/tree/main/examples/deconvolution-ome-zarr/benchmark).
+
+## Calibrate spectral unmixing
+
+The [unmixing example](https://github.com/henriksson-lab/blockflow/tree/main/examples/spectral-unmixing)
+estimates a constant background per detector from blank images, then estimates
+unit-sum spectra from pure-component controls. [`NnlsModel`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/unmixing.rs#L67) solves a weighted,
+nonnegative abundance problem; [`NnlsKernel`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/unmixing.rs#L298) shares that solve across component,
+residual and convergence diagnostic outputs.
+
+Detector channels must be registered within each acquisition. Different control
+fields can have different sizes and origins because the fitted spectrum is a
+small global calibration. Joint pixel selection across detectors prevents each
+channel's mean from describing a different foreground population. Signed blank
+values remain eligible rather than biasing the offset by discarding negatives.
+
+Inspect the matrix, clipped negative control channels, QR-factor conditioning,
+residual and validity outputs. Abundances are total detected signal in the
+supplied channel normalization, not absolute fluorophore concentration. A
+numerically converged fit can still have a large residual when controls are not
+representative or the linear mixing model is wrong.

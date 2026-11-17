@@ -3,7 +3,7 @@ title: "Measurements and relationships"
 ---
 
 Measurement coverage is much broader than basic region properties. The
-`Measurements` builder selects feature families, checks image/frame contracts and
+[Measurements](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs#L3102) builder selects feature families, checks image/frame contracts and
 assembles the required passes. Exact, approximate and resident computations have
 different memory behavior; name that choice alongside the output column.
 
@@ -13,51 +13,71 @@ different memory behavior; name that choice alongside the output column.
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs).
 
-**Entry points:** `Measurements`, `ShapeSet`, `IntensitySet`, `MeasurementSourceFacts`.
+**Entry points:** [Measurements](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs#L3102), [ShapeSet](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs#L1063), [IntensitySet](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs#L1771), [MeasurementSourceFacts](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs#L568).
 
 Per-label size, centroid, moments/principal axes, boundaries, contacts, topology and components; intensity/distribution summaries; granularity; GLCM/Haralick texture; Hu/Zernike and 3D moments; projected convex features. Relationships include overlap/assignment, centroid neighbors, boundary distances and expansion. Colocalization includes Pearson, Manders, Costes and rank-weighted variants.
 
 **Execution:** Builder-generated block/reduction routes with source dtype/extent/physical-frame facts. Some exact distributions and object-local geometry retain values/support; inspect each selected family.
 
+**A feature selection is also an execution plan.** Size and first moments can be accumulated in small per-label states. Texture requires specified offsets and neighboring intensity/label samples. Exact quantiles, convex support and some object-local descriptors retain more evidence. Selecting a broad feature set can therefore change both source footprints and reduction memory, even though the final output is only one row per label.
+
+Use [MeasurementSourceFacts](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs#L568) to state the actual dtype, extent and physical frame of attached images. A distance between mismatched origins is wrong even when both have the same voxel pitch. Start with the few measurements needed for an example, inspect coverage/count fields, then add richer features whose state limits fit the object population. The builder's validation is intended to expose unsupported combinations before execution.
+
 ### `tabulate` {#tabulate}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tabulate.rs).
 
-**Entry points:** `TabulateValuesOp`, `TabulateLabelsOp`, `append_tabulate_phases`, `RegionShape`.
+**Entry points:** [TabulateValuesOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tabulate.rs#L1353), [TabulateLabelsOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tabulate.rs#L1761), [append_tabulate_phases](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tabulate.rs#L2470), [RegionShape](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tabulate.rs#L2940).
 
 Aggregate keyed counts, intensity totals and region moments into mergeable tables. Fixed-point accumulation and explicit signed-column encodings avoid silently treating typed words as ordinary floating-point values.
 
 **Execution:** Planned block partials and merge phases; state scales with labels/keys.
 
+**What can be merged without raw voxels.** Counts, sums and moment partials summarize each label's intersection with a block. After merging by the exact key, the global mean or centroid follows from combined totals rather than an unweighted average of each block's mean. Unequal block/object sizes make those two procedures differ.
+
+The typed encoding distinguishes identifiers, fixed-point sums and ordinary floating scalars. Preserve that schema when composing row operations. A tabulation can be bounded by the number of distinct labels in each active block while the final keyed state still grows with the global label population. Use streaming/publication routes when the result table itself is too large to collect.
+
 ### `adjacency` {#adjacency}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/adjacency.rs).
 
-**Entry points:** `AdjacentPairsOp`, `adjacent_pairs`, `collect_pairs`.
+**Entry points:** [AdjacentPairsOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/adjacency.rs#L540), [adjacent_pairs](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/adjacency.rs#L374), [collect_pairs](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/adjacency.rs#L464).
 
 Enumerate touching label pairs with a defined forward-offset neighborhood. Merge per-block contact facts before interpreting global adjacency.
 
 **Execution:** Planned local boundary reads and sparse pair reduction; contact population can grow with label count.
 
+**The halo covers contacts, not whole objects.** A forward-offset neighborhood inspects each eligible voxel pair once, including pairs crossing a core face. The selected offsets determine the image margin, while the ownership rule prevents duplicate contacts from two overlapping read windows. No operation needs to load all voxels of both touching objects merely to record that contact.
+
+Merge contacts for the same canonical label pair before deriving graph degree or boundary area. Excluding background and treating diagonal touching are separate choices. For physical area, use the appropriate face geometry; a count of arbitrary diagonal neighbor pairs is not automatically a physical interface area.
+
 ### `boundaries` {#boundaries}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/boundaries.rs).
 
-**Entry points:** `FindBoundariesOp`, `boundary_points`, `labelled_boundary_points`.
+**Entry points:** [FindBoundariesOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/boundaries.rs#L127), [boundary_points](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/boundaries.rs#L55), [labelled_boundary_points](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/boundaries.rs#L79).
 
 Derive boundary masks or boundary-point records from labels using explicit connectivity and boundary mode. Boundary conventions should match the downstream distance or score definition.
 
 **Execution:** Planned bounded-neighborhood mask and resident point helpers.
 
+**Boundary modes define different images.** A voxel can be marked because it touches another label, because it belongs to the interior side of a transition, or according to the selected thick/thin convention. Connectivity specifies the offsets examined and therefore the finite margin needed around each output core.
+
+Use the same convention when comparing predicted and reference boundaries or feeding boundary points into distance calculations. Otherwise a one-voxel convention difference can dominate a supposedly precise error measure. The resident point helpers materialize the chosen boundary population; for a huge dense boundary, that population can be substantially larger than a sparse object table.
+
 ### `point_distance` {#point_distance}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs).
 
-**Entry points:** `MaskBoundaryOp`, `PointDistanceOp`, `append_point_distance_phases`.
+**Entry points:** [MaskBoundaryOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs#L118), [PointDistanceOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs#L417), [append_point_distance_phases](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs#L607).
 
 Measure signed point-to-mask boundary distances without producing a dense distance field. Supply physical pitch, inside test and distance cap; results distinguish exact, capped and missing boundaries.
 
 **Execution:** Planned boundary fragments and bounded-radius neighboring fragment queries. A capped result is not an uncapped exact distance.
+
+**A distance cap changes what must be queried.** With a physical cap `d`, no boundary farther than `d` can improve an exact result already inside that radius. [reach_for](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs#L260) converts the cap and anisotropic pitches into neighboring block counts. [PointDistanceOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs#L417) reads local mask support for sign and nearby boundary fragments for distance; a barrier separates that fragment dependence from a needlessly widened pixel read.
+
+Report exact, capped and missing cases distinctly. A capped value certifies a lower bound or limited search outcome under the contract; it must not be averaged as if it were the true uncapped distance. This is useful for sparse bead-to-sheet measurements where computing and storing a dense distance field would be unnecessary.
 
 ## Important limits
 

@@ -2,31 +2,100 @@
 title: "Running and monitoring"
 ---
 
-Use release mode and retain the exact configuration with each output. A useful run record includes the input selection, physical frame, operation parameters, block shape, worker count, memory cap and source revision.
+Treat a run as a reproducible image computation, not just a shell command that
+happened to finish. Record the input selection and physical frame, source
+revision, operation parameters, block shape, workers and memory policy. Keep
+fixture preparation outside the timed processing path.
+
+## Run a complete prepared example
+
+The camera example provides a small route through acquisition selection,
+planned statistics, calibration maps and correction:
 
 ```bash
-cargo run --release -p blockflow-camera-calibration --   prepare --out /tmp/camera-demo
-cargo run --release -p blockflow-camera-calibration --   run --config /tmp/camera-demo/config.json --out /tmp/camera-demo/calibrated
+cargo run --release -p blockflow-camera-calibration -- \
+  prepare --out /tmp/camera-demo
+cargo run --release -p blockflow-camera-calibration -- \
+  run --config /tmp/camera-demo/config.json --out /tmp/camera-demo/calibrated
 ```
 
-These commands run a complete prepared example. Its JSON configuration separates acquisition selections from runtime choices. Use a fresh output directory and inspect the summary and validity maps before processing real acquisitions.
+Preparation writes data and a JSON configuration. Processing reads that
+configuration and uses a new output directory. Inspect the reported fit quality
+and validity images before replacing the fixture with real acquisitions. A
+command exiting successfully establishes software completion, not that a camera
+noise model fits your instrument.
 
-`execute_phases` returns execution statistics. The executor also exposes events through listeners; the repository's progress tooling can display a live or recorded run. The `gui` feature builds the browser progress binary:
+The generated configuration separates acquisition selections from runtime
+settings. Keeping that distinction lets you change block shape and worker count
+without silently changing thresholds, image level or model parameters. Preserve
+the exact effective configuration with the output rather than relying on a
+mutable shared config file.
+
+## Observe the executor
+
+[`execute_phases`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L926) returns [`Stats`](https://github.com/henriksson-lab/blockflow/blob/main/src/log.rs#L628) and accepts a list of [`EventListener`](https://github.com/henriksson-lab/blockflow/blob/main/src/listener.rs#L75) observers.
+[`ExecutionLog`](https://github.com/henriksson-lab/blockflow/blob/main/src/log.rs#L357) implements that listener contract; [`OrderLog`](https://github.com/henriksson-lab/blockflow/blob/main/src/listener.rs#L83) is an alias for it.
+Events expose task admission, operation applications, reads, writes and other
+runtime behavior. An observer receives evidence about what the executor did;
+it does not supply a second set of numerical decisions.
+
+The distinction between counts matters. [`Stats::ops_applied`](https://github.com/henriksson-lab/blockflow/blob/main/src/log.rs#L628) counts pixel-chain
+slot applications, not every kind of phase. [`Stats::blocks_admitted`](https://github.com/henriksson-lab/blockflow/blob/main/src/log.rs#L628) is the
+phase-kind-independent count of admitted blocks, while tasks distinguish a
+block in one phase from the same spatial block in another. A fragment-only run
+can correctly have zero pixel-chain applications while still doing substantial
+work.
+
+```{mermaid}
+%%| label: fig-observing-execution
+%%| fig-cap: "The plan controls dependencies; listeners receive observations after execution decisions."
+flowchart TB
+  P["Binding plan"] --> X["Executor"]
+  H["Runtime hints"] --> X
+  X --> S["Statistics and event listeners"]
+  S --> L["Saved execution log"]
+  S --> V["Progress observer"]
+  L --> R["Offline replay or analysis"]
+```
+
+For large runs, consider the retention policy of the listener itself. Keeping a
+complete event stream is an application allocation and can grow even when the
+image tasks use bounded memory. The progress module also provides streaming
+records for consumers that do not need the complete trace resident.
+
+## Browser progress and replay
+
+The `gui` feature builds the progress binary. Its current command help is the
+most direct description of accepted replay, bind and asset arguments:
 
 ```bash
 cargo run --release -p blockflow --features gui --bin block_gui -- --help
 ```
 
-The progress interface is an observer of execution, not a source of numerical decisions. Use its current help and the example README to connect it to the intended run.
+The binary can replay an exported order-log JSON or watch its demonstration run.
+It serves browser assets from its configured asset directory, `--assets`, or
+`BLOCKFLOW_GUI_ASSETS`; enabling the Rust feature alone does not supply a
+separately built browser frontend. For embedding the observer in an application,
+follow the live wiring in
+[block_gui.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/bin/block_gui.rs).
+Use a saved log for repeatable inspection of scheduling behavior.
 
-```{mermaid}
-flowchart LR
-  P[Binding plan] --> X[Executor]
-  H[Runtime hints] --> X
-  X --> S[Statistics and events]
-  S --> V[Progress view or saved report]
-```
+## Diagnose a slow run in the right order
 
-For performance investigation, first check whether enough tasks can run concurrently, then compare CPU time, elapsed time and I/O. A phase with one whole-volume task cannot use block-level parallelism across many workers. Adding threads may instead multiply scratch memory or repeated halo work.
+First inspect the dependency shape and task count. A whole-volume stage has one
+block, so raising block-worker concurrency cannot create independent tasks.
+A barrier must wait for prerequisites. Memory admission may intentionally use
+fewer workers than requested when their simultaneous buffers would exceed the
+budget. None of those cases is evidence of a stuck thread pool by itself.
 
-Pin selected intermediates with `Hints::keep_images` when debugging; otherwise their storage may be freed after the last reader. Remove retained scratch only after successful publication and after saving the diagnostics you need. Resume behavior is example-specific: the deconvolution CLI, for example, does not implement a resume protocol.
+Next compare CPU time, elapsed time and I/O. Low CPU with many reads can indicate
+storage or decoding costs; high CPU with small cores and wide neighborhoods can
+indicate repeated halo computation. Compare phase traffic and source footprints
+before assuming that a cache size or thread count is the dominant problem.
+Measure release builds on representative data with fixed numerical parameters.
+
+Finally retain the intermediate that can answer the question.
+[`Hints::keep_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) prevents selected images from being released after their
+last reader. Keep only the useful diagnostics, because retaining every phase can
+dominate disk use. Resume and overwrite behavior are example-specific: the
+finite-PSF deconvolution CLI does not implement a general resume protocol.

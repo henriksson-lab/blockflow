@@ -2,33 +2,106 @@
 title: "Images, phases and tasks"
 ---
 
-An **image** is a typed array addressed in a coordinate space. A **phase** applies a chain, fragment operation or iterative operation on a block grid. A **task** is one phase's work for one block; iterative phases also require phase-wide coordination.
+Blockflow's public execution model separates the identity of an image from the
+blocks used to compute it. A block grid is an execution partition. An image's
+coordinate domain, element type and scientific meaning survive a change of
+that partition.
+
+## Images and their identities
+
+[`Voxels`](https://github.com/henriksson-lab/blockflow/blob/main/src/voxels.rs#L64) is the runtime-typed rank-three buffer passed to image kernels. Its
+[`Dtype`](https://github.com/henriksson-lab/blockflow/blob/main/src/dtype.rs#L22) determines element width and which typed view a kernel can request.
+The spatial order is z,y,x. A singleton axis can represent a plane when the
+chosen algorithm supports that case; rank three alone does not guarantee that
+a 3D algorithm has a meaningful 2D specialization.
+
+[`ImageId`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L131) names an array within a run. Image zero is the initial input. Phase
+`p` reserves output image `p + 1`, while [`ImageId::supplied(i)`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L131) names an additional
+array attached by the caller. A phase that writes only fragments reserves its
+position but does not create a readable pixel image there. The plan checks that
+later pixel readers do not use an unwritten image.
+
+The type of an image is not inferred from its eventual values. [`BlockOp::accepts`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675)
+and [`BlockOp::produces`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) declare the type contract, and [`Decomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L554) carries
+that contract forward. For example, thresholding can consume floating-point
+intensity and produce an integer mask, while a later measurement deliberately
+reads both the mask and an earlier intensity image. Those are two named inputs,
+not one mutable image whose earlier meaning has been lost.
+
+## A phase is a materialisation boundary
+
+A [`Phase`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L246) is the handle returned during assembly; its recorded geometry lives
+in [`PhaseDecomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L64). A pixel phase evaluates a [`Chain`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) of operations for
+each block. Multiple operations within that chain share task-local intermediates;
+separate phases communicate through stored images.
 
 ```{mermaid}
 %%| label: fig-design-data-model
-%%| fig-cap: "A logical image pipeline expands into phases and block-level tasks; phase outputs can include fragments as well as pixels."
+%%| fig-cap: "Each phase can have a different grid. Additional image dependencies refer to the producer image, not to matching block indices."
 flowchart TB
-  subgraph Pipeline
-    A["Input image 0"] --> P["Phase 0: smooth and threshold"]
-    P --> B["Image 1"]
-    B --> Q["Phase 1: label components"]
-    Q --> C["Image 2 and seam fragments"]
-  end
-  P -. decomposes into .-> T["One task per output block"]
+  I["Input image 0"] --> A["Phase 0: smooth on grid A"]
+  A --> S["Stored image 1"]
+  S --> B["Phase 1: segment on grid B"]
+  B --> L["Stored labels: image 2"]
+  L --> C["Phase 2: measure each region"]
+  S --> C
+  C --> R["Measurement fragments"]
 ```
 
-A phase's block grid determines output ownership. Each block has a core it owns and an input region it reads. Neighboring reads can overlap, but the owned output regions tile the image. A storage chunk is a different unit: a block can read several chunks, and neighboring blocks can reuse the same cached chunk.
+This distinction matters for resource use. A phase boundary can eliminate
+recomputation of an expensive intermediate across halos, but it adds a stored
+array and its write/read traffic. It also gives a natural place to change the
+block grid. [`PlanBuilder::regrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) states that choice explicitly; it does not
+resample the image or change its voxel coordinates.
 
-## Identifiers and inputs
+## From grids to tasks
 
-`ImageId(0)` names the initial input. Phase `p` writes image `p + 1` when it produces pixels. `ImageId::supplied(i)` names an additional attached array, such as another fluorescence channel. A typed `Phase` handle names a producing phase; it is deliberately distinct from `ImageId`.
+[`BlockGrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L90) partitions a phase's output domain. Each [`BlockCore`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L327) owns one region.
+[`BlockGeometry`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L342) then records the read region, mapped source region and valid
+output for that core. The halo may overlap neighboring reads; ownership of
+committed output must not overlap or leave holes.
 
-Additional sources are explicit. `Chain::source` starts a branch from a named image; `SourceInput` declares an operation's additional image operands. This keeps both dependencies and buffer costs visible.
+A [`Task`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L45) is one block's work in one phase. [`TaskGraph`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L103) connects that task to the
+producer tasks whose valid regions cover its source reads. [`SourceDep`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L77) keeps
+additional image dependencies separate because coverage must be checked one
+image at a time. Adding coverage from two different images would make a false
+proof: two arrays each covering half a requested region do not together provide
+one complete operand.
 
-## Images are not the only output
+For example, changing a smoothing grid from 64-wide blocks to 96-wide blocks
+before segmentation does not establish a one-to-one correspondence between
+producer and consumer block numbers. A consumer can intersect several producer
+cores. The graph follows those intersections and the required halo; it does not
+assume equal grid shapes.
 
-A `BlockOp` transforms image regions. A `FragmentOp` can emit or consume named byte streams, optionally alongside pixels. Fragment lifecycles control retention, and coverage declarations distinguish a deliberately empty result from missing work. Reductions can turn many fragments into a small result used by every block.
+## Fragment outputs are a different shape of work
 
-The **environment** supplies reads, writes and storage allocation. For example, `ZarrEnvironment` attaches selected input arrays and stores phase outputs. It does not decide an algorithm's halo: that belongs to the operation and recorded decomposition.
+[`FragmentOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) supports image-to-fragment, fragment-to-fragment and
+fragment-to-image computations. [`FragmentInput`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L148) identifies the source stream,
+producer phase and neighborhood to gather. [`FragmentOutput`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L237) declares an output
+stream and its coverage/lifetime. [`BlockOutput`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L491) carries the resulting pixels
+and/or byte fragments.
 
-Implementation anchors: `assemble`, `op`, `fragment`, `geometry` and `env`.
+A fragment can encode histogram bins, seam equivalences, diagnostic rows or
+partial object measurements. Its meaning belongs to its producer and consumer;
+it is not automatically a globally assembled table. Explicit encodings and
+coverage contracts prevent a missing block contribution from being interpreted
+as a valid empty result.
+
+[`BlockView`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L533) gives an application the owned core, read geometry, image buffers and
+requested fragments. When a barrier reduction has produced shared state, that
+state is available on the same view. The view therefore says what data the task
+was granted without allowing the operation to invent an unplanned read.
+
+## Storage is injected
+
+[`Environment`](https://github.com/henriksson-lab/blockflow/blob/main/src/env.rs#L382) supplies image reads, writes, temporary buffers and sidecars.
+[`ArrayEnvironment`](https://github.com/henriksson-lab/blockflow/blob/main/src/env.rs#L1147) holds images in memory and is useful for small inputs and
+reference tests. [`ZarrEnvironment`](https://github.com/henriksson-lab/blockflow/blob/main/src/zarr_env.rs#L1758) attaches chunk-backed arrays and work storage.
+Changing the environment does not remove an algorithm's resident allocations;
+choose an execution route whose workspace is appropriate to the dataset.
+
+Together these layers explain a run: operations define values, phases define
+boundaries, grids define ownership, tasks define scheduling units, and the
+environment provides storage. The [halo page](halos.qmd) develops the geometry,
+and [fusion](fusion.qmd) explains when to remove a phase boundary.

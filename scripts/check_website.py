@@ -2,7 +2,8 @@
 """Check documentation source coverage and local links without extra packages.
 
 The source check is intentionally small: it catches missing operation modules,
-missing topic entries, broken relative page links, and sidebar targets. The HTML
+missing topic entries, broken page links, sidebar targets, and unlinked Rust
+type references in prose. Source line anchors are checked against local files. The HTML
 check verifies local link targets/assets after Quarto renders. External URLs and
 HTML anchor fragments are left for the editorial cross-reference pass.
 """
@@ -31,6 +32,37 @@ def without_code(text: str) -> str:
     return re.sub(r"^(`{3,}|~{3,}).*?^\1\s*$", "", text, flags=re.M | re.S)
 
 
+def public_type_names() -> set[str]:
+    """Library-defined types whose prose mentions must link to implementation."""
+    names: set[str] = set()
+    declaration = re.compile(
+        r"^\s*pub(?:\([^)]*\))?\s+(?:unsafe\s+)?(?:struct|enum|trait|type)\s+(\w+)",
+        re.M,
+    )
+    for source in (ROOT / "src").rglob("*.rs"):
+        if source.name.endswith("tests.rs") or "tests" in source.parts:
+            continue
+        names.update(declaration.findall(source.read_text()))
+    return names
+
+
+def unlinked_types(text: str, known_types: set[str]) -> list[tuple[int, str]]:
+    # Preserve line numbers while masking fenced code and existing Markdown links.
+    def mask(match: re.Match[str]) -> str:
+        return "".join("\n" if c == "\n" else " " for c in match.group())
+
+    prose = re.sub(r"^(`{3,}|~{3,}).*?^\1\s*$", mask, text, flags=re.M | re.S)
+    prose = re.sub(r"!?\[[^\]]*\]\([^)]*\)", mask, prose)
+    missing: list[tuple[int, str]] = []
+    for match in re.finditer(r"(?<!`)`([^`\n]+)`(?!`)", prose):
+        # The first capitalized path segment identifies the type, rather than a
+        # variant with a coincidentally identical name (e.g. Frame::Source).
+        identifiers = re.findall(r"(?:^|::)([A-Z][A-Za-z0-9_]*)", match.group(1))
+        if identifiers and identifiers[0] in known_types:
+            missing.append((prose.count("\n", 0, match.start()) + 1, match.group(1)))
+    return missing
+
+
 def check_sources() -> tuple[list[str], int]:
     errors: list[str] = []
     inventory = json.loads((SITE / "operations/inventory.json").read_text())
@@ -55,9 +87,12 @@ def check_sources() -> tuple[list[str], int]:
     for name in sorted(declared):
         if f"ops::{name}`" not in index:
             errors.append(f"operation module missing from public index: {name}")
+    known_types = public_type_names()
     pages = sorted(SITE.rglob("*.qmd"))
     for page in pages:
         text = page.read_text()
+        for line, symbol in unlinked_types(text, known_types):
+            errors.append(f"{page.relative_to(ROOT)}:{line}: Rust type reference needs a source link: {symbol}")
         if not re.match(r"\A---\s*\ntitle:", text):
             errors.append(f"{page.relative_to(ROOT)}: missing title front matter")
         for diagram in re.findall(r"```\{mermaid\}\n(.*?)```", text, re.S):
@@ -72,6 +107,13 @@ def check_sources() -> tuple[list[str], int]:
                     repo_path = ROOT / unquote("/".join(parts[5:]))
                     if not repo_path.exists():
                         errors.append(f"{page.relative_to(ROOT)}: repository target absent: {raw}")
+                    elif repo_path.is_file():
+                        fragment = urlsplit(raw).fragment
+                        anchor = re.fullmatch(r"L(\d+)(?:-L(\d+))?", fragment)
+                        if anchor:
+                            last = int(anchor.group(2) or anchor.group(1))
+                            if int(anchor.group(1)) < 1 or last > len(repo_path.read_text().splitlines()):
+                                errors.append(f"{page.relative_to(ROOT)}: source line anchor outside file: {raw}")
             target = local_target(raw)
             if target is None:
                 continue

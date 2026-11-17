@@ -1,27 +1,57 @@
 ---
-title: Detailed design records
+title: "Detailed design records"
 ---
 
-The [design section](../design/index.qmd) describes the current execution model.
-Repository records retain investigations, measurements and decisions that explain
-how it developed. Several preserve earlier proposals alongside later corrections;
-read their status and subsequent sections before treating an opening claim as
-current behavior.
+The [design section](../design/index.qmd) explains the current model in topic
+order. Repository design records preserve the investigations, measurements and
+revisions behind it. They are useful for understanding why an interface exists,
+but several retain superseded proposals before later sections describe what was
+actually built.
 
-| Subject | Record |
+## Start with the current path
+
+For an application, read the practical guide and the current operation/source
+contract first. For example, [`PlanBuilder`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526), [`BlockOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675), [`FragmentOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) and
+[`execute_phases`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L926) define today's assembly and execution interfaces. Then use the
+records to understand a tradeoff or limitation in that implementation.
+
+| Subject | Record and useful question |
 | --- | --- |
-| Practical map for pipeline and operation authors | [GUIDE.md](https://github.com/henriksson-lab/blockflow/blob/main/docs/GUIDE.md) |
-| Operation contracts and branching | [Writing an op](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/writing-an-op.md) |
-| Storage, monitoring and execution | [Executing a run](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/executing-a-run.md) |
-| Global synchronization and reduction | [Barriers](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/barriers.md) |
-| Within-block parallelism and its costs | [Intra-block threading](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/intra-block.md) |
-| Cache and prefetch design investigation | [Cache and prefetch](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/cache-and-prefetch.md) |
-| Distributed data placement | [Distributed locality](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/distributed-locality.md) |
-| Model and execution fidelity | [Simulator fidelity](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/simulator-fidelity.md) |
-| Metadata-first task preparation | [Task preparation](https://github.com/henriksson-lab/blockflow/blob/main/docs/TASK_PREPARATION.md) |
-| Physical sampling contracts | [Point sampling](https://github.com/henriksson-lab/blockflow/blob/main/docs/physical-point-sampling.md) |
+| Practical pipeline map | [GUIDE.md](https://github.com/henriksson-lab/blockflow/blob/main/docs/GUIDE.md): which API implements this pattern? |
+| Operation contracts and branching | [Writing an op](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/writing-an-op.md): what must a branch or combine declare? |
+| Storage, progress and execution | [Executing a run](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/executing-a-run.md): how do storage and observation attach to execution? |
+| Synchronization and reduction | [Barriers](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/barriers.md): why separate waiting for evidence from fetching pixels? |
+| Within-block parallelism | [Intra-block threading](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/intra-block.md): when does extra slicing pay for its halo work? |
+| Cache/prefetch investigation | [Cache and prefetch](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/cache-and-prefetch.md): what must a claimed cache benefit measure? |
+| Distributed placement | [Distributed locality](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/distributed-locality.md): how does placement affect repeated fetches? |
+| Simulation versus execution | [Simulator fidelity](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/simulator-fidelity.md): which cost must reflect actual allocations and work? |
+| Metadata-first work | [Task preparation](https://github.com/henriksson-lab/blockflow/blob/main/docs/TASK_PREPARATION.md): when can a task complete without pixel reads? |
+| Physical sampling | [Point sampling](https://github.com/henriksson-lab/blockflow/blob/main/docs/physical-point-sampling.md): how are source workspaces and read budgets declared? |
 
-For algorithms, follow the [operation topic pages](../operations/index.qmd) to
-source and example documentation. For a new operation, begin with declared reach,
-output ownership, boundary behavior and workspace, then choose an execution
-interface that can express those requirements.
+## Read status and later corrections together
+
+The barrier record begins with a dependency/read coupling that motivated new
+contracts, then records the implementation and corrections. Reading only its
+opening would incorrectly describe the old limitation as the current design.
+Similarly, the cache investigation's opening and a present storage adapter can
+refer to different stages of integration. A design record is evidence of that
+sequence; it should not be flattened into a timeless feature list.
+
+A performance figure also retains its measurement conditions. The intra-block
+record reports machine load and arithmetic amplification because a thread-count
+ratio without those conditions can misidentify the bottleneck. Carry that scope
+when using its result to explain a design choice.
+
+## Use a record to answer a focused question
+
+For a new operation, first specify the owned output, numerical boundary policy,
+required source windows and live workspace. Decide whether its state is an image,
+a small shared calibration or a larger global structure. Then choose an
+interface that expresses those facts. An existing record can explain why a
+seemingly simpler alternative failed, such as using pixel halos to force a
+global synchronization or treating a changed visit order as storage fusion.
+
+When the record and current source disagree, inspect the implementation and its
+tests before copying a claim into user documentation. Keep the website focused
+on the resulting behavior, and link the historical argument here for readers
+who need its measurements and rejected alternatives.

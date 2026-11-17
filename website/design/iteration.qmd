@@ -1,32 +1,170 @@
 ---
-title: "Iteration and changing state"
+title: "Fixed points and iterative algorithms"
 ---
 
-Repeated local updates introduce a dependency on the previous state. Computing many updates independently within each tile requires increasingly wide halos. Exchanging state after every update keeps the per-pass footprint fixed instead.
+Some image operations are defined by repeated propagation until another update
+changes nothing. Others are defined by a chosen number of updates or by a
+numerical tolerance on a fitted model. Those stopping rules express different
+algorithms and need different execution contracts.
+
+## What a fixed point means
+
+For an image update $u^{k+1}=F(u^k;f)$ with fixed input $f$, a fixed point satisfies
+$F(u^*;f)=u^*$. The number of updates can depend on the image contents and the
+length of connected paths. It is not generally a parameter that can be inferred
+from a small block's size.
+
+Morphological reconstruction is a useful example. In reconstruction by
+dilation, a seed $g$ lies below a mask $f$, and each update is
+$g^{k+1}=\min(\operatorname{dilate}(g^k),f)$. The mask caps propagation while
+dilation spreads permitted values. Along a one-voxel-wide corridor, a radius-one
+update moves information approximately one graph step per pass. A corridor
+crossing ten blocks can require information from the first block to reach the
+last, even though every individual update is local.
+
+Running each tile to convergence in isolation gives a different answer: tile
+edges become artificial barriers. Supplying a fixed small raw-image halo and
+converging the tile still cannot account for an arbitrarily long connecting
+path outside that halo. Correct alternatives include exchanging state between
+local updates or using a global algorithm that explicitly resolves connectivity.
+
+## Propagation across a seam
+
+Take a nine-pixel line with an all-one mask and a marker only at the left end.
+Use an update that takes the maximum of each pixel and its immediate neighbors,
+then caps it by the mask:
+
+```text
+Mask:      1 1 1 1 | 1 1 1 1 1
+Seed u0:   1 0 0 0 | 0 0 0 0 0
+After 1:   1 1 0 0 | 0 0 0 0 0
+After 2:   1 1 1 0 | 0 0 0 0 0
+After 3:   1 1 1 1 | 0 0 0 0 0
+After 4:   1 1 1 1 | 1 0 0 0 0
+After 8:   1 1 1 1 | 1 1 1 1 1
+After 9:   1 1 1 1 | 1 1 1 1 1  (unchanged)
+```
+
+The vertical bar is a compute seam, not a boundary in the mask. With one-pass
+neighbor exchange, the value crosses it after the fourth update. If the right
+block instead converges using only its original marker pixels, it remains all
+zero. Giving it a two-pixel halo of the original marker still misses the seed
+farther to the left. Increasing a fixed halo postpones this counterexample; it
+does not remove it for arbitrary path lengths. This example uses a general
+reconstruction marker; the h-extrema wrapper derives its own marker from the
+mask rather than accepting this marker as a separate input.
+
+The unchanged ninth update is evidence of convergence, while stopping after
+eight updates alone is only a chosen budget. Those happen to give equal images
+on this fixture; the same budget fails on a longer corridor.
+
+## Which current operations use the generic fixed-point route?
+
+[`HExtremaOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/reconstruct.rs#L902) implements planned h-maxima/h-minima reconstruction. It derives a
+seed from the fixed mask, then performs geodesic dilation or its erosion dual.
+[`Reconstruction`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/reconstruct.rs#L244) names the dual rules. The public resident
+[`reconstruct_to_fixed_point`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/reconstruct.rs#L468) kernel also exposes the underlying reconstruction
+operation for caller-supplied arrays.
+
+[`ConfigurationFixedPointOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/configuration.rs#L714) repeatedly applies a caller-supplied neighborhood
+[`ConfigurationTable`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/configuration.rs#L302) until the mask stops changing. [`ConfigurationPassOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/configuration.rs#L623)
+performs one pass instead. A table can oscillate—for example, one that flips
+all states on every application—so the fixed-point route cannot assume every
+valid table converges.
+
+These are the production implementations of [`IterativeOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274) in the current
+source. Binary hole filling and connected-component seam resolution have their
+own fragment/global algorithms; a conceptual relationship to propagation does
+not mean that their implementations use this executor. Nonlinear diffusion,
+TV denoising and RL reconstruction also involve loops, but their public routes
+and stopping rules must be inspected separately.
 
 ```{mermaid}
 %%| label: fig-design-iteration
-%%| fig-cap: "Each substage finishes before the next state becomes an input; the per-pass halo remains fixed."
-flowchart LR
-  A["State k"] --> B["Read each block with one-step halo"]
-  B --> C["Compute next owned cores"]
-  C --> D["Finish substage and test changes"]
-  D --> E["State k + 1"]
-  E -. next substage .-> B
+%%| fig-cap: "Every substage reads one consistent current state; only after all owned cores are written does the next state become visible."
+flowchart TB
+  A["Running state k and fixed operands"] --> B["Read per-block neighborhoods"]
+  B --> C["Update disjoint owned cores into next state"]
+  C --> D["Finish all blocks and compare changes"]
+  D --> E{"Anything changed?"}
+  E -- yes --> F["Swap current and next state"]
+  F --> A
+  E -- no --> G["Publish fixed-point image"]
 ```
 
-## Image state
+## Operands and one-substage reach
 
-`IterativeOp` declares running, fixed and additional source operands with per-substage reach. Every substage reads a consistent previous state and writes the next. A required `SubstageLimit` prevents an accidental infinite run. A stationary update can declare that unchanged neighborhoods remain unchanged, allowing a dirty-block set to avoid needless work.
+[`IterativeOp::operands`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274) returns [`SubstageOperand`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L129) declarations. [`Operand::Running`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L97)
+is the evolving image, [`Operand::Fixed`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L97) is the original phase input, and
+[`Operand::Source`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L97) names another stored image. Each declaration includes the
+neighborhood required by one substage. [`Substage`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L214) exposes those operands and
+the substage index to the implementation.
 
-**Current limitation:** the generic executor allocates two whole-volume private image buffers for this state. Storage is constant in the number of substages, but grows with image volume. Declaring a bounded one-step halo does not by itself make this execution route out of core. Generic iterative image phases also do not currently have the distributed shared-state implementation needed to run as independent worker tasks.
+For [`HExtremaOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/reconstruct.rs#L902), the running image needs the structuring element's reach while
+the mask is read pointwise. The first substage derives the seed from that mask.
+For [`ConfigurationFixedPointOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/configuration.rs#L714), the sole operand is the running mask with
+one-voxel reach in each axis. An operand not used by the algorithm should not
+be declared: it would add a repeated read and working buffer.
 
-## Small global state
+The phase's external reach is the maximum per-substage operand reach. It does
+not grow with the number of passes because each pass reads the previously
+updated neighboring cores. In contrast, composing $k$ ordinary local update
+operations into one independent block task generally needs the accumulated
+upstream reach across all $k$ updates. The distinction is synchronization, not
+an exemption from dependencies.
 
-`IterativeReduceOp` instead carries a small parameter vector or model. Each iteration maps blocks using that state, reduces their evidence, and updates the state once globally. Registration parameter fitting is an example. Its scaling depends on the size of the reduced evidence and model, and it uses a specialized phase assembly route rather than `PlanBuilder::iterate`.
+## Convergence, failure and numerical meaning
 
-## Disk-backed deconvolution
+The general image executor compares each newly computed owned core with the
+previous running core through [`Environment::same`](https://github.com/henriksson-lab/blockflow/blob/main/src/env.rs#L382). The standard array-backed
+comparison uses the element type's equality, not an implicit numerical tolerance.
+All blocks must be unchanged to stop. A change-count diagnostic records how
+many voxels differ; that count is separate from the equality decision.
 
-The finite-PSF RL/SHB solver has a separate `Source`/`StateStore` region interface and Zarr-backed state arrays. It performs bounded convolution passes and retains four reusable state images on disk. Its halo is tied to the finite PSF per pass, independently of iteration count.
+A NaN is not equal to itself under the standard comparison, so an update that
+retains NaNs does not converge merely because their bit patterns stop changing.
+[`HExtremaOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/reconstruct.rs#L902) checks invalid mask values early so this problem has an explanation
+about input data rather than an eventual generic convergence error.
 
-This distinction is important when choosing an example: the mathematical recurrence, dependency declaration and concrete state-storage implementation must all support the intended image size.
+[`SubstageLimit`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L185) is a required runaway guard. Reaching it before convergence
+returns an error; it does not publish a partially converged image as if the
+fixed-point operation had succeeded. The limit includes the work needed to
+establish that another substage produces no change. Use an algorithm-derived
+bound or an explicit justified cap, not an arbitrary small number chosen to
+fit a desired runtime.
+
+## Dirty blocks require a stronger promise
+
+[`IterativeOp::stationary`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274) can declare that the same operand windows always
+produce the same output, independently of substage index and hidden state.
+With that promise, the executor may skip a block when none of the blocks
+supplying its neighborhood changed in the previous pass. The first population
+of a private next-state buffer still needs correct carried-forward cores.
+
+Stationarity is stronger than bounded reach. A seed-initialization pass or an
+iteration-dependent step size can invalidate it. The default is false, and
+the current production image implementations above do not opt into this
+optimization. A wrong true declaration can leave stale values without an
+obvious error, so it needs direct full-sweep equivalence tests.
+
+## Memory and other forms of iteration
+
+The current general executor allocates two **whole-volume** private running
+buffers and processes their cores in blocks. The live state is constant in
+iteration count, but grows with image volume. It is not a disk-backed iterative
+state store and does not support the generic distributed image-phase route.
+This limitation matters even when the input environment is Zarr-backed.
+
+[`IterativeReduceOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L557) is a different interface: each pass maps image blocks to
+partial evidence, then updates a small shared state. [`StateUpdate`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L518) explicitly
+reports whether that state has converged. Volume registration uses this shape
+for parameter fitting, where step or cost tolerances differ from exact image
+equality and the carried state is not an entire evolving image.
+
+Finally, [`DiffusionStepOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/diffuse.rs#L677) is a finite-time local PDE update; its helpers can
+compose a stated number of steps or materialise between steps. The resident
+[`tv_denoise_into`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/diffuse.rs#L908) routine uses a chosen number of projection iterations.
+The finite-PSF deconvolution solver has its own fixed-count and relative-change
+stopping policies and [`StateStore`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolution/solver.rs#L62) abstraction, including [`ZarrState`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolution/zarr.rs#L62) for
+bounded disk-backed state. Calling all these loops “fixed-point execution”
+would conceal the distinctions that determine correctness and memory use.

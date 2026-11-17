@@ -1,46 +1,82 @@
 ---
-title: Configuration and feature boundaries
+title: "Configuration and feature boundaries"
 ---
 
-A Blockflow application has three related kinds of configuration. Keeping them
-separate makes it clear which changes alter the computation and which change its
-execution cost.
+Separate algorithm settings, binding plan choices and runtime preferences. All
+three affect resource use, but they do not have the same numerical meaning.
+Recording only a worker count is insufficient to reproduce an image result.
 
-| Layer | Examples | Where it is stated |
+## Algorithm, plan and execution
+
+| Layer | Examples | Why keep it separate? |
 | --- | --- | --- |
-| Algorithm | Gaussian sigma, threshold, PSF, interpolation and boundary policy | Operation constructors and example configuration |
-| Plan | Image shape and type, block grids, phase boundaries, source dependencies | `PlanBuilder`, operation contracts and decomposition constraints |
-| Execution | Concurrency, visit priority, cache reservation, retained intermediates | `Hints` and the storage environment |
+| Algorithm | Gaussian sigma, threshold, PSF, interpolation, boundary and stopping policy | These define the answer being computed |
+| Plan | Phase boundaries, block grids, source footprints and element types | These define a valid partition and its intermediate representation |
+| Execution | Concurrency, ready-task ranking, cache reservation and retained intermediates | These govern when work runs and how much temporary state is kept |
 
-An operation's reach follows its algorithm and parameters. Do not tune a halo
-independently to make a result faster: the plan has to satisfy the required
-reach. Tune the block grid or the phase composition instead.
+[`PlanBuilder`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) records a requested assembly. [`Constraints`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L1927) and a selected
+[`Strategy`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L327) can guide partitioning where the relevant API supports it.
+[`Hints`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) carries runtime preferences. An application that explicitly appends
+phases has already made a materialisation choice; a runtime priority field does
+not later turn those phases into one kernel.
 
-## Runtime settings
+An operation's reach follows from its algorithm and parameters. For example,
+changing Gaussian truncation changes both the numerical kernel and its radius.
+A halo is the read margin supplied to satisfy that radius. Reducing a halo
+independently until the plan fits memory is not a valid performance setting.
+See [halo kinds](../design/halos.qmd) for operations whose requirements are
+asymmetric, tile-dependent or whole-axis.
 
-`Hints::concurrency` controls concurrent work. `priority` chooses between
-phase-major and block-major ranking of ready tasks; it does not remove phase
-images. Cache and prefetch fields describe reservations and preferences; the
-actual source and execution path must implement the relevant behavior.
+## Runtime fields with practical consequences
 
-`keep_images` retains named internal images for inspection. `release_images`
-allows otherwise published images to be released after their last reader when
-the caller does not need them afterward. Retention affects storage lifetime,
-not the operation's mathematical result.
+[`Hints::concurrency`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) limits concurrent work. [`Hints::priority`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) chooses how the
+ready set is ranked: [`SchedulePriority::PhaseMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) favors a phase across
+blocks; [`SchedulePriority::BlockMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) favors advancing blocks through available
+phases. Both preserve dependency edges and phase images. An apparently local
+order can keep more phase images alive, so benchmark it rather than assuming
+that block-major means less memory.
 
-Start from an existing example's configuration and adjust workers, block shape
-and memory together. The [memory guide](../using/blocks-memory.qmd) explains why
-more workers can require smaller blocks rather than improve throughput.
+Cache and prefetch settings are reservations and preferences, with actual
+behavior depending on the storage/execution route. A cache can retain decoded
+chunks read by overlapping halos. Prefetch needs a future-read source and an
+integrated fetch path; assigning a depth does not prove that reads overlap
+compute in a particular application. Storage layout and compression also affect
+whether repeated traffic is I/O, decompression or memory-copy work.
 
-## Optional features
+[`Hints::keep_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) retains internal images beyond their last reader, which is
+useful for debugging or publication. [`Hints::release_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) states that the
+caller will not inspect selected otherwise published images after execution.
+Keeping an image wins if both sets name it. These settings change lifetime,
+not the pixels an operation is allowed to read.
 
-Storage, model inference and execution backends have independent dependencies.
-The exact feature definitions live in
+## Memory policy and chosen geometry
+
+Resolve the process cap before choosing the grid. [`MemoryCap`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L743) records both the
+byte value and where it came from. Its precedence accounts for explicit values,
+environment and cgroups before a host-based fallback. A cap also retains an
+overhead reserve, so it is not identical to active compute bytes.
+
+[`ChosenGrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L4078) exposes the chosen grid, assembly, predicted makespan and active
+sets when the grid chooser is used. Inspect these results for phases limited by
+memory, rather than assuming requested worker count equals actual simultaneous
+work. The [memory guide](../using/blocks-memory.qmd) gives a buffer calculation
+and explains why reducing concurrency cannot rescue a single oversized task.
+
+For repeatable experiments, save the effective values after defaults and input
+metadata have been resolved. Record the selected source level's physical frame,
+not only the requested level number; two datasets can use that number for
+different spacings.
+
+## Feature gates are not execution guarantees
+
+The exact dependency and feature definitions live in
 [Cargo.toml](https://github.com/henriksson-lab/blockflow/blob/main/Cargo.toml).
-Typical entry points include `zarr` for OME-Zarr storage, `distributed` for
-coordinator/worker execution, `gui` for progress inspection, and model-specific
-features such as `stardist` or `cellpose`.
+`zarr` enables the filesystem image route. `distributed` exposes coordinator and
+worker binaries. `gui` enables progress serving. Model and non-model GPU
+features select separate stacks with their own model/device requirements.
 
-The [installation page](../start/installation.qmd) and each example give the
-appropriate feature combination. A compiled backend does not imply that every
-operation uses it, nor that a resident algorithm becomes bounded or distributed.
+A compiled backend does not imply that every operation uses it, that every
+phase is supported remotely, or that a resident helper becomes out-of-core.
+Use the chosen example's configuration and implementation route as the starting
+point. Treat flags such as `--workers`, `--memory-mb` and `--block` as example CLI
+interfaces rather than universal library command-line syntax.

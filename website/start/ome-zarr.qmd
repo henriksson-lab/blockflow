@@ -2,7 +2,12 @@
 title: "Reading and writing OME-Zarr"
 ---
 
-An OME-Zarr image can contain channels, time points and several resolution levels. Select these explicitly before attaching an image to a run. Blockflow's spatial arrays use z,y,x; metadata carries physical scale, translation and units.
+An OME-Zarr acquisition can contain multiple channels, time points and pyramid
+levels. Select those before building the plan. Blockflow's ordinary spatial
+buffers are rank-three z,y,x arrays; the input adapter fixes nonspatial indices
+and exposes the selected spatial image to the executor.
+
+## Select an image and attach its storage
 
 The following is an API sketch; `root` and `work` are caller-selected paths:
 
@@ -15,20 +20,102 @@ let source = pyramid.attached_level(0)?;
 let environment = ZarrEnvironment::attach(work, &[source])?;
 ```
 
-Attaching a selection exposes region reads; it does not load the complete image. Choose the plan's shape and dtype from that selection rather than assuming level zero, a particular channel order or a fixed integer type.
+[`OmeVolumePyramid::open`](https://github.com/henriksson-lab/blockflow/blob/main/src/ome_zarr.rs#L57) reads the image metadata and level descriptions.
+[`OmeVolumePyramid::attached_level`](https://github.com/henriksson-lab/blockflow/blob/main/src/ome_zarr.rs#L172) creates an [`AttachedImage`](https://github.com/henriksson-lab/blockflow/blob/main/src/zarr_env.rs#L1445) selection for one
+level. [`ZarrEnvironment::attach`](https://github.com/henriksson-lab/blockflow/blob/main/src/zarr_env.rs#L2327) binds those selections to image identities and
+creates the environment used during execution. None of these calls means
+"decode every image voxel now"; region reads happen as tasks require them.
+
+The OME selector reads axis names and requires the spatial axes to occur in
+z,y,x order. Channel and time dimensions are selected explicitly; unsupported
+remaining nonspatial dimensions must have length one. Do not treat any array
+with five dimensions as though its order were automatically t,c,z,y,x.
+
+Use the selected level's shape and dtype when assembling the plan. Selecting a
+coarser level changes the spatial lattice and usually its physical spacing.
+The convenience [`OmeVolumePyramid::voxel_size`](https://github.com/henriksson-lab/blockflow/blob/main/src/ome_zarr.rs#L186) describes level zero, so it is not
+a substitute for checking a selected coarse level's complete transform.
 
 ```{mermaid}
-flowchart LR
-  A[OME image group] --> B[Channel and time]
-  B --> C[Resolution level]
-  C --> D[Attached source]
-  D --> E[Block reads during execution]
+%%| label: fig-ome-selection
+%%| fig-cap: "Selection removes nonspatial ambiguity before chunk-backed block reads begin."
+flowchart TB
+  A["OME image group and axes"] --> B["Fix channel and time indices"]
+  B --> C["Choose pyramid level"]
+  C --> D["Attached spatial image: shape and dtype"]
+  D --> E["Requested block source region"]
+  E --> F["Intersecting storage chunks decoded as needed"]
 ```
 
-**Compute blocks and storage chunks serve different purposes.** A block is a scheduling and dependency unit. A chunk is the storage unit that may be decoded to satisfy a read. A halo can intersect several chunks, and cache reuse can avoid repeated decoding.
+## Blocks are not storage chunks
 
-Outputs initially live in a work directory. Phase `p` writes its primary image as `level{p+1}`. Intermediates may be released after their last reader; pin an image with `Hints::keep_images` if the caller will inspect or publish it later.
+A storage chunk is the unit fetched and decoded by the array backend. A compute
+block is the unit whose output core a task owns. A filter's read region includes
+its halo and can intersect several chunks. Adjacent blocks may therefore need
+some of the same decoded chunks; a source cache can reuse them.
 
-Publishing is a separate application step. Intensity outputs need correct axes, scale and translation. Label outputs use `uint64`, nearest-label pyramids and label metadata. `ome_zarr::publish_label` installs a planned label image; see the [segmentation examples](../examples/segmentation.qmd).
+There is no requirement that a block equal one chunk. Choosing a block that is
+convenient for storage can still be expensive for a wide filter, while an
+algorithmically convenient block may touch many chunks. Consider both read
+amplification and active memory when [choosing the grid](../using/blocks-memory.qmd).
+The cache is a performance mechanism; missing a cache entry must cause a real
+read rather than change the numerical answer.
 
-A raw Zarr array path and an OME image-group path are not interchangeable. Each example documents which it accepts. An oblique sampled plane also needs its own plane frame: it should not be advertised as an ordinary axis-aligned global image.
+## Physical coordinates and windows
+
+Voxel indices refer to voxel centers. A diagonal physical frame maps an index
+`i` to `origin + spacing * i`, with each component in the declared axis unit.
+For a cropped [`AttachedImage::window`](https://github.com/henriksson-lab/blockflow/blob/main/src/zarr_env.rs#L1480), distinguish its local indices from the
+original image indices. Preserve the corresponding translation when publishing
+or comparing it with another crop.
+
+A scale transform, translation transform and axis unit all matter. Identical
+array shapes do not prove two channels are registered. The calibration examples
+compose supported dataset and global scale/translation metadata and reject
+unsupported transforms instead of dropping them. Applications need a similar
+explicit contract. Neither an absent unit nor a filename containing "um" is a
+conversion to micrometers.
+
+For a centered resize, output sample zero can fall between source samples.
+Consequently the output origin can change as well as its spacing; see the
+[higher-order resampling example](../examples/registration.qmd#resampling).
+
+## Work arrays and their lifetimes
+
+Phase `p` writes its primary image under `work/level{p+1}`. These arrays are
+execution intermediates. An intermediate may be released after its last
+reader, so retain it through [`Hints::keep_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) if publication or diagnostics
+need it after execution. Prefer the returned [`Phase::image`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L246) handle when naming
+what should remain, rather than copying a numeric phase index into several
+places.
+
+A successful processing call and a successful publication are different steps.
+A work array can contain correct voxels while still lacking the metadata and
+registry entries that a viewer expects. Keep input data separate from scratch,
+and publish only after the processing run has completed.
+
+## Publish intensity and label images deliberately
+
+Intensity outputs need axes, dtype, multiscale paths, physical scale and
+translation describing the output lattice. An oblique plane uses a separate
+plane frame: it must not be labeled as an ordinary axis-aligned global z,y,x
+image merely because its output buffer has three dimensions.
+
+For labels, [`ome_zarr::publish_label`](https://github.com/henriksson-lab/blockflow/blob/main/src/ome_zarr.rs#L349) accepts a [`LabelPublication`](https://github.com/henriksson-lab/blockflow/blob/main/src/ome_zarr.rs#L323). The completed
+level-zero array must be uint64. The helper stages the label group, constructs
+nearest-neighbor label pyramid levels matching the source, writes label
+metadata, installs the result and refreshes the labels registry. When a table is
+provided, its identity values must agree with raster labels. The helper checks
+replacement policy before and during publication; it does not silently interpret
+any existing directory as disposable scratch.
+
+Nearest-label reduction preserves identities. Averaging labels such as 1 and 3
+can invent label 2, which has no valid object meaning. Convert with the intended
+label-conversion operation when necessary and retain the result until the
+publication helper has consumed it. See the
+[segmentation walkthrough](../examples/segmentation.qmd#publishing).
+
+Finally, distinguish an OME image-group path from a raw Zarr array path. The
+OME selector expects image metadata; some examples intentionally accept the
+directory containing one array's `zarr.json`. Check the example's input contract
+instead of adding or removing `/0` until a path opens.

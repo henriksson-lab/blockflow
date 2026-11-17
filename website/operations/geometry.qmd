@@ -13,57 +13,77 @@ minification.
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/resample.rs).
 
-**Entry points:** `ResampleOp`, `Ratio`, `append_resample_phase`, `append_block_mean_phases`.
+**Entry points:** [ResampleOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/resample.rs#L1155), [Ratio](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/resample.rs#L209), [append_resample_phase](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/resample.rs#L1654), [append_block_mean_phases](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/resample.rs#L1704).
 
 Rational-grid nearest/linear resampling with explicit output extent. Block means are a separate downsampling route. Output voxel-center placement needs to be reflected in metadata.
 
 **Execution:** Planned shape-changing phases with mapped source footprints; resident nearest/linear kernels.
 
+**Why output and source grids must both be named.** A fine output voxel can map between coarse source samples, and a coarse output voxel can skip many fine input samples. The required source interval is derived from the rational map plus the nearest/linear interpolation footprint, rather than by applying one output-grid radius to the input.
+
+Voxel-center placement determines origin as well as spacing. Mean downsampling integrates a defined source block and differs from point interpolation; use it or an explicit low-pass when suppressing aliasing is required. Label downsampling must preserve the intended identity policy rather than averaging IDs. Inspect edge windows when the source extent is not an exact multiple of the requested ratio.
+
 ### `transform` {#transform}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform.rs).
 
-**Entry points:** `CoordinateMap`, `WarpOp`, `append_warp_phase`, `TransformInterpolation`.
+**Entry points:** [CoordinateMap](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform.rs#L56), [WarpOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform.rs#L367), [append_warp_phase](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform.rs#L540), [TransformInterpolation](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform.rs#L25).
 
 Affine/projective transforms, rotations, polar/log-polar maps and remapping. Nearest/linear plus Keys cubic, Lanczos-3 and cubic B-spline evaluation have explicit boundary policies. Higher-order intensity interpolation accepts f32/f64; use nearest for label identities.
 
 **Execution:** Planned mapped finite source footprints, not a single constant halo for every map. Extreme transforms can request very large source regions.
 
+**A warped core generally has a displaced source footprint.** An affine map sends its corners to a source bounding region, then the interpolation taps widen that region. Projective and nonlinear maps need their supported footprint policy rather than a constant displacement guessed from the output block edge. A far-off source request is not a symmetric halo around the same-index core.
+
+Choose interpolation by data meaning: nearest preserves label names; higher-order intensity kernels can overshoot below zero or above local extrema. Cubic B-spline evaluation requires coefficient preparation for interpolation, whereas Keys cubic and Lanczos sample intensities directly. Compose transforms first to avoid repeated resampling blur, and supply anti-aliasing separately for minification.
+
 ### `spline` {#spline}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/spline.rs).
 
-**Entry points:** `coefficients_axis`, `SplineCoefficientsOp`.
+**Entry points:** [coefficients_axis](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/spline.rs#L13), [SplineCoefficientsOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/spline.rs#L59).
 
 Prepare interpolating cubic B-spline coefficients by a tridiagonal solve along each axis. Evaluating the B-spline basis on raw intensities is a different smoothing operation.
 
 **Execution:** f64 whole-axis line dependency; bounded transverse strips and line scratch. Run all spatial-axis passes before spline interpolation.
 
+**Why coefficient preparation is nonlocal.** Interpolating cubic B-spline coefficients solve a tridiagonal relation along an entire axis. The coefficients near one output position depend on the line solve and its boundary condition, so a fixed local image halo cannot reproduce the exact prepared field on arbitrary cuts.
+
+[SplineCoefficientsOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/spline.rs#L59) declares whole-axis reach on its selected axis, zero on transverse axes and line scratch. Process bounded strips of complete lines, then repeat for the remaining spatial axes. A one-voxel axis is handled as an identity case. After coefficients exist, the B-spline evaluator has a small finite tap footprint; the global preparation and local evaluation are separate operations with different dependency kinds.
+
 ### `plane_sample` {#plane_sample}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/plane_sample.rs).
 
-**Entry points:** `PhysicalGrid`, `PlaneGrid`, `PlaneSampleOp`, `append_plane_sample_phase`.
+**Entry points:** [PhysicalGrid](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/plane_sample.rs#L30), [PlaneGrid](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/plane_sample.rs#L54), [PlaneSampleOp](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/plane_sample.rs#L197), [append_plane_sample_phase](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/plane_sample.rs#L305).
 
 Sample oriented physical planes with explicit z/y/x origin, spacing and voxel-center domain. Output is f64 with NaN for unsupported/nonfinite contributing samples; masks can be sampled as support separately.
 
 **Execution:** Planned affine footprint sampling and resident getter-based kernels; intensity/support normalization belongs to the caller.
 
+**Physical coordinates explain the footprint.** A requested plane defines an origin, basis/directions and output sampling pitch in calibrated coordinates. Converting its bounded output patch into source voxel coordinates gives the affine source footprint plus interpolation neighbors. Tilt can make a seemingly small plane patch cover many z slices.
+
+The strict voxel-center domain and invalid-sample rules prevent extrapolated values from looking like observed signal. When sampling a support mask, keep the interpolated support separate from the intensity numerator and apply the chosen normalization explicitly. The planned sampler is useful for oblique sections and local profiles, but does not correct an erroneous origin or registration between sources.
+
 ### `fft` {#fft}
 
 [Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fft.rs).
 
-**Entry points:** `RealTransform2`, `RealTransform3`, `Correlation2`, `SquaredDifference`.
+**Entry points:** [RealTransform2](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fft.rs#L478), [RealTransform3](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fft.rs#L876), [Correlation2](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fft.rs#L1759), [SquaredDifference](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fft.rs#L2117).
 
 Real Fourier transforms, prepared correlation spectra and squared-difference shift landscapes. Set padding/shift bounds; a circular transform without enough padding is not a linear correlation.
 
-**Execution:** Resident FFT/landscape helpers, not `BlockOp`s. Optional `fftw` adds a selectable system FFT backend.
+**Execution:** Resident FFT/landscape helpers, not [BlockOp](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675)s. Optional `fftw` adds a selectable system FFT backend.
+
+**Transform extent is an algorithm choice.** Multiplying Fourier spectra represents circular convolution unless the padding/embedding makes the desired linear operation valid. Prepared spectra can be reused only when shape, padding, kernel and transform convention match. A correlation landscape indexed by displacement is also not an image region indexed by world position.
+
+These distinctions explain why the low-level transform helpers are not forced into a generic region-in/region-out operation. Use planned finite-kernel wrappers when computing image convolutions and the resident helpers when explicitly managing a transform-sized problem. Optional FFTW selects a backend; it does not change the mathematical padding or reduce every FFT to finite image support.
 
 ## Sampling outside `ops`
 
-`sampling::sample_points` reads intensities and gradients at physical points from
-chunk-backed `SampleSource`s under explicit work/read budgets. Its current
-`SourceLayout` uses a positive diagonal spacing/origin map. It is a bounded sampler,
+[sampling::sample_points](https://github.com/henriksson-lab/blockflow/blob/main/src/sampling.rs#L186) reads intensities and gradients at physical points from
+chunk-backed [SampleSource](https://github.com/henriksson-lab/blockflow/blob/main/src/sampling.rs#L51)s under explicit work/read budgets. Its current
+[SourceLayout](https://github.com/henriksson-lab/blockflow/blob/main/src/sampling.rs#L15) uses a positive diagonal spacing/origin map. It is a bounded sampler,
 not a generic interpolating label lookup.
 
 `pyramid`, `intensity_pyramid` and `label_pyramid` provide multiscale construction;

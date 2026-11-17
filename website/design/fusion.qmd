@@ -2,40 +2,111 @@
 title: "Fusion and intermediate storage"
 ---
 
-There are several different ways to avoid work between operations. It helps to name exactly which one a pipeline uses.
+Fusion is useful when it avoids work or storage between operations. Blockflow
+provides several forms of sharing, and they have different limits: composing
+kernels inside a phase, folding branch outputs, reusing specialized transforms,
+and choosing a ready-task order are separate mechanisms.
+
+## Composing operations within one phase
+
+[`Chain::sequence`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) runs operations in order within one task. An intermediate
+buffer produced by the first kernel is consumed locally by the next kernel;
+it is not published as a complete phase image. [`PlanBuilder::pixels`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) turns that
+chain into one phase. Splitting the same sequence across two builder calls
+introduces a stored image between them.
 
 ```{mermaid}
 %%| label: fig-design-fusion
-%%| fig-cap: "One composed phase removes the stored intermediate while retaining local kernel buffers and combined upstream reach."
+%%| fig-cap: "The phase partition determines storage. Both routes must provide the derivative's correct neighborhood."
 flowchart TB
+  Choice{"Choose phase boundaries"} --> Separate
+  Choice --> Composed
   subgraph Separate["Separate phases"]
     direction TB
-    A["Read block"] --> B["Smooth"] --> C["Write intermediate image"]
-    C --> D["Read with derivative halo"] --> E["Derivative"] --> F["Write output"]
+    A["Read smoothing input"] --> B["Smooth owned cores"]
+    B --> C["Store intermediate image"]
+    C --> D["Read intermediate with derivative halo"]
+    D --> E["Derivative and output"]
   end
-  subgraph Composed["Composed phase"]
+  subgraph Composed["One composed phase"]
     direction TB
-    G["Read larger input window"] --> H["Smooth into local buffer"]
-    H --> I["Derivative"] --> J["Write owned output"]
+    F["Read combined upstream footprint"] --> G["Smooth larger intermediate region"]
+    G --> H["Derivative in local buffers"]
+    H --> I["Write final owned core"]
   end
-  Choice{"Phase boundaries"} --> Separate
-  Choice --> Composed
 ```
 
-A `Chain::sequence` inside one pixel phase keeps intermediate arrays local to the task. It avoids a full stored image between its members. It still calls the operation kernels and holds block buffers: this is **not automatic compilation into one pixel loop**.
+This is task-level composition. It does not automatically compile the kernels
+into one pixel loop, remove every intermediate array, vectorize arbitrary Rust
+code or invoke a GPU graph compiler. The computation still calls the operations
+in the declared order. Temporary buffer lifetimes and source borrowing can reduce
+allocation, but the kernel boundaries remain meaningful.
 
-## The tradeoff
+## Why wider reach can offset the saving
 
-A composed chain needs the combined upstream reach. Smoothing results in halos may be recomputed for neighboring blocks. Splitting into phases stores the intermediate and can reuse its owned outputs, at the cost of writing and reading that image. Wider halos, expensive upstream kernels, compression, cache reuse and storage speed all affect the choice.
+Consider smoothing of radius two followed by a radius-one derivative. To produce
+final core `[10,20)`, the derivative needs smoothed values on `[9,21)`. Smoothing
+that interval correctly requires raw input `[7,23)`. The composed task therefore
+needs a three-voxel raw halo, not the maximum individual radius of two.
 
-`PlanBuilder::pixels` records one phase for the chain supplied by the caller. `PlanBuilder::partition` asks a selected strategy to partition a chain under explicit constraints. This is a concrete planning facility; it is not an unrestricted optimizer for every possible image DAG.
+With separate phases, the smoothing phase computes each owned smoothed voxel
+once and stores it. The derivative phase reads neighboring owned smoothed
+outputs. With composition, neighboring tasks can recompute some smoothed values
+in their intermediate halos. The stored image disappears, but that repeated
+arithmetic does not.
 
-## Branches and specialized sharing
+Composition is attractive when the intermediate is large, storage or compression
+is expensive, and the upstream kernel is relatively cheap. Materialisation can
+win when an expensive intermediate has many consumers or when combined reach
+makes blocks too large. A shared intermediate used by two later phases should
+not be recomputed blindly just because a chain API can express each consumer
+separately.
 
-`Chain::parallel` computes branches and combines their answers. A combine that declares a folding implementation can process branches incrementally rather than retain every branch result at once. Source leaves can borrow already fetched buffers. Specialized operations can share deeper work: `TransformBankOp`, for example, reuses an input transform across multiple correlations.
+[`PlanBuilder::partition`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) lets a strategy price cuts in a chain using the caller's
+[`Constraints`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L1927). It does not silently discover all reusable subexpressions in a
+larger application. Inspect the chosen phases and measure traffic rather than
+assuming that fewer phases always means a smaller or faster working set.
 
-## Scheduling is a separate choice
+## Branches and incremental combination
 
-`SchedulePriority::BlockMajor` advances ready work through phases. It **does not eliminate phase images**. `PhaseMajor` is the default. Calling a change in visit priority “fusion” would promise storage savings the executor does not provide.
+[`Chain::parallel`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) represents branches over a common input, combined through
+[`Combine`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1147). Its name describes the computation graph: every branch is evaluated.
+It is not a promise that every branch runs on a separate worker at the same
+time. [`Chain::alternative`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) represents mutually exclusive branches and runs the
+selected one; those two shapes must not be confused when deriving cost or reach.
 
-Compare alternatives with the same output convention and inspect intermediate traffic, active buffers and halo work as well as elapsed time.
+A naive branch evaluation retains all branch outputs until combination. A
+[`Combine`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1147) implementation can instead declare an incremental folding carrier and
+combine outputs as they become available. That can replace several live
+full-block outputs with a carrier, the current branch, and any new output
+buffer required by the fold. An in-place fold can reduce that further. The carrier's
+type, accepted operand types and folding behavior must match the operation;
+associativity, overflow and numerical order still matter.
+
+[`Chain::source`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) names an already stored image rather than computing another
+branch. Source operands can borrow fetched buffers where ownership permits;
+they cannot be overwritten simply because a combine would prefer an in-place
+accumulator. The same physical buffer may also be needed by another branch or a
+later phase.
+
+## Specialized reuse can go beyond generic composition
+
+[`TransformBankOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform_bank.rs#L64) reuses one input Fourier transform for multiple correlations.
+This shares expensive mathematical work, while a generic sequence or parallel
+tree by itself only describes how kernels connect. Similar specialized kernels
+may share intermediate statistics or workspaces when their algorithms justify
+it. Such sharing should state the unchanged output convention and be checked
+against independent kernels.
+
+## Task priority does not fuse phases
+
+[`SchedulePriority::BlockMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) favors advancing ready blocks into later phases.
+[`SchedulePriority::PhaseMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133), the default, favors finishing a phase across its
+blocks. Both operate on the same recorded task graph. Neither changes the
+number of phase images allocated by the environment.
+
+A block-major visit order can even keep more intermediate images live at once:
+several phases have started before their last readers finish. Locality depends
+on cache size, halos and the number of consumers; it does not follow from the
+name of the priority. Use [scheduler](scheduler.qmd) events and the
+[memory/storage](memory-storage.qmd) model to compare actual alternatives.

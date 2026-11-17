@@ -2,34 +2,114 @@
 title: "How the scheduler works"
 ---
 
-The scheduler runs tasks whose dependencies are complete. Readiness follows the recorded geometry; priority decides which ready task is considered first. A high priority cannot make unavailable input safe to read.
+The scheduler has two independent gates. A task must have complete dependencies,
+and the executor must have capacity to run it. Priority ranks tasks that pass
+the dependency gate; it cannot make unfinished producer data safe to consume.
+
+## Constructing the ready set
+
+[`TaskGraph`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L103) contains one [`Task`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L45) per phase/block pair. Ordinary dependencies come
+from region intersections: the valid regions written by producer tasks must
+cover the source region a consumer reads. Additional images have separate
+[`SourceDep`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L77) lists so that readiness and coverage remain meaningful per operand.
+
+The executor initializes an unfinished-dependency count for each task and an
+inverse map from producers to dependents. A task enters the ready set when its
+count reaches zero, subject to phase-wide gates. When a producer completes,
+the executor decrements the counts of its dependents and adds newly eligible
+work. It does not repeatedly scan every earlier image to rediscover readiness.
 
 ```{mermaid}
 %%| label: fig-design-scheduler
-%%| fig-cap: "Dependency readiness and resource admission are separate requirements for ordinary block work."
-flowchart LR
-  A["Task dependencies"] --> B["Ready queue"]
-  B --> C{"Compute slot and memory available?"}
-  C -- yes --> D["Prepare, read and compute"]
-  D --> E["Commit outputs"]
-  E --> F["Release resources and unlock dependents"]
-  F --> B
-  C -- no --> G["Wait for resource release"]
-  G --> C
+%%| fig-cap: "Producer completion establishes readiness; slots and memory determine admission. Commit precedes unlocking consumers."
+flowchart TB
+  A["Unfinished producer counts"] --> B["Ready priority heap"]
+  B --> C{"Worker, phase limit and memory available?"}
+  C -- yes --> D["Read declared sources and compute"]
+  D --> E["Commit valid outputs"]
+  E --> F["Release task resources"]
+  F --> G["Decrement dependent counts"]
+  G --> B
+  C -- no --> H["Wait for an in-flight task to finish"]
+  H --> C
 ```
 
-This is a conceptual lifecycle: operations that declare metadata preparation can sometimes finish before reading pixels or entering the ordinary active-work admission path.
+A task that reads a one-block halo may wait on several producer blocks. Even if
+its central producer finishes first, it cannot run until the neighbor outputs
+it needs are committed. Conversely, a local task need not wait for an unrelated
+faraway producer in an earlier phase unless a barrier says it must.
 
-## Ordering and admission
+## Ranking does not change legality
 
-`Hints` carries performance choices such as concurrency, traversal order and schedule priority. `PhaseMajor`, the default, favors completing a phase across blocks. `BlockMajor` favors advancing blocks through available later phases. Both use the same dependency graph and both retain the recorded phase boundaries.
+[`Hints`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) supplies traversal preferences, concurrency and
+[`SchedulePriority`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133). The ready set is a priority heap rather than a repeatedly
+sorted complete task list. [`SchedulePriority::PhaseMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) ranks earlier phases
+first; [`SchedulePriority::BlockMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) favors advancing available blocks through
+phases. Within those policies, spatial visit order changes locality.
 
-Memory admission limits the active working set. Work is admitted as slots and budget become available rather than in mandatory fixed waves. Buffer estimates include the input/output, additional source arrays, live chain intermediates and operation costs. Near-cap measurements can refine the active charge, subject to conservative floors.
+The distinction is visible in a two-phase smoothing/threshold example. Once a
+threshold block's smoothing producers finish, it may become ready before all
+smoothing tasks finish. Phase-major priority can still prefer remaining
+smoothing work. Block-major priority can prefer thresholding that block. Both
+answers must be identical because neither policy changes its source region or
+the operations evaluated there.
 
-When an internal image has no remaining reader, it can be released. `Hints::keep_images` retains selected intermediates for inspection. More overlapping phases can keep more images live, so an ordering that sounds more local is not automatically cheaper.
+Ready-set priority is not kernel fusion and does not remove phase images. It
+also does not prove better cache behavior: moving farther through the pipeline
+can keep several images live and compete with other workers' halo reads.
 
-## Special task shapes
+## Resource admission streams work
 
-Barrier reductions run only after their prerequisites are complete, before their phase's block applications. Iterative image phases run with phase-wide substage coordination rather than as unrelated ready tasks. These shapes preserve dependencies that a simple local-filter task would not express.
+The ordinary executor admits as many ready tasks as its worker slots and active
+memory policy permit. It waits for a completion, releases that task's resources,
+and fills the newly available room. Tasks do not have to finish in fixed waves
+behind the slowest task in a batch.
 
-Prefetch and caches can improve latency and reuse, but they do not establish readiness. The scheduler must still see producer completion and committed outputs. Progress events expose reads, compute, waits and other runtime evidence so that a slow run can be diagnosed without changing the algorithm.
+An operation can add a [`BlockOp::max_in_flight`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) limit. For example, a kernel
+with a scarce backend resource can restrict concurrent applications independently
+of the process's CPU worker count. Per-phase counts enforce that restriction
+without pretending the entire workflow has fewer workers.
+
+[`Hints::memory`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) connects admission to a shared [`MemoryBudget`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L301). The estimated
+charge covers live chain buffers, additional source operands and declared
+scratch. Cache holders can be asked to reclaim opportunistic allocations when
+compute needs room. Near the cap, resident-set samples can raise the charge
+when observations exceed the modeled allocation.
+
+There is an important progress fallback: the current executor can admit a single
+oversized task when nothing else is in flight. Admission is therefore not an
+allocator-enforced hard process limit. Automatic grid selection can reject such
+an oversized candidate earlier; manually supplied plans need their own honest
+workspace checks. See [memory and storage](memory-storage.qmd).
+
+## Preparation and phase-wide work
+
+[`FragmentOp::prepare`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) can inspect declared metadata before ordinary pixel reads.
+[`BlockPreparation`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1041) either provides a completed result or requests bounded work.
+A known-empty task can emit the required empty fragments or constant output
+without decoding its image window. Missing activity summaries must remain
+unknown, rather than being treated as evidence of emptiness.
+
+A barrier phase holds its tasks until every earlier phase is complete. The
+executor then runs [`FragmentOp::reduce`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) once and shares its result before the
+phase's block applications enter the ready heap. The block applications can
+still run concurrently. Generic iterative image phases use their own coordinated
+substage loop; they cannot be dispatched as unrelated single-pass tasks.
+
+## Completion, lifetime and diagnostics
+
+A task is complete after its required outputs are written, not after its kernel
+returns a temporary buffer. Only then may dependent tasks read it. Intermediate
+images become discardable after their final readers finish, subject to
+[`Hints::keep_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) and published-output retention.
+
+Failures stop new admission and allow in-flight work to settle before the error
+is returned. A task's partial output is not a valid completed producer. In a
+distributed run, the coordinator applies corresponding ownership and committed
+visibility rules; [parallel execution](parallel-execution.qmd) describes recovery.
+
+[`Event`](https://github.com/henriksson-lab/blockflow/blob/main/src/log.rs#L65) records provide the evidence for diagnosis: readiness/admission, read,
+compute, write, waits and phase transitions answer different questions. A high
+worker count with idle CPU time may mean dependency starvation, memory admission,
+a backend concurrency limit or storage latency. Inspect those causes separately
+before changing the algorithm or its required halo.

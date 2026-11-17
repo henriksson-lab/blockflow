@@ -28,3 +28,45 @@ title: Glossary
 
 Start with [the data model](../design/data-model.qmd) and
 [halos](../design/halos.qmd) for the geometric relationship between these terms.
+
+
+## Distinctions that prevent common mistakes
+
+**Reach versus halo.** A radius-two filter requires two samples on each side.
+That requirement belongs to the operation. The halo is the margin supplied by
+the plan to satisfy it. A generous grant may waste work; an insufficient grant
+cannot be justified by asking the operation how much it received. The
+[halo page](../design/halos.qmd) explains the named coordinate spaces and axis
+variants used to express the requirement.
+
+**Core versus read region.** A core owns output. A read region supplies evidence
+and can overlap other tasks' read regions. Overlap does not authorize duplicate
+commits or duplicate detections. [`BlockGeometry`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L342) records image geometry;
+[`BlockView`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L533) exposes the owned core and read/valid regions to a fragment phase.
+
+**Block versus chunk.** [`BlockGrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L90) divides computation. A storage chunk is the
+unit decoded by a source backend. One block can touch many chunks, and one chunk
+can serve several overlapping block reads. Confusing them can produce a plan
+with convenient I/O boundaries but poor halo amplification or memory use.
+
+**Phase versus task.** A phase is one planned stage. A task is one phase/block
+pair. With three phases over eight spatial blocks, the run can have 24 ordinary
+tasks even though there are only eight spatial positions. [`TaskGraph`](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs#L103) records
+the dependencies, not merely a list of phase names.
+
+**Barrier versus whole-image read.** A barrier waits for earlier evidence to be
+complete. It need not request all image pixels for every block. A whole-axis
+image dependency requests data, while a barrier requests synchronization. A
+reduction can still retain too much global state even when its image reads are
+small.
+
+**Plan versus hint.** [`Decomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L554) records geometry and correctness-visible
+choices. [`Hints`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) expresses execution preferences such as concurrency and
+retention. A preference can be ignored while preserving the computation; a
+required source window cannot.
+
+**Composition versus loop fusion.** [`Chain::sequence`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1919) can avoid a stored image
+between kernels inside one phase while retaining local intermediate buffers.
+It does not automatically generate one machine-code pixel loop. Likewise,
+[`SchedulePriority::BlockMajor`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L133) changes task ranking and does not eliminate
+phase images. Name the actual optimization when discussing its expected cost.

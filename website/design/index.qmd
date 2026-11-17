@@ -2,26 +2,67 @@
 title: "Design overview"
 ---
 
-Blockflow separates the image algorithm from the decisions needed to run it over a large dataset. An operation describes the values it computes and the input region it needs. A recorded decomposition turns those declarations into phases, blocks and dependencies. The executor chooses when ready work runs.
+Blockflow turns an image algorithm into work that can run over blocks without
+making internal block edges part of the scientific result. Understanding that
+translation requires three separate questions: what an operation reads, how the
+plan partitions that computation, and how the executor schedules the resulting
+work.
 
 ```{mermaid}
 %%| label: fig-design-index
-%%| fig-cap: "Operations declare requirements; the decomposition records geometry; execution policies schedule the resulting tasks."
-flowchart LR
-  A["Operations and their contracts"] --> B["Recorded decomposition"]
-  B --> C["Task dependency graph"]
-  C --> D["Execution policy"]
-  D --> E["Images and fragments"]
+%%| fig-cap: "Algorithm requirements become binding geometry; execution policy chooses among legal schedules."
+flowchart TB
+  A["Algorithm, types and required source regions"] --> B["Plan: phases, grids and valid outputs"]
+  B --> C["Task graph and barrier gates"]
+  C --> D["Dynamic scheduling and resource admission"]
+  D --> E["Committed image cores and diagnostics"]
 ```
 
-The separation allows execution order and concurrency to change while the recorded geometry stays fixed. An operation's footprint is a correctness requirement; a worker preference is a performance choice.
+## Three layers of responsibility
 
-Start with [the data model](data-model.qmd), then [halos](halos.qmd). These explain why a block can be computed independently and which neighboring producers must finish first. [Planning](planning.qmd) explains how blocks and phase boundaries are selected. [Fusion](fusion.qmd) describes the tradeoff between intermediate storage and redundant work.
+An operation states a dependency contract. A local filter expresses it through
+[`BlockOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675); a computation producing rows or partial measurements uses
+[`FragmentOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263); a repeated state update may use [`IterativeOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274). These interfaces
+share execution infrastructure, but their different outputs and synchronization
+requirements remain explicit.
 
-The [scheduler](scheduler.qmd) runs this graph under dependency and memory constraints. [Memory and storage](memory-storage.qmd) covers the buffers, caches and stored arrays involved. [Global dependencies](global-dependencies.qmd) and [iteration](iteration.qmd) explain algorithms that do not fit a simple sequence of local filters.
+A [`PlanBuilder`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) records a composition and yields an [`Assembly`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L1301). Its
+[`Decomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L554) records phase geometry, image types, source references and the
+partition into tasks. The geometry is binding: an executor cannot silently
+change a halo, reorder operations or skip a required source to make a run fit.
 
-## A useful distinction
+The executor receives performance preferences through [`Hints`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168). It can choose
+ready-task order and concurrency within the recorded dependencies. A poor
+choice can increase I/O or idle workers; it must not change the owned result.
+This separation is the central reason scheduling experiments can share one
+correctness model.
 
-“Out of core” is a property of an execution route, not a promise attached to every available algorithm. A bounded stencil can run in bounded windows. A global watershed may still need a whole-volume working set. Generic image iteration currently uses whole-volume private state, whereas the finite-PSF deconvolution solver has a separate disk-backed state implementation.
+## Read the design by question
 
-These pages describe the current implementation. The longer repository design notes preserve historical proposals and measurements; where they describe an older design, the source and the contracts described here take precedence.
+| Question | Explanation |
+| --- | --- |
+| What do images, phases and tasks represent? | [Data model](data-model.qmd) |
+| Which neighboring data must a block receive? | [Dependencies and halos](halos.qmd) |
+| Who chooses phase boundaries and block grids? | [Planning](planning.qmd) |
+| When does composing operations save storage? | [Fusion](fusion.qmd) |
+| When can a task start, and why might it wait? | [Scheduler](scheduler.qmd) |
+| Which allocations count toward the working set? | [Memory and storage](memory-storage.qmd) |
+| How can a global result be computed without a global image read? | [Global dependencies](global-dependencies.qmd) |
+| What happens between repeated local updates? | [Iteration](iteration.qmd) |
+| How do CPU, GPU and multiple machines differ? | [Parallel execution](parallel-execution.qmd) |
+| Which properties must an operation author prove? | [Correctness contracts](correctness.qmd) |
+
+## Scaling is a property of the algorithm and its route
+
+An algorithm implemented in a block-processing library is not automatically
+bounded in memory. A whole-axis solve may be bounded by a line, a reduction may
+retain one entry per object, and the general iterative image route currently
+holds two whole-volume state buffers. The separate finite-PSF deconvolution
+solver uses region reads and disk-backed state instead.
+
+The design pages distinguish these cases. Use the
+[operation catalog](../operations/index.qmd) to choose an actual execution route,
+and the [example walkthroughs](../examples/index.qmd) to see storage and metadata
+handling around it. Detailed historical investigations remain in the
+[design records](../reference/design-records.qmd); these pages explain the
+current mechanisms rather than reproducing the order in which they were built.

@@ -2,31 +2,116 @@
 title: "Memory, caches and storage"
 ---
 
-A block size is not a memory size. A task can hold its input, output, halo, additional sources, chain intermediates and kernel scratch at the same time. FFT workspaces and decoder buffers can be substantial even when the output core is small.
+Output-core size is only one term in a task's working set. A filter can hold a
+halo-expanded input, output, additional channels and several intermediate arrays.
+FFT or model workspaces can exceed the final output size. Bounded processing
+requires every relevant lifetime and scratch allocation to be understood.
+
+## Account for what is live together
+
+[`Decomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L554) estimates active bytes from the [`Chain`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) evaluation and phase
+geometry. A sequential chain can release an intermediate after its last consumer;
+a branch may need several outputs live together unless [`Combine`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1147) supports an
+incremental fold. A fetched source image remains an operand even if its values
+were not produced by the current phase.
+
+Consider a 64-cube f64 core. It is 2 MiB. With an eight-voxel symmetric halo,
+the 80-cube input is about 3.91 MiB. Three equally sized temporary arrays already
+add about 11.72 MiB before the output, secondary inputs and decoder scratch.
+Multiplying the 2 MiB core by eight workers would miss most of the active memory.
+The exact shapes in a chain can differ; use its lifetime-aware estimate rather
+than assuming every intermediate equals the core.
+
+[`FragmentOp::scratch_bytes`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) declares extra block-local allocations outside the
+ordinary image buffers. A reduction can also create shared phase state. If that
+state grows with object count or retained boundary fragments, a small image
+block does not make it constant-sized. Whole-volume iterative state and
+application-owned arrays require separate consideration.
 
 ```{mermaid}
 %%| label: fig-design-memory-storage
-%%| fig-cap: "Compute, cache and prefetch share accounting while retaining different admission priorities."
+%%| fig-cap: "The budget accounts for different classes of ownership; storage is outside RAM but decoding creates live buffers."
 flowchart TB
-  B["Process memory budget"] --> A["Reserved active compute leases"]
-  B --> C["Opportunistic cache leases"]
+  B["Process memory budget"] --> C["Reserved active compute"]
+  B --> K["Opportunistic cache retention"]
   B --> P["Opportunistic prefetch retention"]
-  A --> W["Input, output, sources, intermediates and scratch"]
-  S["Chunked storage"] <--> C
-  C --> W
-  W --> S
+  C --> W["Inputs, outputs, live intermediates and scratch"]
+  S["Compressed chunk storage"] --> K
+  K --> W
+  W --> O["Committed output chunks"]
 ```
 
-## Active work comes first
+## Budget leases coordinate cooperating components
 
-The shared budget separates reserved work from opportunistic retention. Cache and prefetch allocations must yield opportunity to compute; a prefetch that cannot be retained is dropped rather than blocking a compute worker waiting for space. Caches cooperate by releasing opportunistic allocations under pressure. A lease is accounting permission, not an allocator-enforced RSS limit or a mechanism that can forcibly revoke arbitrary memory.
+[`MemoryCap`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L743) resolves the process resource policy and reserve. [`MemoryBudget`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L301)
+coordinates leases against its usable total. A [`Lease`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L593) represents accounted
+ownership; dropping it returns the charge. It is not a custom allocator that
+can intercept every allocation made by Rust or a model backend.
 
-The process cap can be set explicitly or derived from environment, cgroup and host information. A reserve leaves room for runtime overhead. Plans price declared buffers and scratch; undeclared allocations or unrelated process memory still matter. Near-cap runtime sampling helps, but does not turn incomplete operation accounting into a hard guarantee over all allocations.
+Reserved compute and [`Class::Opportunistic`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L204) retention serve different purposes.
+A cache or prefetcher may keep data only while opportunity exists. Through the
+[`Reclaim`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L321) interface, a cooperating holder can evict entries and release leases
+when active computation needs space. The budget asks the holder to reclaim;
+it does not forcibly invalidate arbitrary borrowed memory.
 
-## Chunk storage and task geometry
+[`Hints::memory`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) controls ordinary task admission. Multiple tasks run when their
+charges fit together, and fewer run when memory is tight. Near-cap sampling via
+[`ResidentSampler`](https://github.com/henriksson-lab/blockflow/blob/main/src/budget.rs#L1034) helps account for process memory outside explicit leases and
+observed task charges that exceed estimates. This feedback can reduce later
+concurrency; it cannot make an already allocated oversized kernel fit.
 
-Zarr arrays store compressed chunks. Compute blocks need not equal storage chunks, and halo reads often revisit chunks. A shared chunk cache can reduce repeated decode and I/O. Choosing block geometry therefore affects both arithmetic amplification and storage reuse.
+The current ordinary executor admits a lone task even when its charge exceeds
+the budget, to avoid permanent admission deadlock. In contrast,
+[`strategy::price_under_budget`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L4228) rejects a planning candidate when one active
+block cannot fit. These are different contracts. A caller manually assembling a
+large block must not interpret successful admission as proof of a hard RSS cap.
+Some examples add conservative up-front checks for precisely this reason.
 
-Phase intermediates are stored images unless composed into a single phase. Their lifetimes follow reader dependencies. Pin only those needed after execution; keeping every intermediate can dominate disk use.
+## Chunk geometry and compute geometry are independent
 
-The prefetch component accepts declared future regions and prioritizes requests by when they will be needed. Its own fetch threads and opportunistic retention separate it from computation. Greater depth can hide latency but also wastes bandwidth and memory if requests are canceled or the visit order changes. Prefetch integration and effectiveness depend on the execution and storage route; a hint alone is not evidence that reads overlap compute.
+[`ZarrEnvironment`](https://github.com/henriksson-lab/blockflow/blob/main/src/zarr_env.rs#L1758) reads and writes chunk-backed images. Its storage chunks do
+not have to equal compute blocks. A block's halo can overlap several chunks,
+and different blocks can revisit the same compressed chunk. The filesystem
+page cache may save physical I/O while still requiring decompression; an
+in-process decoded cache can avoid that additional work when reuse is real.
+
+[`ChunkCache`](https://github.com/henriksson-lab/blockflow/blob/main/src/cache.rs#L637) supports decoded and encoded retention under a shared budget.
+[`CachingSource`](https://github.com/henriksson-lab/blockflow/blob/main/src/cache.rs#L1613) adapts a region source to that cache path. A smaller cache is
+not necessarily a correctness problem; it can simply increase repeated fetches
+or decoding. Concurrent readers, element types and source identity must be part
+of the key so unrelated arrays do not reuse one another's bytes.
+
+Block geometry therefore trades arithmetic, I/O and cache reuse together. A
+coarse block can reduce duplicated halos but consume all space that might have
+retained neighboring chunks. A fine grid can expose parallelism while paying
+more repeated source work. Use measured cache statistics and source-read events
+to determine which resource dominates.
+
+## Prefetch is speculative retention, not a dependency
+
+[`Prefetcher`](https://github.com/henriksson-lab/blockflow/blob/main/src/prefetch.rs#L244) accepts declared future [`RegionRequest`](https://github.com/henriksson-lab/blockflow/blob/main/src/prefetch.rs#L63) values through an
+[`AccessPlan`](https://github.com/henriksson-lab/blockflow/blob/main/src/prefetch.rs#L85). It performs reads on its own fetch workers and tries to retain
+results opportunistically. A request that cannot be retained must not block
+compute waiting for the same budget. Cancelled or reordered work can make those
+reads wasteful even when the prediction was valid when registered.
+
+The existence of the component and a prefetch-depth hint does not mean every
+execution/storage route overlaps reads and computation. Verify construction and
+use on the chosen path. Prefetched bytes also do not establish producer
+completion: the task graph still determines when an intermediate is legal to
+read.
+
+## Storage lifetime is another budget
+
+Each materialised phase creates a stored intermediate unless it writes only
+fragments. Internal images can be discarded after their last reader finishes.
+[`Hints::keep_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) deliberately retains selected intermediates for diagnosis;
+[`Hints::release_images`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) allows the caller to give up otherwise published images
+once they are no longer needed. Keeping every image can dominate disk use even
+when the active RAM working set is bounded.
+
+Finally, transient fragments and persistent diagnostic outputs have different
+lifetimes. Releasing temporary state must preserve the final image metadata and
+outputs that another tool will read. The [data model](data-model.qmd) identifies
+those outputs; [fusion](fusion.qmd) explains when eliminating a materialised image
+is worth additional halo computation.

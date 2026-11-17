@@ -1,36 +1,75 @@
 ---
-title: API and source reference
+title: "API and source reference"
 ---
 
-The [operation catalog](../operations/index.qmd) explains algorithms and their
-execution shapes. Rust documentation provides exact signatures and trait
-contracts. Build it from the same revision as your application:
+The website explains the algorithms and execution model. Rust documentation and
+source provide exact signatures, defaults and trait contracts for your selected
+revision. Use both: a function name alone does not say whether its arguments are
+bounded windows or complete resident images.
 
-```bash
-cargo doc --release --no-deps --features zarr --open
-```
+## Build documentation matching the application
 
-The default build documents the core without optional storage and model stacks:
+Build the core API from the repository revision used by your application:
 
 ```bash
 cargo doc --release --no-deps --open
 ```
 
-Feature-gated APIs appear only when the relevant feature is enabled. For a model
-integration, use that example's manifest and instructions rather than assuming
-that enabling every backend simultaneously is supported on your machine.
+For the filesystem image path, include the Zarr feature:
 
-## Source entry points
+```bash
+cargo doc --release --no-deps --features zarr --open
+```
 
-| Subject | Source |
-| --- | --- |
-| Public library and module map | [src/lib.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/lib.rs) |
-| Image operation modules | [src/ops/mod.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/mod.rs) |
-| Block operations and chains | [src/op.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs) |
-| Plan assembly | [src/assemble.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs) |
-| Fragment operations and barriers | [src/fragment.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs) |
-| Iterative operations | [src/iterate.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs) |
-| Dependencies and scheduling | [src/graph.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs), [src/strategy.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs) |
+Feature-gated modules appear only when those features are enabled. Select the
+backend combination used by the relevant example rather than assuming a build
+with every optional model/device dependency is a useful reference. Source links
+on this website follow `main`; a pinned application can have a different API.
 
-These source links follow `main`. Pin your application's Git dependency to a
-revision; documentation at another revision can describe a different API.
+## Follow one pipeline through the public layers
+
+| Question | Entry point | What the interface owns |
+| --- | --- | --- |
+| How do I compose work? | [`PlanBuilder`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526), [`Chain`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) | Phase assembly and operation composition |
+| How do I name an image? | [`ImageId`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L131), [`Phase`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L246) | Supplied-input and produced-image identities |
+| What can an image operation request? | [`BlockOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675), [`SourceInput`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L524) | Input/output types, reach, sources and workspace contracts |
+| How do I emit evidence or reduce it? | [`FragmentOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263), [`BlockView`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L533), [`PhaseView`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L749) | Fragment dependencies, output ownership and barrier state |
+| How is repeated state expressed? | [`IterativeOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274), [`SubstageOperand`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L129) | Running/fixed/source operands and per-substage dependencies |
+| What geometry gets recorded? | [`BlockGrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L90), [`BlockGeometry`](https://github.com/henriksson-lab/blockflow/blob/main/src/geometry.rs#L342), [`Decomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L554) | Cores, reads, trustworthy output and the binding layout |
+| How does work run? | [`execute_phases`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L926), [`Hints`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L168) | Execution under the plan with advisory runtime choices |
+| Where do image bytes come from? | [`Environment`](https://github.com/henriksson-lab/blockflow/blob/main/src/env.rs#L382), [`ZarrEnvironment`](https://github.com/henriksson-lab/blockflow/blob/main/src/zarr_env.rs#L1758) | Declared block reads/writes and storage behavior |
+
+A practical reading order is assembly → operation contract → geometry →
+execution → storage. Reading only a kernel implementation can miss why the
+planner rejects a dtype or retains an extra image. Reading only the scheduler
+can miss that an operation's whole-axis dependency already fixes how it may be
+partitioned.
+
+## Three kinds of algorithm entry point
+
+A resident numerical helper is useful for small arrays and independent tests.
+It generally assumes the caller has already supplied all needed data. A planned
+wrapper declares how to obtain the required windows and commit owned output.
+A specialized solver can have a separate execution interface when a generic
+image-to-image phase would hide its real state or synchronization requirements.
+
+For example, finite-PSF deconvolution has region source/state interfaces and a
+disk-backed solver. It is distinct from both the older fixed-count spatial
+operation and the generic iterative executor. The
+[calibration and restoration catalog](../operations/calibration-restoration.qmd)
+explains their numerical and memory differences.
+
+## Read contracts at their definitions
+
+The [public module map](https://github.com/henriksson-lab/blockflow/blob/main/src/lib.rs)
+and [operation module index](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/mod.rs)
+are useful starting points. For a named type, follow its inline source link to
+the declaration and then read the relevant implementation methods. Trait defaults
+are significant: [`BlockOp::accepts`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) defaults to f64, and default behavior is not
+an implicit promise to accept every dtype the storage layer can decode.
+
+When adding an operation, identify its independent numerical kernel, planned
+wrapper, resource accounting and seam/whole-image test. Those pieces explain
+more than a constructor signature by itself. The
+[correctness page](../design/correctness.qmd) describes the checks that make an
+operation safe to cut and schedule.

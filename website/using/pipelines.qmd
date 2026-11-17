@@ -2,7 +2,17 @@
 title: "Assembling pipelines"
 ---
 
-`PlanBuilder` appends phases to a run. A pixel phase contains an operation chain; fragment phases emit or consume structured byte streams; iterative phases repeat an explicitly declared update. `finish()` returns the workflow, decomposition and executable phase work.
+A pipeline assembly states both the computation and where intermediate results
+become named images. [`PlanBuilder`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) keeps phase bookkeeping consistent while
+operations declare the neighborhoods, source images and output types they need.
+The distinction matters: two filters in one phase and two filters in separate
+phases can produce the same image while doing very different amounts of I/O.
+
+## Start from image identities
+
+The run's initial image is image zero. Appending a pixel phase returns a [`Phase`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L246);
+its [`Phase::image`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L246) handle names the image written by that phase. Use the handle
+instead of calculating indices in application code:
 
 ```rust
 let first = builder.pixels(Chain::op(first_op))?;
@@ -13,20 +23,77 @@ let second = builder.pixels(Chain::sequence(vec![
 let assembly = builder.finish()?;
 ```
 
-This is an assembly sketch: `first_op`, `second_op` and their dtype are application choices. See [the complete starter program](../start/first-pipeline.qmd) for runnable setup.
+This is an assembly sketch, not a complete program: `first_op`, `second_op` and
+the dtype are application choices. The [starter](../start/first-pipeline.qmd)
+provides complete imports, storage and execution.
+
+[`Chain::source`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832) explicitly selects an earlier image. Without a source leaf, an
+ordinary phase consumes the preceding image according to the assembled layout.
+Explicit sources are useful for branching: a later operation can combine a
+processed response with the original intensity, rather than mistakenly fitting
+a response image as though it were raw data.
 
 ```{mermaid}
-flowchart LR
-  A[Input image 0] --> B[Phase 0]
-  B --> C[Image 1]
-  C --> D[Phase 1]
-  D --> E[Image 2]
+%%| label: fig-assembly-images
+%%| fig-cap: "A later stage can read an earlier image explicitly; the dependency remains visible in the plan."
+flowchart TB
+  I["Input image 0"] --> F["Response phase"]
+  F --> R["Response image 1"]
+  R --> G["Candidate or fitting phase"]
+  I -->|"Declared additional source"| G
+  G --> O["Output image or diagnostics"]
 ```
 
-A phase's `image()` names its primary image. Use that handle rather than calculating an index in application code. `Chain::source` can select an earlier image instead of the immediately preceding phase's input. Additional fixed images are declared by the operations that read them.
+## Choose a phase boundary deliberately
 
-Compose successive pixel operations with `Chain::sequence` when a single phase is appropriate. The chain propagates required regions backwards and needs local intermediate buffers. Splitting them into phases materialises an image boundary and gives the scheduler separate tasks. Changing task priority does not perform that composition automatically.
+A [`Chain::sequence`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1919) within one pixel phase evaluates its kernels using local
+intermediate buffers. Required neighborhoods propagate backward through the
+sequence. For a radius-two smoothing followed by a radius-one derivative, the
+raw read needs radius three around the final owned core. The smoothing must be
+correct over the derivative's required intermediate region.
 
-`builder.regrid` changes the grid used by later phases. It does not resample an image: use an explicit resampling operation to change resolution. For global thresholds or a fitted calibration, reduce block evidence into a small state and apply it blockwise, or make two runs with the calibration passed between them.
+Separate calls to [`PlanBuilder::pixels`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L628) create separate phases. The first
+phase's owned result is stored and can be shared by multiple later consumers;
+the next phase reads the region it needs from that image. This can save repeated
+upstream computation, but adds intermediate reads, writes and storage lifetime.
+The [fusion page](../design/fusion.qmd) explains when that tradeoff matters.
+Changing scheduler priority does not merge the phases after assembly.
 
-Not every public image-processing function is a `BlockOp`. Registration fitting and the disk-backed deconvolution solver have their own documented execution interfaces.
+A branch whose outputs feed a combine belongs in [`Chain::parallel`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L2069) when its
+contracts fit that composition. The combine's implementation determines whether
+branch outputs can be folded one at a time or must coexist. A branch is not
+free merely because it appears as one node in the application diagram.
+
+## Choose the appropriate phase kind
+
+| Kind | Why use it | What to declare |
+| --- | --- | --- |
+| Pixel chain | Local or explicitly mapped image-to-image computation | Accepted/produced dtype, reach, source operands and scratch |
+| Fragment phase | Per-block evidence, rows, partial measurements or reconstruction from fragments | Input/output streams, coverage, ownership, lifecycle and any pixel reads |
+| Barrier fragment phase | A result needs complete earlier evidence before block work starts | Barrier and reduction state, then blockwise application |
+| Iterative image phase | A state image is repeatedly updated with substage dependencies | Running/fixed operands, per-substage reach and a finite guard |
+
+The interfaces are [`BlockOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675), [`FragmentOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs#L1263) and [`IterativeOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs#L274). A public numerical
+function does not automatically implement one of them. Registration fitting and
+the bounded-state deconvolution solver have their own documented execution
+routes. Choose an interface that can honestly express the algorithm rather than
+hiding a whole-volume load inside an apparently local operation.
+
+## Grids, finishing and execution
+
+[`PlanBuilder::regrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L612) changes the block lattice for subsequent phases. It does
+not change image resolution. Resampling needs an explicit operation with an
+output lattice and source footprint. Different block indices in two grids need
+not correspond; producer/consumer dependencies are determined from regions.
+
+[`PlanBuilder::finish`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L1258) returns an [`Assembly`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L1301), whose workflow, decomposition and
+phase work are kept together. Structural checks cover types, source images,
+phase work and supported geometry. The binding decomposition then goes to the
+executor with an environment and runtime hints. A hint can alter visit order or
+concurrency, but cannot remove a required source or change an output core.
+
+For a small global calibration or threshold, either emit block evidence and
+reduce it at a barrier, or use two runs with the small result passed as a
+parameter to the second. A reduction is scalable only when its retained state
+is controlled; collecting every sample into one final vector still grows with
+the image.

@@ -2,31 +2,108 @@
 title: "Planning a run"
 ---
 
-Planning records decisions that determine how computation is divided: phase boundaries, block grids, source regions, element types and halos. Execution can change visit order and concurrency while honoring those decisions.
+Planning chooses a legal decomposition before the scheduler chooses a visit
+order. It records phase boundaries, block grids, types and source footprints.
+These choices determine which computations may be combined and which outputs
+must be stored; they cannot be revised silently halfway through a run.
+
+## Explicit assembly and automatic selection
+
+[`PlanBuilder`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) serves a caller who knows the intended pipeline. Its
+[`PlanBuilder::pixels`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) appends one pixel phase containing the supplied [`Chain`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L1832).
+The builder derives that chain's required reach, folds its output type and
+records source-image dependencies. The operation requirements determine the
+halo; the caller does not need to restate a symmetric margin beside every
+filter constructor.
+
+[`PlanBuilder::fragments`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) and [`PlanBuilder::iterate`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) represent different work
+shapes. They cannot be reduced to an arbitrary list of pixel kernels without
+losing fragment coverage or iteration boundaries. [`PlanBuilder::regrid`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) changes
+the grid for subsequent phases, which is useful when a broad filter and a later
+pointwise stage have different useful block shapes.
+
+For a caller who knows a chain but wants its materialisation points priced,
+[`PlanBuilder::partition`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L526) delegates to a [`Strategy`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L327) with explicit [`Constraints`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L1927).
+That is a search over legal partitions of a recorded chain, not a general
+compiler that discovers arbitrary algebraic identities or rewrites every image
+DAG. Source leaves continue to refer to the original plan's image identities.
 
 ```{mermaid}
 %%| label: fig-design-planning
-%%| fig-cap: "Planning selects and validates a decomposition before execution uses its recorded geometry."
-flowchart LR
-  A["Algorithm and declared reaches"] --> B["Candidate partitions and grids"]
-  C["Host, memory and cost model"] --> B
-  B --> D["Check geometry and types"]
-  D --> E["Estimate work, I/O and active memory"]
-  E --> F["Recorded decomposition"]
+%%| fig-cap: "A candidate must satisfy contracts before its estimated completion time is useful."
+flowchart TB
+  A["Operations and source declarations"] --> B["Candidate partitions and block grids"]
+  H["Host, budget and cost model"] --> B
+  B --> C{"Geometry and types valid?"}
+  C -- no --> X["Reject candidate"]
+  C -- yes --> D{"One active block fits?"}
+  D -- no --> X
+  D -- yes --> E["Price useful concurrency, work and traffic"]
+  E --> F["Choose and record decomposition"]
 ```
 
-## Assembly and selection
+## What a candidate has to prove
 
-`PlanBuilder` removes bookkeeping from a caller who already knows the phases. Appending `pixels`, `fragments` or `iterate` records the requested work; `regrid` explicitly changes the block lattice for subsequent phases. `finish` runs structural, type, source-image, block-constraint and phase-work checks.
+The resulting [`Decomposition`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L554) preserves operation order and declares image
+types. Its checks ensure that valid output regions tile the desired volume,
+source references name available images, and operation-specific block
+constraints hold. [`BlockConstraint`](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L175) can express restrictions that a halo alone
+cannot: an algorithm may need a complete axis or a minimum useful block extent.
+A shape-changing operation needs mapped geometry, not a copied same-grid halo.
 
-For a chain whose materialisation points should be selected, `partition` delegates to a strategy with the caller's constraints. Source leaves continue to name the original plan's images when slot ranges are partitioned.
+An insufficient halo must invalidate the candidate rather than produce a faster
+answer at internal seams. A larger-than-required halo can remain correct while
+wasting reads and arithmetic. This asymmetry is why required reach is derived
+from the algorithm independently of the amount granted by a candidate.
 
-For larger pipeline assemblies, `strategy::choose_grid` builds and prices candidate per-axis block grids. It considers predicted phase completion time on the available workers and how many blocks can fit in memory. A wide in-plane reach can favor Z slabs, while a pointwise operation can use finer cuts more freely.
+[`Assembly`](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs#L1301) packages the workflow, decomposition and phase work together. Its
+handles remove manual image-number bookkeeping, while the checks remain
+necessary: a plan can also arrive from another strategy or through a remote
+execution path.
 
-## What the model prices
+## The block-size tradeoff in numbers
 
-Useful costs include read/write traffic, halo amplification, arithmetic work, live chain buffers, source operands and declared scratch. More concurrency can improve throughput until memory or another resource limits it. A configuration with fewer active blocks can be feasible even when all workers cannot run simultaneously.
+Suppose an interior output block is a cube with edge 64 and a chain needs eight
+voxels on either side. Its input is an 80-cube: approximately 1.95 input voxels
+per output voxel. A 128-cube needs a 144-cube, approximately 1.42 per output.
+The larger block repeats less halo work, but each active task holds larger
+input, output and temporary buffers.
 
-The estimate is a model, not a proof of fastest execution. Kernel costs, codec behavior and the machine's current load can differ from estimates. Use recorded progress and release-build benchmarks to assess a choice; keep correctness checks separate from performance measurements.
+For an illustrative per-task charge of 300 MiB and a usable active-work budget
+of 1 GiB, at most three such tasks fit, even on an eight-worker host. A finer
+candidate charged at 120 MiB may run eight tasks at once but repeat more halo
+work. The decision is therefore predicted completion time under the feasible
+active set, rather than smallest traffic or highest worker count in isolation.
+These numbers illustrate arithmetic; they are not measured Blockflow timings.
 
-A plan that no candidate can execute within its stated active-memory constraints should fail with an actionable memory requirement. Quietly shrinking an operation's required reach is never an admissible optimization.
+[`strategy::choose_grid`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L4321) builds candidate grids and prices complete assemblies
+against [`Host`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L3951) and a [`CostModel`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L1715). [`price_under_budget`](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs#L4228) rejects a candidate when
+one block's expected active charge exceeds the budget. It otherwise reduces the
+number of in-flight blocks to what can fit. That plan-selection rule differs
+from the executor's progress-oriented fallback for a manually supplied oversized
+block, described under [memory](memory-storage.qmd).
+
+## What is priced and what remains uncertain
+
+Useful terms include fetched voxel counts, output traffic, arithmetic work,
+chain intermediate lifetimes, additional source buffers and declared fragment
+scratch. [`BlockLadder`](https://github.com/henriksson-lab/blockflow/blob/main/src/decomposition.rs#L2178) controls candidate granularity in partitioning. Tile
+alignment can change a candidate's effective reach, so a block edge divisible
+by a kernel's fixed tile size can be cheaper than a nearby unaligned edge.
+
+The model also considers the cost of halo rereads when the active set leaves
+little room for cache retention. This is a model of likely reuse, not evidence
+that a particular storage backend will cache all those reads. Compression,
+filesystem cache state, kernel implementation and current machine load can
+change the ranking.
+
+Fragment cardinality and convergence depth are especially difficult before
+reading data. A component-equivalence reduction can grow with the segmentation;
+an iterative image phase is priced per substage without knowing the final
+count. Treat estimates as candidate-selection evidence and verify representative
+runs with progress events and release-build measurements.
+
+The scheduler can adjust concurrency and ready-task order while honoring the
+recorded decomposition. It cannot repair a wrong required reach or invent a
+new phase partition. This is the boundary between [planning](planning.qmd)
+and [execution policy](scheduler.qmd).

@@ -47,3 +47,15 @@ geometry, execution or a tradeoff, with their source kept editable. Link to
 and detailed records through the GitHub repository URL. Existing design records
 can contain superseded proposals: check the current implementation before using
 them as the explanation of present behavior.
+
+## Linking Rust APIs
+
+Link each prose mention of a Blockflow struct, enum, trait or type alias to its
+source definition on GitHub, including repeated mentions and qualified names
+such as constructors. Use a line anchor when the definition is known. Preserve
+ordinary Rust syntax inside code fences. The website checker rejects unlinked
+inline-code references to public library types and out-of-range source anchors.
+
+When explaining a dependency or execution choice, include the reason it exists,
+a concrete example, the operations that use it, and its implementation limits.
+A type name or signature alone is not an explanation of the design.

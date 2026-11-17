@@ -9,7 +9,7 @@ separate algorithm.
 
 Most image kernels use rank-three z/y/x buffers. A singleton z dimension represents
 2D data where the chosen algorithm supports it. Dtype support is operation-specific:
-the default `BlockOp` contract accepts f64, while many concrete ops explicitly
+the default [BlockOp](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs#L675) contract accepts f64, while many concrete ops explicitly
 accept other types. Never infer type support from the catalog's topic alone.
 
 **Execution labels.** A *planned* route declares reads and writes to Blockflow;
@@ -33,6 +33,31 @@ out these distinctions rather than treating every exported API as equally scalab
 - [Coordinates, painting and row operations](rows-regions.qmd)
 - [Specialised imaging and tracing](specialised.qmd)
 - [Classification, learned models and evaluation](models-evaluation.qmd)
+
+## Choose by dependency shape
+
+A halo kind is a statement about the computation, not a speed setting. Start
+with the algorithm whose result you need, then choose a block geometry that can
+satisfy it. The [halo design page](../design/halos.qmd) derives these forms;
+the topic pages explain their operation-specific parameters and limits.
+
+| Dependency | Representative operations | Why this form is necessary |
+| --- | --- | --- |
+| No spatial neighborhood | [Pointwise maps and tuples](pointwise.qmd), calibrated [camera correction and NNLS](calibration-restoration.qmd) | Every output uses co-located values; additional channels still cost buffers and explicit source dependencies. |
+| Finite symmetric or asymmetric stencil | [Gaussian, direct convolution and rank](filtering.qmd), primitive [morphology](morphology.qmd) | Kernel support and origin specify lower/upper sides. Even windows and off-center kernels are not necessarily symmetric. |
+| Block-dependent grant | [Sampled local statistics](intensity.qmd#local) | Globally fixed sample centers meet each core at different distances. A per-block halo can avoid the worst-case grant while preserving the same sample lattice. |
+| Tile-aligned stencil | [FFT convolution and transform banks](filtering.qmd#convolve) | Anchored transform tiles need extra source coverage when compute block edges do not align with tile edges. |
+| Mapped source region | [Resampling, warping and plane sampling](geometry.qmd), split [lattice statistics](intensity.qmd#lattice) | Output coordinates and source coordinates differ; dependencies are bounding source regions rather than one radius around equal-index cores. |
+| Complete axis or plane | Exact [Euclidean distance](morphology.qmd#distance), [spline coefficients](geometry.qmd#spline), [DIC integration/destriping](specialised.qmd) | A line optimum, line solve or plane Fourier inverse can depend on samples arbitrarily far along those axes. |
+| Local evidence with global decisions | [Components/hysteresis](segmentation.qmd), [global thresholds](intensity.qmd#threshold), [graph solves](graph-segmentation.qmd) | Small local facts can be merged globally; requesting a huge image halo would confuse synchronization with image reads. The reduced state may still be large. |
+| Neighboring fragment support | [Voxel/outline painting](rows-regions.qmd), [capped point distances](measurements.qmd#point_distance) | An object anchored outside a core can contribute inside it. Fetch relevant producer fragments, not duplicate object fitting or unrelated image pixels. |
+| Iterative local update | [Diffusion](filtering.qmd#diffuse), [reconstruction](morphology.qmd#reconstruct), finite-PSF [deconvolution](calibration-restoration.qmd#deconvolution) | Each update exchanges current neighboring state. A short one-step halo does not imply a finite global propagation distance. |
+
+Some operations deliberately group several local updates into one application.
+For example, directional thinning and fixed-pass configuration rewriting declare
+the transitive reach of the grouped updates. Other workflows insert state
+boundaries between updates. Both can be correct, but their halo work and stored
+intermediates differ.
 
 ## Complete module index
 
@@ -132,7 +157,7 @@ eigensystems and support-weighted tensors are exported by `structure_tensor`.
 | `agreement` | [Classification, learned models and evaluation](models-evaluation.qmd) |
 | `classical_centers` | [Classification, learned models and evaluation](models-evaluation.qmd) |
 | `feature_index` | [Coordinates, painting and row operations](rows-regions.qmd) |
-| `forest` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| [forest](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/classify.rs#L101) | [Classification, learned models and evaluation](models-evaluation.qmd) |
 | `gpu` | [Classification, learned models and evaluation](models-evaluation.qmd) |
 | `intensity_pyramid` | [Resampling, warps and sampling](geometry.qmd) |
 | `label_pyramid` | [Resampling, warps and sampling](geometry.qmd) |
@@ -140,7 +165,7 @@ eigensystems and support-weighted tensors are exported by `structure_tensor`.
 | `model_segment` | [Classification, learned models and evaluation](models-evaluation.qmd) |
 | `model_training` | [Classification, learned models and evaluation](models-evaluation.qmd) |
 | `model_worker` | [Classification, learned models and evaluation](models-evaluation.qmd) |
-| `object_table` | [Coordinates, painting and row operations](rows-regions.qmd) |
+| [object_table](https://github.com/henriksson-lab/blockflow/blob/main/src/synthetic.rs#L543) | [Coordinates, painting and row operations](rows-regions.qmd) |
 | `points` | [Coordinates, painting and row operations](rows-regions.qmd) |
 | `pyramid` | [Resampling, warps and sampling](geometry.qmd) |
 | `sam` | [Classification, learned models and evaluation](models-evaluation.qmd) |

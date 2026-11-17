@@ -15,3 +15,25 @@ A practical run has four parts: select inputs, assemble a plan, execute it withi
 Use a prepared synthetic fixture first, then a representative real crop, then the full image. A test on several block grids is particularly valuable: it exposes missing halos, duplicated ownership and assumptions that only hold when an object fits inside a block.
 
 Keep application choices—paths, thresholds, acquisition interpretation and reports—in the example or application. Reuse operations for the numerical computation and dependency declarations. Add a new operation only when a complete workflow reveals a reusable need.
+
+
+## Move from a crop to an acquisition
+
+Keep a small prepared fixture for software correctness and a representative real
+crop for acquisition-specific choices. The fixture should exercise true image
+edges and at least one object or feature crossing a compute seam. A crop
+containing only empty background cannot establish that a detector, normalization
+or model route works on the difficult part of an image.
+
+After the crop works, inspect each expensive stage's dependency shape. A local
+filter with a wide halo, a complete-line solve and a global reduction need
+different resource choices. Choose an input/output contract for each before
+increasing volume size. This avoids a common failure mode: every operation is
+available in memory, but the application has silently assembled several full
+resident arrays at once.
+
+Retain output metadata and the effective run configuration with the result.
+Re-running on another grid should test the execution contract, while changing a
+threshold or model scale is a new scientific processing choice. Keep those two
+experiments separate so that a numerical change is not mistaken for a scheduler
+regression.

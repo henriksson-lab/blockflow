@@ -2,19 +2,76 @@
 title: "Image analysis workflows"
 ---
 
-The repository also contains examples that combine several kinds of image computation. Their value is the complete route through selection, planning and output—not a promise that every application's scientific assumptions are interchangeable.
+A complete example makes the acquisition interpretation, intermediate images,
+resource choices and output conventions visible. It is also the place to test
+whether a proposed library operation is actually necessary. Many high-level
+analyses can be assembled from existing filters, labels and measurements.
 
-| Example | Demonstrates |
+## Choose a workflow with the right scientific contract
+
+| Example | What the image computation demonstrates |
 | --- | --- |
-| [Percent positive](https://github.com/henriksson-lab/blockflow/tree/main/examples/percent-positive) | A conventional image-assay workflow with explicit processing stages |
-| [Foci per nucleus](https://github.com/henriksson-lab/blockflow/tree/main/examples/foci-per-nucleus) | Nuclear regions combined with punctate-signal analysis |
-| [Colocalization](https://github.com/henriksson-lab/blockflow/tree/main/examples/colocalization) | Existing multi-channel colocalization measures |
-| [3D object measurement](https://github.com/henriksson-lab/blockflow/tree/main/examples/object-3d-measurement) | Measurement on labeled volumetric regions |
-| [Bead–layer distance](https://github.com/henriksson-lab/blockflow/tree/main/examples/bead-layer-distance) | Multiple channels, global surfaces and image-derived geometric measurements |
-| [Vessel graph](https://github.com/henriksson-lab/blockflow/tree/main/examples/vessel-graph) | A larger multi-stage volumetric pipeline and resource-aware grid choice |
+| [Percent positive](https://github.com/henriksson-lab/blockflow/tree/main/examples/percent-positive) | An image-assay workflow with explicit intensity and region processing |
+| [Foci per nucleus](https://github.com/henriksson-lab/blockflow/tree/main/examples/foci-per-nucleus) | Nuclear labels combined with punctate signal and containment/counting glue |
+| [Colocalization](https://github.com/henriksson-lab/blockflow/tree/main/examples/colocalization) | Planned two-channel intensity reductions inside labeled regions |
+| [3D object measurement](https://github.com/henriksson-lab/blockflow/tree/main/examples/object-3d-measurement) | Label geometry with anisotropic physical voxel spacing |
+| [Bead–layer distance](https://github.com/henriksson-lab/blockflow/tree/main/examples/bead-layer-distance) | Multiple image channels, fitted surfaces and distances from image-derived features |
+| [Vessel graph](https://github.com/henriksson-lab/blockflow/tree/main/examples/vessel-graph) | A multi-stage volumetric image pipeline with resource-aware grid choice |
 
-For a new image workflow, identify the intermediate **images** you need first. Decide which can remain in one operation chain and which need a phase boundary. Then inspect the expensive stages: a local filter, a global threshold reduction, and a whole-volume solve have very different dependencies even if each occupies one box in a workflow diagram.
+## Global surfaces inside a blockwise workflow
 
-Keep a small synthetic input with a stated expected result. Vary block shape and worker count before scaling up. Add acquisition-specific orchestration to the example and promote reusable numerical pieces to the library only when the complete workflow demonstrates that need.
+The bead–layer example is useful for understanding why "one pipeline" does not
+mean "all independent local filters." It constructs image-derived edge costs,
+pools columns and fits two related surfaces. [`append_layered_surface_phases`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/surfaces.rs#L1531)
+combines block evidence into a global surface problem; [`SurfaceBandOp`](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/surfaces.rs#L1578) then
+uses the fitted surfaces to define image regions.
 
-The repository includes comparison pipelines for ImgLib2, OpenCV, scikit-image and Dask-image. Their timing scope and validation are recorded in the [benchmark report](https://github.com/henriksson-lab/blockflow/blob/main/BENCHMARKS.md); use those records rather than treating a speed ratio as universal.
+Bead detection runs on a separate response derived from another channel.
+Candidate selection and exclusion criteria remain application choices. The
+example measures both vertical depth relative to a height surface and nearest
+Euclidean distance to an image region. Those distances agree only under
+particular geometry; folds and overhangs can make them answer different
+questions. Physical voxel spacing is therefore part of the measurement, not
+just display metadata.
+
+The point-distance route uses boundary evidence instead of requiring a dense
+whole-image distance field when only sparse query locations are needed. The
+library's image and neighborhood operations make this possible, while the
+choice of tissue boundary, bead rejection rules and reports stays in the
+example. This is the intended division between reusable primitives and a
+scientific workflow.
+
+## Measurements need matching definitions
+
+The colocalization example attaches two intensity arrays and labels, accumulates
+primitive sums and derives Pearson, overlap and Manders values. The raw sums
+make comparison with an independent reference easier than comparing only one
+final ratio. A thresholding convention, empty region or constant channel can
+change the meaning or definedness of that ratio, so preserve the input masks
+and numerical definitions when comparing tools.
+
+The 3D measurement example compares basic geometry against a reference on the
+same labeled fixtures. It deliberately does not collapse exact and directional
+Feret-like measurements into one interchangeable metric: algorithms with
+different costs or definitions deserve separate validation rows. For anisotropic
+images, voxel count, physical volume and physical extent are distinct outputs.
+
+## Develop the next example from images outward
+
+List the required intermediate images first: filtered intensity, cost,
+probability, mask, labels, restored image or support. Then identify where a
+phase boundary is necessary and where a composed chain would avoid storing an
+intermediate. Inspect each expensive stage's dependency kind before selecting
+blocks. A local filter, a complete-axis transform and a global surface fit can
+look identical as boxes in a presentation diagram while having very different
+resource requirements.
+
+Keep a small deterministic fixture with a stated expected answer. Exercise seam
+positions and workers before scaling up. Use a real crop to evaluate acquisition
+assumptions separately from that software fixture. Promote a reusable numerical
+piece into the library only when the full example reveals the need.
+
+The ImgLib2, OpenCV, scikit-image and Dask-image comparison pipelines report
+matched workloads in [the benchmark reference](../reference/benchmarks.qmd).
+Their speed ratios apply to those measured inputs and scopes; they are not
+substitutes for profiling the expensive stages of your own pipeline.
