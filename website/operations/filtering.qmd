@@ -1,0 +1,110 @@
+---
+title: "Filters, derivatives and feature images"
+---
+
+Choose a filter by its spatial support and output meaning. A Gaussian, rank
+filter and Hessian feature can all be block-local, but their radii and scratch
+requirements differ. The support declared by the operation determines the halo;
+changing block size does not change the intended filter.
+
+## Available operations
+
+### `smooth` {#smooth}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/smooth.rs).
+
+**Entry points:** `Gaussian`, `SmoothOp`.
+
+Separable Gaussian smoothing with explicit sigma, truncation and boundary convention. Scale is in voxel units unless the caller converts from physical spacing.
+
+**Execution:** Planned blocks; finite support from the truncated kernels.
+
+### `convolve` {#convolve}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/convolve.rs).
+
+**Entry points:** `Kernel`, `ConvolveOp`, `TransformConvolveOp`.
+
+Direct convolution/correlation with explicit kernel sense and origin; FFT acceleration for finite kernels. Transform tiles are anchored globally to retain a consistent answer across compute grids.
+
+**Execution:** Planned finite-footprint operations and resident kernels. FFT scratch can dominate a small output tile.
+
+### `transform_bank` {#transform_bank}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform_bank.rs).
+
+**Entry points:** `BankGroup`, `TransformBankOp`.
+
+Evaluate several correlations, optionally over pointwise-mapped inputs, then combine and reduce responses. Reuse input transforms across kernels instead of independently transforming the same tile for each filter.
+
+**Execution:** Planned finite-support transform tiles; kernel-bank size influences scratch and work.
+
+### `rank` {#rank}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/rank.rs).
+
+**Entry points:** `RankFilterOp`, `MaskedRankFilterOp`.
+
+Minimum, maximum, median and other order statistics under an explicit structuring element. Masked variants define which neighbors are eligible, including exclusion of the center. Floating-point selection uses its stated ordering.
+
+**Execution:** Planned bounded windows and resident kernels; element size controls cost.
+
+### `sliding` {#sliding}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/sliding.rs).
+
+**Entry points:** `SlidingHistogramOp`, `Domain`, `HistogramQuery`, `RankQuery`.
+
+Carry a binned histogram along a scan line. State the value domain and binning explicitly: a quantized query is not automatically an exact floating-point rank statistic.
+
+**Execution:** Planned finite windows, including masked populations; histogram state replaces repeated window rebuilding.
+
+### `ridge` {#ridge}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/ridge.rs).
+
+**Entry points:** `ScaleSpace`, `HessianEigenvalueOp`, `RidgeFilterOp`.
+
+Gaussian Hessian features, eigenvalues, ridge/plate/ratio responses and polarity selection for bright or dark structures. Parameters select smoothing scale and response model.
+
+**Execution:** Planned finite Gaussian-plus-derivative support and resident kernels.
+
+### `structure_tensor` {#structure_tensor}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/structure_tensor.rs).
+
+**Entry points:** `StructureTensorOp`, `CornerResponseOp`, `GradientMagnitudeOp`.
+
+Smoothed gradient outer products, selected tensor eigenvalues, corner responses and gradient magnitude. `psd_eigensystem`, `tensor_axis_into` and `support_weighted_components` also expose calibrated tensor axes and support-weighted components.
+
+**Execution:** Planned feature images plus resident eigensystem helpers. Derivative and integration smoothing supports both matter.
+
+### `features` {#features}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/features.rs).
+
+**Entry points:** `FeatureStack`, `FeatureChannel`, `Family`, `Geometry`.
+
+Describe a named bank of intensity, Gaussian derivative, Hessian and structure-tensor features for pixel classification. Keep channel order and geometry consistent between training and prediction.
+
+**Execution:** Composes feature operations; feature count increases both work and live buffers.
+
+### `edges` {#edges}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/edges.rs).
+
+**Entry points:** `CannyResponseOp`, `append_canny_edges_phases`, `append_hysteresis_threshold_phases`.
+
+Canny-style response, nonmaximum suppression and hysteresis. Linking weak edges to strong ones is a connected-component decision, not merely an independent threshold in each tile.
+
+**Execution:** Local response followed by planned component facts and global seam merge; resident reference helpers also exist.
+
+### `diffuse` {#diffuse}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/diffuse.rs).
+
+**Entry points:** `DiffusionStepOp`, `append_diffusion_phases`, `TvParams`, `tv_denoise_into`.
+
+Anisotropic diffusion with selectable diffusivity/model and explicit stable timestep; TV denoising has separate resident helpers and energy evaluation. Iteration count is part of the numerical specification.
+
+**Execution:** Planned diffusion steps with local support. Do not assume the resident TV helper is an out-of-core solver.

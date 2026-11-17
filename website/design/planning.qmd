@@ -1,0 +1,32 @@
+---
+title: "Planning a run"
+---
+
+Planning records decisions that determine how computation is divided: phase boundaries, block grids, source regions, element types and halos. Execution can change visit order and concurrency while honoring those decisions.
+
+```{mermaid}
+%%| label: fig-design-planning
+%%| fig-cap: "Planning selects and validates a decomposition before execution uses its recorded geometry."
+flowchart LR
+  A["Algorithm and declared reaches"] --> B["Candidate partitions and grids"]
+  C["Host, memory and cost model"] --> B
+  B --> D["Check geometry and types"]
+  D --> E["Estimate work, I/O and active memory"]
+  E --> F["Recorded decomposition"]
+```
+
+## Assembly and selection
+
+`PlanBuilder` removes bookkeeping from a caller who already knows the phases. Appending `pixels`, `fragments` or `iterate` records the requested work; `regrid` explicitly changes the block lattice for subsequent phases. `finish` runs structural, type, source-image, block-constraint and phase-work checks.
+
+For a chain whose materialisation points should be selected, `partition` delegates to a strategy with the caller's constraints. Source leaves continue to name the original plan's images when slot ranges are partitioned.
+
+For larger pipeline assemblies, `strategy::choose_grid` builds and prices candidate per-axis block grids. It considers predicted phase completion time on the available workers and how many blocks can fit in memory. A wide in-plane reach can favor Z slabs, while a pointwise operation can use finer cuts more freely.
+
+## What the model prices
+
+Useful costs include read/write traffic, halo amplification, arithmetic work, live chain buffers, source operands and declared scratch. More concurrency can improve throughput until memory or another resource limits it. A configuration with fewer active blocks can be feasible even when all workers cannot run simultaneously.
+
+The estimate is a model, not a proof of fastest execution. Kernel costs, codec behavior and the machine's current load can differ from estimates. Use recorded progress and release-build benchmarks to assess a choice; keep correctness checks separate from performance measurements.
+
+A plan that no candidate can execute within its stated active-memory constraints should fail with an actionable memory requirement. Quietly shrinking an operation's required reach is never an admissible optimization.

@@ -1,0 +1,31 @@
+---
+title: "Channels and multiple inputs"
+---
+
+Select each channel/time/level as an attached image. The first attachment is image zero. Extra attachments are named with `ImageId::supplied(0)`, `ImageId::supplied(1)` and so on.
+
+```rust
+let a = OmeVolumePyramid::open(root, 0, time)?.attached_level(level)?;
+let b = OmeVolumePyramid::open(root, 1, time)?.attached_level(level)?;
+let environment = ZarrEnvironment::attach(work, &[a, b])?;
+```
+
+This selection sketch assumes the imports and paths from [OME-Zarr input](../start/ome-zarr.qmd). The two channels must already be aligned for voxelwise calculations.
+
+```{mermaid}
+flowchart LR
+  A[First attachment: image 0] --> K[Multi-input operation]
+  B[Second attachment: supplied 0] --> K
+  K --> C[Output]
+```
+
+There are two common reading patterns:
+
+- `Chain::source(image, dtype)` starts a chain from a selected image.
+- An operation's `SourceInput` declarations request additional operands while retaining its primary input. `SourceInput::voxelwise(image)` has no additional neighborhood reach.
+
+`mixing::TupleOp` applies a voxelwise kernel to several co-located arrays and can produce side outputs. The camera-calibration and spectral-unmixing examples use it for validity maps and numerical diagnostics alongside the primary result.
+
+Ordinary co-located inputs in one plan must satisfy the expected lattice and shape contracts. Sharing array dimensions is not evidence of physical registration: check scale, origin and units in the application. Inputs at different physical grids need explicit resampling or a transform-aware sampling route.
+
+Never read an undeclared image directly from a path inside an operation. A declared source makes its dependencies, reads and memory visible to the planner.

@@ -31,6 +31,14 @@ This crate aims to resolve the problem using the following ingredients:
 * Designed for multiple compute nodes, GPUs and heterogenous compute environments from day one
 * OME-Zarr is used to enable distributed computing on chunks of image data
 
+## Documentation
+
+The [documentation website](https://henriksson-lab.github.io/blockflow/) covers
+basic use, available operations and the execution design: dependencies and
+halos, fusion, scheduling, memory and parallelism. Website sources live in
+[`website/`](website/README.md); GitHub Actions renders and deploys them.
+The [website plan](website/PLAN.md) records the first-pass scope and follow-up work.
+
 ## Benchmarks
 
 In the [current example benchmarks](BENCHMARKS.md), Blockflow's planned Zarr
@@ -76,6 +84,27 @@ Blockflow implementation. See the
 [current benchmark results](examples/deconvolution-ome-zarr/benchmark/README.md#current-optimized-cpu-implementation)
 for five-run measurements, quality curves, cold/warm timing, memory scaling,
 raw records and reproduction commands.
+
+## PSF fitting from calibration beads
+
+The [bead PSF-fitting example](examples/psf-fit-ome-zarr/README.md) detects and
+fits isolated beads in an OME-Zarr calibration stack, reports per-bead quality
+and rejection diagnostics, and exports both a measured PSF and a fitted
+Gaussian PSF for the deconvolution example. Processing uses bounded fitting
+windows and planned block execution. A prepared noisy fixture demonstrates the
+complete workflow.
+
+## Camera calibration, spectral unmixing and resampling
+
+Three prepared OME-Zarr examples exercise reusable numerical operations:
+
+- [Camera calibration](examples/camera-calibration/README.md): batched repeat
+  statistics, per-pixel offset/gain/read-noise maps, and signed electron correction.
+- [Spectral unmixing](examples/spectral-unmixing/README.md): pure-control spectrum
+  calibration and QR-based NNLS, with conditioning, residual and validity maps.
+- [Higher-order resampling](examples/higher-order-resampling/README.md): cubic,
+  Lanczos-3 and correctly prefiltered cubic B-splines, with planned source
+  footprints and physical voxel-center metadata.
 
 ## Whole-slide StarDist annotation example
 

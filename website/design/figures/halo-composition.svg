@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="340" viewBox="0 0 960 340" role="img" aria-labelledby="title desc">
+<title id="title">Composed filter halo geometry</title>
+<desc id="desc">Ten owned output samples, indices 10 through 19, require smoothing samples 9 through 20, which in turn require raw samples 7 through 22. Colored rectangles show the extra input needed at each step.</desc>
+<rect width="960" height="340" fill="#fff"/>
+<g font-family="sans-serif" fill="#243746">
+<text x="20" y="79" font-size="16">Raw input</text>
+<rect x="265" y="55" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#2a7f8f"/>
+<text x="284" y="81" text-anchor="middle" font-size="14" fill="#243746">7</text>
+<rect x="305" y="55" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#2a7f8f"/>
+<text x="324" y="81" text-anchor="middle" font-size="14" fill="#243746">8</text>
+<rect x="345" y="55" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#2a7f8f"/>
+<text x="364" y="81" text-anchor="middle" font-size="14" fill="#243746">9</text>
+<rect x="385" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="404" y="81" text-anchor="middle" font-size="14" fill="#fff">10</text>
+<rect x="425" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="444" y="81" text-anchor="middle" font-size="14" fill="#fff">11</text>
+<rect x="465" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="484" y="81" text-anchor="middle" font-size="14" fill="#fff">12</text>
+<rect x="505" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="524" y="81" text-anchor="middle" font-size="14" fill="#fff">13</text>
+<rect x="545" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="564" y="81" text-anchor="middle" font-size="14" fill="#fff">14</text>
+<rect x="585" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="604" y="81" text-anchor="middle" font-size="14" fill="#fff">15</text>
+<rect x="625" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="644" y="81" text-anchor="middle" font-size="14" fill="#fff">16</text>
+<rect x="665" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="684" y="81" text-anchor="middle" font-size="14" fill="#fff">17</text>
+<rect x="705" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="724" y="81" text-anchor="middle" font-size="14" fill="#fff">18</text>
+<rect x="745" y="55" width="38" height="42" rx="3" fill="#2a7f8f" stroke="#2a7f8f"/>
+<text x="764" y="81" text-anchor="middle" font-size="14" fill="#fff">19</text>
+<rect x="785" y="55" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#2a7f8f"/>
+<text x="804" y="81" text-anchor="middle" font-size="14" fill="#243746">20</text>
+<rect x="825" y="55" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#2a7f8f"/>
+<text x="844" y="81" text-anchor="middle" font-size="14" fill="#243746">21</text>
+<rect x="865" y="55" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#2a7f8f"/>
+<text x="884" y="81" text-anchor="middle" font-size="14" fill="#243746">22</text>
+<text x="265" y="120" font-size="13">Required interval: [7, 23)</text>
+<text x="20" y="169" font-size="16">After radius-2 smoothing</text>
+<rect x="265" y="145" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="284" y="171" text-anchor="middle" font-size="14" fill="#99a3aa">7</text>
+<rect x="305" y="145" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="324" y="171" text-anchor="middle" font-size="14" fill="#99a3aa">8</text>
+<rect x="345" y="145" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#6b4fa0"/>
+<text x="364" y="171" text-anchor="middle" font-size="14" fill="#243746">9</text>
+<rect x="385" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="404" y="171" text-anchor="middle" font-size="14" fill="#fff">10</text>
+<rect x="425" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="444" y="171" text-anchor="middle" font-size="14" fill="#fff">11</text>
+<rect x="465" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="484" y="171" text-anchor="middle" font-size="14" fill="#fff">12</text>
+<rect x="505" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="524" y="171" text-anchor="middle" font-size="14" fill="#fff">13</text>
+<rect x="545" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="564" y="171" text-anchor="middle" font-size="14" fill="#fff">14</text>
+<rect x="585" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="604" y="171" text-anchor="middle" font-size="14" fill="#fff">15</text>
+<rect x="625" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="644" y="171" text-anchor="middle" font-size="14" fill="#fff">16</text>
+<rect x="665" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="684" y="171" text-anchor="middle" font-size="14" fill="#fff">17</text>
+<rect x="705" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="724" y="171" text-anchor="middle" font-size="14" fill="#fff">18</text>
+<rect x="745" y="145" width="38" height="42" rx="3" fill="#6b4fa0" stroke="#6b4fa0"/>
+<text x="764" y="171" text-anchor="middle" font-size="14" fill="#fff">19</text>
+<rect x="785" y="145" width="38" height="42" rx="3" fill="#e6f3f5" stroke="#6b4fa0"/>
+<text x="804" y="171" text-anchor="middle" font-size="14" fill="#243746">20</text>
+<rect x="825" y="145" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="844" y="171" text-anchor="middle" font-size="14" fill="#99a3aa">21</text>
+<rect x="865" y="145" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="884" y="171" text-anchor="middle" font-size="14" fill="#99a3aa">22</text>
+<text x="265" y="210" font-size="13">Required interval: [9, 21)</text>
+<text x="20" y="259" font-size="16">After radius-1 derivative</text>
+<rect x="265" y="235" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="284" y="261" text-anchor="middle" font-size="14" fill="#99a3aa">7</text>
+<rect x="305" y="235" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="324" y="261" text-anchor="middle" font-size="14" fill="#99a3aa">8</text>
+<rect x="345" y="235" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="364" y="261" text-anchor="middle" font-size="14" fill="#99a3aa">9</text>
+<rect x="385" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="404" y="261" text-anchor="middle" font-size="14" fill="#fff">10</text>
+<rect x="425" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="444" y="261" text-anchor="middle" font-size="14" fill="#fff">11</text>
+<rect x="465" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="484" y="261" text-anchor="middle" font-size="14" fill="#fff">12</text>
+<rect x="505" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="524" y="261" text-anchor="middle" font-size="14" fill="#fff">13</text>
+<rect x="545" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="564" y="261" text-anchor="middle" font-size="14" fill="#fff">14</text>
+<rect x="585" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="604" y="261" text-anchor="middle" font-size="14" fill="#fff">15</text>
+<rect x="625" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="644" y="261" text-anchor="middle" font-size="14" fill="#fff">16</text>
+<rect x="665" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="684" y="261" text-anchor="middle" font-size="14" fill="#fff">17</text>
+<rect x="705" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="724" y="261" text-anchor="middle" font-size="14" fill="#fff">18</text>
+<rect x="745" y="235" width="38" height="42" rx="3" fill="#3b5bab" stroke="#3b5bab"/>
+<text x="764" y="261" text-anchor="middle" font-size="14" fill="#fff">19</text>
+<rect x="785" y="235" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="804" y="261" text-anchor="middle" font-size="14" fill="#99a3aa">20</text>
+<rect x="825" y="235" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="844" y="261" text-anchor="middle" font-size="14" fill="#99a3aa">21</text>
+<rect x="865" y="235" width="38" height="42" rx="3" fill="#fafafa" stroke="#dce2e6"/>
+<text x="884" y="261" text-anchor="middle" font-size="14" fill="#99a3aa">22</text>
+<text x="265" y="300" font-size="13">Required interval: [10, 20)</text>
+<text x="20" y="325" font-size="14">Dark cells: final owned core. Pale cells: context needed upstream. Gray cells: not required at this stage.</text>
+</g></svg>

@@ -1,0 +1,36 @@
+---
+title: API and source reference
+---
+
+The [operation catalog](../operations/index.qmd) explains algorithms and their
+execution shapes. Rust documentation provides exact signatures and trait
+contracts. Build it from the same revision as your application:
+
+```bash
+cargo doc --release --no-deps --features zarr --open
+```
+
+The default build documents the core without optional storage and model stacks:
+
+```bash
+cargo doc --release --no-deps --open
+```
+
+Feature-gated APIs appear only when the relevant feature is enabled. For a model
+integration, use that example's manifest and instructions rather than assuming
+that enabling every backend simultaneously is supported on your machine.
+
+## Source entry points
+
+| Subject | Source |
+| --- | --- |
+| Public library and module map | [src/lib.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/lib.rs) |
+| Image operation modules | [src/ops/mod.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/mod.rs) |
+| Block operations and chains | [src/op.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/op.rs) |
+| Plan assembly | [src/assemble.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/assemble.rs) |
+| Fragment operations and barriers | [src/fragment.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/fragment.rs) |
+| Iterative operations | [src/iterate.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/iterate.rs) |
+| Dependencies and scheduling | [src/graph.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/graph.rs), [src/strategy.rs](https://github.com/henriksson-lab/blockflow/blob/main/src/strategy.rs) |
+
+These source links follow `main`. Pin your application's Git dependency to a
+revision; documentation at another revision can describe a different API.

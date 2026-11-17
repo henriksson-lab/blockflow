@@ -1,0 +1,22 @@
+---
+title: "Troubleshooting"
+---
+
+Most large-image failures become easier to diagnose on a small crop and two different block grids.
+
+| Symptom | First checks |
+| --- | --- |
+| Plan refuses the input type | `BlockOp::accepts` defaults to f64. Choose a compatible op or add planned conversion. |
+| Visible grid seams | Verify declared reach, true-boundary handling and output-core ownership. Increasing a user halo should not be the permanent fix for a wrong declaration. |
+| Too much memory | Check fetched regions, scratch, worker concurrency, caches and any resident helpers in the application. |
+| Too few active workers | There may be too few blocks, a barrier, one whole-axis task, or memory admission limiting concurrency. |
+| Output path disappeared | An intermediate may have reached its last reader; retain it with `Hints::keep_images`. |
+| Label pyramid refused | Publish uint64 labels and use nearest-label pyramid construction. |
+| Channels combine incorrectly | Check physical registration, selected channel/time/level and supplied-image numbering. |
+| Shifted output coordinates | Preserve the selected level's full scale and translation, including voxel-center placement after resampling. |
+| Existing destination refused | Many examples require new paths to protect inputs and completed outputs. |
+| Barrier reduction appears twice in logs | Unordered seam folds can be checked in both input orders; account for that validation work. |
+
+A pipeline can be planned and still contain a whole-volume operation. Look for whole-axis or global dependency declarations and for helpers whose arguments are complete resident arrays. Bounded reads in the surrounding phases do not remove that operation's intrinsic memory requirement.
+
+For numerical changes, compare the smallest kernel against an independent formula or trusted reference, then exercise the actual planned path across block grids. For performance changes, keep release builds, fixed inputs and matched output quality. See the [benchmark reference](https://github.com/henriksson-lab/blockflow/blob/main/BENCHMARKS.md) for the existing comparisons.

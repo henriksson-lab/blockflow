@@ -1,0 +1,20 @@
+---
+title: "Image analysis workflows"
+---
+
+The repository also contains examples that combine several kinds of image computation. Their value is the complete route through selection, planning and output—not a promise that every application's scientific assumptions are interchangeable.
+
+| Example | Demonstrates |
+| --- | --- |
+| [Percent positive](https://github.com/henriksson-lab/blockflow/tree/main/examples/percent-positive) | A conventional image-assay workflow with explicit processing stages |
+| [Foci per nucleus](https://github.com/henriksson-lab/blockflow/tree/main/examples/foci-per-nucleus) | Nuclear regions combined with punctate-signal analysis |
+| [Colocalization](https://github.com/henriksson-lab/blockflow/tree/main/examples/colocalization) | Existing multi-channel colocalization measures |
+| [3D object measurement](https://github.com/henriksson-lab/blockflow/tree/main/examples/object-3d-measurement) | Measurement on labeled volumetric regions |
+| [Bead–layer distance](https://github.com/henriksson-lab/blockflow/tree/main/examples/bead-layer-distance) | Multiple channels, global surfaces and image-derived geometric measurements |
+| [Vessel graph](https://github.com/henriksson-lab/blockflow/tree/main/examples/vessel-graph) | A larger multi-stage volumetric pipeline and resource-aware grid choice |
+
+For a new image workflow, identify the intermediate **images** you need first. Decide which can remain in one operation chain and which need a phase boundary. Then inspect the expensive stages: a local filter, a global threshold reduction, and a whole-volume solve have very different dependencies even if each occupies one box in a workflow diagram.
+
+Keep a small synthetic input with a stated expected result. Vary block shape and worker count before scaling up. Add acquisition-specific orchestration to the example and promote reusable numerical pieces to the library only when the complete workflow demonstrates that need.
+
+The repository includes comparison pipelines for ImgLib2, OpenCV, scikit-image and Dask-image. Their timing scope and validation are recorded in the [benchmark report](https://github.com/henriksson-lab/blockflow/blob/main/BENCHMARKS.md); use those records rather than treating a speed ratio as universal.

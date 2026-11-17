@@ -1,0 +1,23 @@
+---
+title: "Dependencies and halos"
+---
+
+A halo supplies the input outside a block's owned output core. If a filter reads two voxels to either side, a core spanning indices `[10, 20)` needs input `[8, 22)`. Only `[10, 20)` is committed as this block's output.
+
+![Backward propagation through two filters. Ten owned outputs require sixteen raw input samples.](figures/halo-composition.svg){#fig-design-halos}
+
+Here the intervals in the diagram use inclusive endpoints. The two filters compose to radius three on the raw input. The intermediate must be correct over a larger region than the final core. Declaring only the larger individual radius would leave a seam error.
+
+## Reach is the requirement
+
+An op declares its **reach** independently of the halo granted by a plan. The plan checks that the grant covers the requirement. Deriving the required reach from the granted halo would make this check circular.
+
+`Reach` carries coordinate-space information and per-axis forms, including asymmetric lower/upper bounds, block-dependent bounds, whole-axis dependencies and tile-alignment requirements. A backward difference, for example, can require one voxel on only one side. A spline coefficient preparation pass can require a complete axis while remaining bounded in transverse directions.
+
+## Dependencies follow geometry
+
+The task graph finds producer regions that intersect each consumer's required source region. Their valid outputs must cover the requested reads. Block indices alone are insufficient: a consumer may use a different grid, another image or a resampled source footprint.
+
+At a true image boundary, the required region is clipped and the operation's boundary convention applies. An internal block edge must not be treated as a new image boundary. Adequate halos make those internal edges invisible to the committed result.
+
+For symmetric halo width `h` and cubic core edge `b`, interior read amplification is approximately `((b + 2h) / b)^3`. Small blocks offer parallelism but can repeat much more work and I/O. This is one reason [planning](planning.qmd) considers block geometry rather than choosing a universal size.

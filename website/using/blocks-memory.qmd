@@ -1,0 +1,27 @@
+---
+title: "Blocks and memory"
+---
+
+Block shape is a resource choice with a numerical contract attached: every core must receive the real neighborhood required by its operations. Small blocks increase available concurrency but also repeat halo reads and computation. Large blocks reduce that repetition but require more working memory per active task.
+
+For a symmetric halo of radius `r` on a cubic core of edge `b`, the interior fetch/core ratio is approximately
+
+$$rac{(b+2r)^3}{b^3}.$$
+
+A radius of eight around a 32-cube gives a ratio of 3.375; around a 128-cube it is about 1.42. Dataset edges, asymmetric reach, cache reuse and operation scratch change the actual cost.
+
+```{mermaid}
+flowchart LR
+  A[Block shape and reach] --> B[Read extent and buffers]
+  B --> C[Per-task memory charge]
+  C --> D[Admit tasks that fit]
+  D --> E[Working tasks plus shared cache]
+```
+
+When available in an example, set `--memory-mb`, `--workers` and `--block` explicitly for reproducible experiments. Those flags belong to the example CLI; not every example offers identical options.
+
+At library level, `MemoryCap::resolve` and `budget::set_process_cap` establish the process resource policy. `strategy::choose_grid` compares candidate grids against a host and cost model. It can reduce active task counts when not all requested workers fit. These are different from simply allocating one block per CPU.
+
+The shared cache competes with active tasks for the budget and can evict data when computation needs room. Codec workspaces and operation scratch also matter. Follow the chosen operation's accounting contract; an in-memory helper or an undeclared application allocation does not become bounded merely because execution uses blocks.
+
+For anisotropic operations, vary axes independently. A wide in-plane filter may favor z slabs. For tile-based FFT operations, block edges aligned to their fixed tile size avoid enlarged source footprints.

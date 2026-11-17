@@ -1,0 +1,27 @@
+---
+title: "Design overview"
+---
+
+Blockflow separates the image algorithm from the decisions needed to run it over a large dataset. An operation describes the values it computes and the input region it needs. A recorded decomposition turns those declarations into phases, blocks and dependencies. The executor chooses when ready work runs.
+
+```{mermaid}
+%%| label: fig-design-index
+%%| fig-cap: "Operations declare requirements; the decomposition records geometry; execution policies schedule the resulting tasks."
+flowchart LR
+  A["Operations and their contracts"] --> B["Recorded decomposition"]
+  B --> C["Task dependency graph"]
+  C --> D["Execution policy"]
+  D --> E["Images and fragments"]
+```
+
+The separation allows execution order and concurrency to change while the recorded geometry stays fixed. An operation's footprint is a correctness requirement; a worker preference is a performance choice.
+
+Start with [the data model](data-model.qmd), then [halos](halos.qmd). These explain why a block can be computed independently and which neighboring producers must finish first. [Planning](planning.qmd) explains how blocks and phase boundaries are selected. [Fusion](fusion.qmd) describes the tradeoff between intermediate storage and redundant work.
+
+The [scheduler](scheduler.qmd) runs this graph under dependency and memory constraints. [Memory and storage](memory-storage.qmd) covers the buffers, caches and stored arrays involved. [Global dependencies](global-dependencies.qmd) and [iteration](iteration.qmd) explain algorithms that do not fit a simple sequence of local filters.
+
+## A useful distinction
+
+“Out of core” is a property of an execution route, not a promise attached to every available algorithm. A bounded stencil can run in bounded windows. A global watershed may still need a whole-volume working set. Generic image iteration currently uses whole-volume private state, whereas the finite-PSF deconvolution solver has a separate disk-backed state implementation.
+
+These pages describe the current implementation. The longer repository design notes preserve historical proposals and measurements; where they describe an older design, the source and the contracts described here take precedence.

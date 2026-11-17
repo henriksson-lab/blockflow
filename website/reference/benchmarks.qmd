@@ -1,0 +1,28 @@
+---
+title: Benchmarks and reproduction
+---
+
+Use the benchmark report matching the pipeline and hardware you care about.
+A timing is useful only alongside its input, timed region, output checks,
+worker count and build configuration.
+
+| Workload | Report |
+| --- | --- |
+| Segmentation pipelines and model-backed examples | [Current benchmark overview](https://github.com/henriksson-lab/blockflow/blob/main/BENCHMARKS.md) |
+| Finite-PSF RL and SHB, including original Deconwolf C | [Deconvolution measurements and raw records](https://github.com/henriksson-lab/blockflow/blob/main/examples/deconvolution-ome-zarr/benchmark/README.md) |
+| Earlier pipeline measurements | [Archived results](https://github.com/henriksson-lab/blockflow/blob/main/OLD_BENCHMARKS.md) |
+
+## Reading a comparison
+
+Separate preparation, compilation, model loading and processing time. Warm data
+may still require decompression; matching worker counts alone does not match
+cache state or backend behavior. Compare numerical or segmentation output as
+well as speed, especially when algorithms have different stopping criteria.
+
+For deconvolution, iteration throughput and time to a common reconstruction
+quality answer different questions. The report includes both rather than
+assuming the same iteration count means the same result.
+
+All Rust performance runs use release builds. The site contains no live benchmark
+execution and does not turn hardware-specific measurements into universal
+speedup claims.

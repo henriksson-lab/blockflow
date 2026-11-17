@@ -32,6 +32,9 @@ These should be reused rather than added as new implementations:
 | Stitching, spatial registration and tracking | [Tile stitching](../examples/tile-stitching/README.md), affine/B-spline fitting in [`align`](../src/ops/align.rs), frame linking and lineage machinery in [`track`](../src/track/mod.rs) |
 | Segmentation and tracking evaluation | [`segmentation_metrics`](../src/segmentation_metrics.rs): VOI, adapted Rand, edit counts, boundary F1, skeleton scores; [`track::matching`](../src/track/matching.rs) and [`track::evaluation`](../src/track/evaluation.rs) |
 | Known finite-PSF Richardson–Lucy and SHB deconvolution | [`deconvolution`](../src/ops/deconvolution/mod.rs) and its [OME-Zarr example](../examples/deconvolution-ome-zarr/README.md) |
+| Camera offset/gain/read-noise estimation | [Camera calibration example](../examples/camera-calibration/README.md), stable repeat moments and photon-transfer kernels |
+| Control-derived spectral NNLS | [Unmixing example](../examples/spectral-unmixing/README.md), QR active-set solves and residual/conditioning diagnostics |
+| Cubic/Lanczos and interpolating B-spline images | [Higher-order resampling](../examples/higher-order-resampling/README.md), explicit footprints and complete-line coefficient preparation |
 
 This table establishes existence, not that every route above already has bounded
 memory at arbitrarily large volume sizes. The gaps below distinguish missing
@@ -45,15 +48,18 @@ The course connects [camera noise](../../../course/imageanalysis/cameranoise/lec
 [PSFs measured from beads](../../../course/imageanalysis/resolution/lec.qmd),
 [noise-based detection thresholds](../../../course/imageanalysis/spot-threshold/lec.qmd)
 and [sub-pixel fitting with uncertainty](../../../course/imageanalysis/spot-fit/lec.qmd).
-Blockflow detects peaks and reports object centroids, but those are different
-estimators from fitting a pixel-integrated PSF under a Poisson/read-noise model.
-The new deconvolution solver accepts a supplied PSF; it does not measure one.
+Peak positions and object centroids remain distinct from statistical spot
+fits; fitting also requires an explicit intensity/noise model.
+The [bead calibration example](../examples/psf-fit-ome-zarr/README.md) now adds
+isolated pixel-integrated Gaussian Poisson fits, approximate position errors,
+and empirical/model PSF accumulation. The [camera example](../examples/camera-calibration/README.md)
+now estimates offset, gain and read noise from dark/flat repeats with bounded
+batches and applies signed electron correction.
 
-A useful first workflow would calibrate offset, gain and read noise, extract and
-register isolated bead crops, estimate a normalised empirical PSF in physical
-units, and fit detected spots for position, flux and background. Return residuals,
-fit status and a covariance or precision estimate. This would support microscopy
-QC, more defensible deconvolution inputs and quantitative spot measurements.
+A remaining extension is propagating calibrated read-noise maps into the spot
+likelihood. Current spot fitting assumes Poisson count-like data; camera-corrected
+negative noisy pixels cannot simply be passed to that model. Richer spot models,
+finite-bead correction and spatially varying PSFs remain separate extensions.
 
 Crops and nonlinear fits are bounded by a stated fitting window. Emit each spot
 once using its anchor's owning block, including spots across seams. Reduce bead
@@ -67,17 +73,16 @@ The course covers [least-squares unmixing](../../../course/imageanalysis/lsunmix
 [NNLS and endmembers](../../../course/imageanalysis/endmembers/lec.qmd),
 [compensation controls](../../../course/imageanalysis/crosstalk/lec.qmd) and
 [stain separation](../../../course/imageanalysis/stain-unmixing/lec.qmd).
-[`mixing::LinearMap`](../src/ops/mixing.rs) already applies a supplied matrix,
-including a precomputed unconstrained least-squares inverse. The missing workflow
-is estimating and validating that matrix from controls, handling conditioning,
-and solving nonnegative or signal-dependent weighted fits.
+[`mixing::LinearMap`](../src/ops/mixing.rs) applies supplied linear maps. The
+[calibrated unmixing example](../examples/spectral-unmixing/README.md) now adds
+pure-control spectrum estimation, matrix conditioning checks and QR-based NNLS,
+with static detector weights and residual/KKT/validity maps. Detector channels
+must be registered within each acquisition; different controls can use different
+fields of view.
 
-Start with control-derived spectra, residual maps and condition diagnostics, then
-add an NNLS `TupleKernel`. A fixed matrix solve is local to each voxel and can
-reuse a small factorisation per worker. Weighted Poisson fits may require a
-small iterative solve at each voxel; their cost and scratch should be declared.
-Endmember discovery and stain-vector estimation should return small calibration
-objects for a later application pass.
+Signal-dependent Poisson fitting, endmember discovery and stain-vector discovery
+remain possible extensions, driven by representative data rather than added as
+new high-level workflows speculatively.
 
 ### Spatial statistics and colocalisation significance
 
@@ -126,17 +131,17 @@ bounded state approach; blind deconvolution is a later, distinct estimation task
 ### Higher-order image interpolation
 
 The [spline interpolation lesson](../../../course/imageanalysis/spline-images/lec.qmd)
-shows why repeated linear resampling loses detail. [`resample`](../src/ops/resample.rs)
-and [`transform`](../src/ops/transform.rs) expose nearest and linear sampling;
-registration's `Interpolator` currently exposes linear sampling. B-spline
-*deformation fitting* already exists and should not be confused with B-spline
-*image interpolation*.
+shows why repeated linear resampling loses detail. The
+[higher-order example](../examples/higher-order-resampling/README.md) now supplies
+Keys cubic, Lanczos-3 and interpolating cubic B-splines through the explicit
+footprint warp planner. B-spline coefficients are prepared with declared
+whole-axis line solves over bounded strips. Registration's metric interpolator
+still uses linear sampling; B-spline deformation fitting remains a separate
+concept from image interpolation.
 
-Cubic convolution or Lanczos would add a finite, declared footprint. Interpolating
-cubic B-splines also require computing spline coefficients; that prefilter has
-whole-axis dependencies and cannot be replaced by reading four raw samples.
-Keep nearest sampling for labels and document overshoot for intensities. Compose
-transforms and resample once where possible.
+Keep nearest sampling for labels, allow explicit intensity overshoot, and compose
+transforms before resampling when possible. Minification needs a separate
+anti-aliasing filter; a wider interpolation kernel does not supply that policy.
 
 ### Evaluation of restoration, classifiers and scored detections
 
@@ -180,15 +185,11 @@ compare without embedding private metric code in every example.
   should drive them. Rendering, ray tracing, general camera reconstruction and
   codec implementations have lower priority than the microscopy gaps above.
 
-## Suggested order
+## Development status
 
-1. Add camera/PSF calibration and isolated spot fits with uncertainty; these
-   connect directly to current deconvolution and spot-detection work.
-2. Add unmixing calibration and NNLS, plus reusable image-quality and detection
-   evaluation helpers.
-3. Add spatial statistics and colocalisation null tests over existing object
-   tables, with explicit edge correction and bounded memory.
-4. Add higher-order interpolation and selected denoisers when a representative
-   dataset establishes the quality and runtime benefit.
-5. Add FRET/FLIM or dense motion when there is an acquisition and workflow to
-   validate against.
+The bead fitting, camera calibration, calibrated NNLS and higher-order resampling
+priorities now have runnable planned examples with synthetic numerical and CLI
+validation. Further additions should be driven by concrete datasets and examples.
+Image-quality helpers, spatial statistics, advanced denoisers and FRET/FLIM remain
+candidates rather than commitments; much of their workflow can reuse existing
+operations.

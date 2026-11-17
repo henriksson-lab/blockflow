@@ -1,0 +1,89 @@
+---
+title: "Graph and iterative segmentation"
+---
+
+These methods have nonlocal decisions even when their image evidence is
+computed locally. A bounded image read does not bound the size of the reduced
+graph or sparse solve. Account for those structures separately.
+
+## Available operations
+
+### `rag` {#rag}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/rag.rs).
+
+**Entry points:** `Rag`, `RagOptions`, `rag_block`.
+
+Build region adjacency with node and boundary statistics from labels and optional evidence. Convert the result to a graph for agglomeration.
+
+**Execution:** Resident construction kernels; graph size follows region/contact count.
+
+### `rag_phases` {#rag_phases}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/rag_phases.rs).
+
+**Entry points:** `append_rag_phases`, `RagBlockOp`, `append_relabel_phase`.
+
+Collect RAG facts in planned blocks, merge them and paint a resulting label lookup back onto the volume.
+
+**Execution:** Planned fragment construction/relabeling around a caller-owned graph solve.
+
+### `agglomerate` {#agglomerate}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/agglomerate.rs).
+
+**Entry points:** `mutex_watershed`, `gasp`, `gaec`, `multicut`, `lifted_gasp`.
+
+Partition signed affinity graphs; positive weights attract and negative weights repel. `kernighan_lin` refines partitions and lifted edges add nonlocal evidence. These are heuristics, not exact multicut solvers.
+
+**Execution:** Resident reduced-graph algorithms plus relabel helpers, independent of voxel storage.
+
+### `segment_split` {#segment_split}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/segment_split.rs).
+
+**Entry points:** `split_segment`, `split_segment_k`.
+
+Split a selected region using user seeds and minimum cuts on its RAG. Edge capacities derive from boundary evidence and geometric area.
+
+**Execution:** Resident graph editing for a selected segment; source-graph size controls memory.
+
+### `random_walker` {#random_walker}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/random_walker.rs).
+
+**Entry points:** `RandomWalkerRowsOp`, `RandomWalkerSolveOp`, `append_random_walker_binary_seed_image_phases`.
+
+Assemble edge weights and sparse rows from image blocks, solve seeded random-walker probabilities, then map values back through row IDs. Binary and resident multilabel helpers are distinct routes.
+
+**Execution:** Planned row assembly plus barrier sparse solve. Global solve memory grows with the assembled unknowns.
+
+### `level_set` {#level_set}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/level_set.rs).
+
+**Entry points:** `GeodesicLevelSetStepOp`, `append_geodesic_level_set_phases`, `ChanVeseLevelSetConfig`.
+
+Geodesic active contours and Chan–Vese region models evolve a signed field. Initialization, timestep, stopping and intensity means define the method.
+
+**Execution:** Planned geodesic steps plus resident iterative helpers; inspect the chosen API before assuming a bounded iterative store.
+
+### `label_energy` {#label_energy}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/label_energy.rs).
+
+**Entry points:** `LabelEnergySweepOp`, `append_label_energy_phases`, `refine_labels`.
+
+Refine multi-label volumes using neighborhood energy, image likelihood and annealing/acceptance policies. Topology-aware flips and deterministic counter-based draws make the update rule explicit.
+
+**Execution:** Planned finite-support sweeps and resident refinement; update schedule and seed affect results.
+
+### `surfaces` {#surfaces}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/surfaces.rs).
+
+**Entry points:** `append_layered_surface_phases`, `SurfaceBandOp`, `SurfaceLinesOp`.
+
+Find constrained stacked height-field surfaces, paint intervening region labels and derive bands/lines. Pool columns, solve a smaller global graph, then paint by blocks.
+
+**Execution:** Planned reduction/global solve/application; reduced state scales with columns and surface count, not merely block size.

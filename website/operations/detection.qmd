@@ -1,0 +1,76 @@
+---
+title: "Spots, templates and fitted objects"
+---
+
+A response image says how well each voxel matches a feature. Peak extraction,
+subpixel fitting and crowded-object suppression make additional decisions. Keep
+these stages separate so thresholds and rejection diagnostics remain inspectable.
+
+## Available operations
+
+### `interest` {#interest}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/interest.rs).
+
+**Entry points:** `BlobResponseOp`, `BlobDetector`, `append_response_peak_table_phases`.
+
+DoG, LoG and Hessian-determinant blob responses over explicit scales, plus regional response maxima. Multi-scale response selection does not by itself establish a calibrated spot likelihood.
+
+**Execution:** Bounded response images, followed by planned plateau/peak tables or resident extraction.
+
+### `template_match` {#template_match}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/template_match.rs).
+
+**Entry points:** `RadialTemplate`, `radial_profile`, `multi_radius_ncc_chain`.
+
+Radial templates and normalized cross-correlation at several radii. Compose correlations of intensity, squared intensity and support through a shared transform bank.
+
+**Execution:** Finite-support chain composition; template size determines image footprint.
+
+### `suppress` {#suppress}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/suppress.rs).
+
+**Entry points:** `SuppressRowsOp`, `SuppressionRadius`, `suppress_points`.
+
+Greedy strongest-first suppression with fixed or per-row radii and explicit pair rules. Positions may come from voxel keys or coordinate columns.
+
+**Execution:** Barrier reduction over candidates, then owner-block emission. Candidate population is not a fixed-size accumulator.
+
+### `star_convex` {#star_convex}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/star_convex.rs).
+
+**Entry points:** `ShellFitOp`, `ShellFitParams`, `StarConvexLabelsOp`.
+
+Fit radial star-convex shells around candidate centers, emit shapes/quality and paint labels. Choose ray/window bounds and shell judgment; competing shapes resolve overlap by relative depth.
+
+**Execution:** Bounded per-object image windows, owner-core fitting and neighboring shape reads for painting.
+
+### `interior` {#interior}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/interior.rs).
+
+**Entry points:** `InteriorOp`, `NearbyShapesOp`, `RunLabelsOp`.
+
+Segment bright subobjects inside fitted shells using per-object normalization and watershed. Emit summary rows, subobject rows and sparse runs that can later be painted as labels.
+
+**Execution:** Each parent fit is handled by its owner block; windows and neighboring shape/run fragments are explicit.
+
+### `interior_partition` {#interior_partition}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/interior_partition.rs).
+
+**Entry points:** `PartitionOp`, `PartitionEvidenceOp`, `segment_partition`.
+
+Partition parent interiors using dark-sheet evidence, seeded watershed and signed multicut. Emit parent-linked territories, contact evidence and runs.
+
+**Execution:** Bounded per-parent extraction with graph work inside that object; parent window/graph still needs a size limit.
+
+## Related fitting
+
+[PSF calibration](calibration-restoration.qmd#psf_fit) fits isolated Gaussian beads
+and accumulates measured PSFs. The higher-level `classical_centers` API combines
+candidate generation, Otsu selection and physical-distance suppression. Its
+threshold strategy is a specific workflow choice, not a general significance test.

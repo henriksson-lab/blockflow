@@ -1,0 +1,41 @@
+---
+title: "Installation and features"
+---
+
+Blockflow is a Rust library developed in this repository. Start from a checkout so the runnable examples and their configurations match the library revision.
+
+```bash
+git clone https://github.com/henriksson-lab/blockflow.git
+cd blockflow
+cargo build --release -p blockflow
+cargo test --release -p blockflow --lib
+```
+
+Use release builds for programs, tests and benchmarks. Many example CLIs intentionally refuse debug builds.
+
+An application can depend on a checked-out revision:
+
+```toml
+[dependencies]
+blockflow = { path = "../blockflow", features = ["zarr"] }
+```
+
+For a git dependency, use the repository URL and set `rev` to the full commit you have tested. Keep applications on the same revision as the examples used to develop them.
+
+| Feature | Adds |
+| --- | --- |
+| `zarr` | Filesystem Zarr environments and OME-Zarr support |
+| `gui` | Browser progress interface |
+| `distributed` | Coordinator, worker and local multi-node binaries |
+| `model-segment` | Common model-segmentation integration |
+| `cellpose`, `stardist`, `sam`, `yolo`, `yolo3d` | Particular model stacks; model files remain separate inputs |
+| `gpu-cuda`, `gpu-wgpu` | Non-model GPU kernels through the selected runtime |
+| `fftw` | Optional system FFTW backend alongside the default Rust FFT backend |
+
+Model GPU features are separate from non-model GPU features. Check the chosen example's README for its exact build flags, backend requirements and model downloads. Enabling all features is not the recommended installation path.
+
+```bash
+cargo build --release -p blockflow --features zarr
+```
+
+Zarr codecs can require a C toolchain. The default FFT backend is Rust; `fftw` requires the system FFTW library. The authoritative feature definitions are in [Cargo.toml](https://github.com/henriksson-lab/blockflow/blob/main/Cargo.toml).

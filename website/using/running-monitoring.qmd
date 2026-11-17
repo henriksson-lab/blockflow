@@ -1,0 +1,32 @@
+---
+title: "Running and monitoring"
+---
+
+Use release mode and retain the exact configuration with each output. A useful run record includes the input selection, physical frame, operation parameters, block shape, worker count, memory cap and source revision.
+
+```bash
+cargo run --release -p blockflow-camera-calibration --   prepare --out /tmp/camera-demo
+cargo run --release -p blockflow-camera-calibration --   run --config /tmp/camera-demo/config.json --out /tmp/camera-demo/calibrated
+```
+
+These commands run a complete prepared example. Its JSON configuration separates acquisition selections from runtime choices. Use a fresh output directory and inspect the summary and validity maps before processing real acquisitions.
+
+`execute_phases` returns execution statistics. The executor also exposes events through listeners; the repository's progress tooling can display a live or recorded run. The `gui` feature builds the browser progress binary:
+
+```bash
+cargo run --release -p blockflow --features gui --bin block_gui -- --help
+```
+
+The progress interface is an observer of execution, not a source of numerical decisions. Use its current help and the example README to connect it to the intended run.
+
+```{mermaid}
+flowchart LR
+  P[Binding plan] --> X[Executor]
+  H[Runtime hints] --> X
+  X --> S[Statistics and events]
+  S --> V[Progress view or saved report]
+```
+
+For performance investigation, first check whether enough tasks can run concurrently, then compare CPU time, elapsed time and I/O. A phase with one whole-volume task cannot use block-level parallelism across many workers. Adding threads may instead multiply scratch memory or repeated halo work.
+
+Pin selected intermediates with `Hints::keep_images` when debugging; otherwise their storage may be freed after the last reader. Remove retained scratch only after successful publication and after saving the diagnostics you need. Resume behavior is example-specific: the deconvolution CLI, for example, does not implement a resume protocol.

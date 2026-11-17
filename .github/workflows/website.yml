@@ -1,0 +1,67 @@
+name: Documentation website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'scripts/check_website.py'
+      - 'src/**'
+      - 'docs/**'
+      - 'examples/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - '.github/workflows/website.yml'
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'scripts/check_website.py'
+      - 'src/**'
+      - 'docs/**'
+      - 'examples/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: '1.7.30'
+      - name: Check source links and operation coverage
+        run: python3 scripts/check_website.py
+      - name: Render website
+        run: quarto render website
+      - name: Check rendered local links
+        run: python3 scripts/check_website.py --html website/_site
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: website/_site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy documentation
+        id: deployment
+        uses: actions/deploy-pages@v4

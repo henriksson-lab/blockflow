@@ -1,0 +1,26 @@
+---
+title: "Segmentation examples"
+---
+
+Start with an example whose image dimensionality and model assumptions match the acquisition. All of these wrap numerical or model operations in input selection, execution and publication.
+
+| Route | Examples | What to inspect |
+| --- | --- | --- |
+| Classical intensity segmentation | [scikit-image-style pipeline](https://github.com/henriksson-lab/blockflow/tree/main/examples/skimage-pipeline), [classical 3D centers](https://github.com/henriksson-lab/blockflow/tree/main/examples/classical-3d-centers-ome-zarr) | Thresholds, connectivity, seed selection and image scale |
+| StarDist | [2D](https://github.com/henriksson-lab/blockflow/tree/main/examples/stardist-ome-zarr), [3D](https://github.com/henriksson-lab/blockflow/tree/main/examples/stardist-3d-ome-zarr) | Model, normalization, instance overlap and output labels |
+| Cellpose | [2D](https://github.com/henriksson-lab/blockflow/tree/main/examples/cellpose-ome-zarr), [3D](https://github.com/henriksson-lab/blockflow/tree/main/examples/cellpose-3d-ome-zarr) | Model/backend, spatial scale and volumetric inference settings |
+| YOLO workflows | [2D](https://github.com/henriksson-lab/blockflow/tree/main/examples/yolo-ome-zarr), [3D](https://github.com/henriksson-lab/blockflow/tree/main/examples/yolo-3d-ome-zarr) | Training/inference contract and instance reconstruction |
+| Shape-driven objects | [Shell objects](https://github.com/henriksson-lab/blockflow/tree/main/examples/shell-objects-3d-ome-zarr) | Physical radii, shell fitting and bounded per-object windows |
+
+```{mermaid}
+flowchart LR
+  I[Selected image] --> C[Candidates or model prediction]
+  C --> L[Instances and stable labels]
+  L --> P[Label pyramid and metadata]
+```
+
+A 2D segmentation on each plane is not automatically a 3D segmentation. The separate 3D examples document their actual prediction and grouping procedures. Model features, model files and accelerator requirements are also specific to each route.
+
+For publishing, retain the planned label image until it has been installed, use uint64 IDs, and use nearest-label downsampling. Label boundaries should never be averaged as intensities. The output's physical frame must agree with the selected source level.
+
+Validation should include seams, overlapping predictions and cases at real dataset boundaries. A large image with few visible artifacts is weaker evidence than a prepared case with independently known labels and checks across several block grids.

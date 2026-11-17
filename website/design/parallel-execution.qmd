@@ -1,0 +1,35 @@
+---
+title: "CPU, GPU and distributed execution"
+---
+
+Parallelism exists at several levels. Many independent blocks can occupy workers; an individual kernel can also parallelize tiles or rows inside one block. GPU and multi-process routes add their own resource and data-movement constraints.
+
+```{mermaid}
+%%| label: fig-design-parallel-execution
+%%| fig-cap: "Available parallel mechanisms have distinct operation and storage requirements."
+flowchart TB
+  A["Recorded task graph"] --> C["CPU worker: block A"]
+  A --> D["CPU worker: block B"]
+  A --> E["Supported GPU-backed operation"]
+  C --> F["Optional within-block slices or kernel tiles"]
+  A -. distributed route .-> G["Coordinator and remote worker processes"]
+  G --> H["Shared committed storage"]
+```
+
+The diagram shows available execution mechanisms, not a promise that every operation can be placed on every device or distributed automatically.
+
+## Between and within blocks
+
+Small blocks can expose more tasks but increase halo work. Large blocks reduce repeated reads but may leave cores idle or exceed the active-memory budget. Within-block slicing can help when few blocks are available, provided the operation explicitly declares its slicing behavior. A bounded reach alone does not prove sliceability: kernels can carry state along a scan.
+
+The `Slicing` contract keeps this decision explicit. Stencil slicing must reproduce the uncut core with adequate internal halos. Some specialized kernels parallelize their own tiles or rows instead. Thread usage and nested parallelism should be measured on the actual pipeline.
+
+## GPUs
+
+GPU support is feature- and operation-dependent. Device buffers, transfer costs, model workspaces and supported element types belong in the choice. A GPU-capable operation can be valuable even when the rest of the pipeline stays on CPU; transferring every intermediate can erase the benefit. The site’s operation catalog identifies relevant feature gates and execution routes.
+
+## Multiple processes and machines
+
+The distributed route coordinates task ownership and completion while workers read and commit through shared storage. Tests use real processes and sockets because visibility, caches and failures differ from a single address space. Lease-enabled recovery can reissue lost tasks; without an explicit lease, worker loss stops the run.
+
+Multi-node execution has restrictions beyond local execution, including unsupported generic iterative image phases. Matching geometry and outputs across execution routes is the correctness goal; even work distribution or ideal speedup is not guaranteed.

@@ -1,0 +1,58 @@
+---
+title: Processing large images with Blockflow
+description: Use image operations and understand the plans, halos and scheduler behind their execution.
+---
+
+Blockflow is a Rust library for image processing when the data is larger than
+memory. Operations describe what they read and compute; a plan divides the work
+into blocks, and an executor runs the resulting dependencies with explicit
+storage and resource contracts.
+
+::: {.home-paths}
+::: {}
+### Run a pipeline
+
+[Start with a small pipeline](start/first-pipeline.qmd), then connect
+[OME-Zarr images](start/ome-zarr.qmd) and choose blocks and memory limits.
+:::
+::: {}
+### Find an operation
+
+Browse the [operation catalog](operations/index.qmd) for filters, segmentation,
+registration, calibration and restoration. Entries distinguish planned execution
+from resident numerical helpers.
+:::
+::: {}
+### Understand the design
+
+Follow an image through [halos](design/halos.qmd), [planning](design/planning.qmd),
+[fusion](design/fusion.qmd) and the [scheduler](design/scheduler.qmd).
+:::
+:::
+
+## From an image to executable work
+
+```{mermaid}
+flowchart LR
+  I["Images and metadata"] --> O["Operations and dependencies"]
+  O --> P["Plan: phases, blocks and source regions"]
+  P --> E["Execute ready tasks within resource limits"]
+  E --> R["Images and diagnostic outputs"]
+```
+
+A block owns an output core and may read a larger region around it. This extra
+region, the halo, makes local computations agree across block boundaries. The
+plan records those requirements before execution; scheduling changes when and
+where work runs while preserving the declared computation.
+
+## Practical boundaries
+
+Blockflow is experimental and its API is evolving. Pin a Git revision for
+applications. Many operations support bounded image blocks, while some require
+whole axes, resident state or global solves. The operation and design pages
+explain those differences so that a small-image helper is not mistaken for an
+out-of-core algorithm.
+
+See [existing examples](examples/index.qmd) for complete applications and
+[benchmarks](reference/benchmarks.qmd) for measured workloads and reproduction
+commands.

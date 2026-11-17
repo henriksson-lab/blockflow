@@ -30,6 +30,7 @@
 
 pub mod beads;
 pub mod cells;
+pub mod distribution;
 pub mod measure;
 pub mod ops;
 pub mod pipeline;

@@ -1,0 +1,24 @@
+---
+title: "Start here"
+---
+
+Blockflow processes large images as blocks whose dependencies are declared before execution. You assemble operations into a plan, attach storage, and execute the plan with a chosen concurrency and memory budget.
+
+The useful starting point is a small, inspectable pipeline. The same operation declarations also drive chunk-backed execution; moving to a large image changes storage and resource choices rather than the definition of the filter.
+
+1. [Install the library](installation.qmd) and choose the features you need.
+2. [Run a first pipeline](first-pipeline.qmd) on a small synthetic image.
+3. [Attach OME-Zarr data](ome-zarr.qmd) without loading the whole acquisition.
+4. Follow an [existing example](../examples/index.qmd) close to your task.
+
+```{mermaid}
+flowchart LR
+  O[Operations] --> P[Plan with blocks and dependencies]
+  P --> E[Executor]
+  S[Image storage] <--> E
+  E --> R[Output image]
+```
+
+Blockflow is experimental. Pin a git revision in applications: the API is not yet frozen. A function operating on an in-memory array and an operation integrated with the planner are different interfaces; the operation catalog identifies both.
+
+For an explanation of why these pieces are separate, start with [the design overview](../design/index.qmd).

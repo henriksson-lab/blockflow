@@ -1,0 +1,32 @@
+---
+title: "Assembling pipelines"
+---
+
+`PlanBuilder` appends phases to a run. A pixel phase contains an operation chain; fragment phases emit or consume structured byte streams; iterative phases repeat an explicitly declared update. `finish()` returns the workflow, decomposition and executable phase work.
+
+```rust
+let first = builder.pixels(Chain::op(first_op))?;
+let second = builder.pixels(Chain::sequence(vec![
+    Chain::source(first.image()?, first_dtype),
+    Chain::op(second_op),
+]))?;
+let assembly = builder.finish()?;
+```
+
+This is an assembly sketch: `first_op`, `second_op` and their dtype are application choices. See [the complete starter program](../start/first-pipeline.qmd) for runnable setup.
+
+```{mermaid}
+flowchart LR
+  A[Input image 0] --> B[Phase 0]
+  B --> C[Image 1]
+  C --> D[Phase 1]
+  D --> E[Image 2]
+```
+
+A phase's `image()` names its primary image. Use that handle rather than calculating an index in application code. `Chain::source` can select an earlier image instead of the immediately preceding phase's input. Additional fixed images are declared by the operations that read them.
+
+Compose successive pixel operations with `Chain::sequence` when a single phase is appropriate. The chain propagates required regions backwards and needs local intermediate buffers. Splitting them into phases materialises an image boundary and gives the scheduler separate tasks. Changing task priority does not perform that composition automatically.
+
+`builder.regrid` changes the grid used by later phases. It does not resample an image: use an explicit resampling operation to change resolution. For global thresholds or a fitted calibration, reduce block evidence into a small state and apply it blockwise, or make two runs with the calibration passed between them.
+
+Not every public image-processing function is a `BlockOp`. Registration fitting and the disk-backed deconvolution solver have their own documented execution interfaces.

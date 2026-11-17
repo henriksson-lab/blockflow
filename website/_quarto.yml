@@ -1,0 +1,115 @@
+project:
+  type: website
+  output-dir: _site
+  render:
+    - index.qmd
+    - start/*.qmd
+    - using/*.qmd
+    - operations/*.qmd
+    - design/*.qmd
+    - examples/*.qmd
+    - reference/*.qmd
+  resources:
+    - start/snippets/*.rs
+
+website:
+  title: Blockflow
+  description: Large-image processing, operations and execution design
+  site-url: https://henriksson-lab.github.io/blockflow/
+  repo-url: https://github.com/henriksson-lab/blockflow
+  repo-branch: main
+  repo-subdir: website
+  repo-actions: [edit, issue]
+  bread-crumbs: true
+  page-navigation: true
+  search: true
+  navbar:
+    right:
+      - text: GitHub
+        href: https://github.com/henriksson-lab/blockflow
+        icon: github
+  sidebar:
+    style: docked
+    collapse-level: 1
+    contents:
+      - href: index.qmd
+        text: Overview
+      - section: Start here
+        href: start/index.qmd
+        contents:
+          - start/installation.qmd
+          - start/first-pipeline.qmd
+          - start/ome-zarr.qmd
+      - section: Using Blockflow
+        href: using/index.qmd
+        contents:
+          - using/pipelines.qmd
+          - using/multiple-inputs.qmd
+          - using/blocks-memory.qmd
+          - using/running-monitoring.qmd
+          - using/troubleshooting.qmd
+      - section: Operations
+        href: operations/index.qmd
+        contents:
+          - operations/pointwise.qmd
+          - operations/filtering.qmd
+          - operations/intensity.qmd
+          - operations/morphology.qmd
+          - operations/segmentation.qmd
+          - operations/graph-segmentation.qmd
+          - operations/detection.qmd
+          - operations/calibration-restoration.qmd
+          - operations/geometry.qmd
+          - operations/registration.qmd
+          - operations/measurements.qmd
+          - operations/rows-regions.qmd
+          - operations/specialised.qmd
+          - operations/models-evaluation.qmd
+      - section: Design
+        href: design/index.qmd
+        contents:
+          - design/data-model.qmd
+          - design/halos.qmd
+          - design/planning.qmd
+          - design/fusion.qmd
+          - design/scheduler.qmd
+          - design/memory-storage.qmd
+          - design/global-dependencies.qmd
+          - design/iteration.qmd
+          - design/parallel-execution.qmd
+          - design/correctness.qmd
+      - section: Examples
+        href: examples/index.qmd
+        contents:
+          - examples/calibration-restoration.qmd
+          - examples/segmentation.qmd
+          - examples/registration.qmd
+          - examples/image-workflows.qmd
+      - section: Reference
+        contents:
+          - reference/api.qmd
+          - reference/configuration.qmd
+          - reference/glossary.qmd
+          - reference/benchmarks.qmd
+          - reference/design-records.qmd
+  page-footer:
+    left: Blockflow · Large-image processing
+    right:
+      - text: Source and issues
+        href: https://github.com/henriksson-lab/blockflow
+
+format:
+  html:
+    theme: [cosmo, theme.scss]
+    css: styles.css
+    toc: true
+    toc-depth: 3
+    code-copy: true
+    code-overflow: wrap
+    highlight-style: github
+    smooth-scroll: false
+    mermaid:
+      theme: neutral
+
+execute:
+  enabled: false

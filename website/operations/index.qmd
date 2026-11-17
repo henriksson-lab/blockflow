@@ -1,0 +1,164 @@
+---
+title: "Operations"
+---
+
+This catalog covers every public module declared in `src/ops/mod.rs`, together
+with image-processing capabilities exposed elsewhere in the crate. It groups
+related operations by purpose; it does not treat every helper function as a
+separate algorithm.
+
+Most image kernels use rank-three z/y/x buffers. A singleton z dimension represents
+2D data where the chosen algorithm supports it. Dtype support is operation-specific:
+the default `BlockOp` contract accepts f64, while many concrete ops explicitly
+accept other types. Never infer type support from the catalog's topic alone.
+
+**Execution labels.** A *planned* route declares reads and writes to Blockflow;
+a *resident* helper expects the caller's in-memory arrays. A planned whole-axis
+or global solve can still have a large memory requirement. The topic pages call
+out these distinctions rather than treating every exported API as equally scalable.
+
+## Browse by task
+
+- [Pointwise maps and channel arithmetic](pointwise.qmd)
+- [Filters, derivatives and feature images](filtering.qmd)
+- [Intensity, background and thresholds](intensity.qmd)
+- [Morphology, topology and distance](morphology.qmd)
+- [Components, watershed and region cleanup](segmentation.qmd)
+- [Graph and iterative segmentation](graph-segmentation.qmd)
+- [Spots, templates and fitted objects](detection.qmd)
+- [Calibration, unmixing and deconvolution](calibration-restoration.qmd)
+- [Resampling, warps and sampling](geometry.qmd)
+- [Registration and alignment](registration.qmd)
+- [Measurements and relationships](measurements.qmd)
+- [Coordinates, painting and row operations](rows-regions.qmd)
+- [Specialised imaging and tracing](specialised.qmd)
+- [Classification, learned models and evaluation](models-evaluation.qmd)
+
+## Complete module index
+
+Each row below corresponds to a public `ops` module. Internal implementation files
+are covered through their exported parent module. For example, calibrated tensor
+eigensystems and support-weighted tensors are exported by `structure_tensor`.
+
+| Module | Reference page |
+|---|---|
+| `ops::activity` | [Pointwise maps and channel arithmetic](pointwise.qmd#activity) |
+| `ops::adjacency` | [Measurements and relationships](measurements.qmd#adjacency) |
+| `ops::agglomerate` | [Graph and iterative segmentation](graph-segmentation.qmd#agglomerate) |
+| `ops::align` | [Registration and alignment](registration.qmd#align) |
+| `ops::background` | [Intensity, background and thresholds](intensity.qmd#background) |
+| `ops::boundaries` | [Measurements and relationships](measurements.qmd#boundaries) |
+| `ops::camera` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#camera) |
+| `ops::classify` | [Classification, learned models and evaluation](models-evaluation.qmd#classify) |
+| `ops::cleanup` | [Components, watershed and region cleanup](segmentation.qmd#cleanup) |
+| `ops::components` | [Components, watershed and region cleanup](segmentation.qmd#components) |
+| `ops::configuration` | [Morphology, topology and distance](morphology.qmd#configuration) |
+| `ops::convolve` | [Filters, derivatives and feature images](filtering.qmd#convolve) |
+| `ops::coordinates` | [Coordinates, painting and row operations](rows-regions.qmd#coordinates) |
+| `ops::cost` | [Specialised imaging and tracing](specialised.qmd#cost) |
+| `ops::deconvolution` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#deconvolution) |
+| `ops::deconvolve` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#deconvolve) |
+| `ops::destripe` | [Specialised imaging and tracing](specialised.qmd#destripe) |
+| `ops::detect` | [Components, watershed and region cleanup](segmentation.qmd#detect) |
+| `ops::dic` | [Specialised imaging and tracing](specialised.qmd#dic) |
+| `ops::diffuse` | [Filters, derivatives and feature images](filtering.qmd#diffuse) |
+| `ops::directional` | [Morphology, topology and distance](morphology.qmd#directional) |
+| `ops::distance` | [Morphology, topology and distance](morphology.qmd#distance) |
+| `ops::edges` | [Filters, derivatives and feature images](filtering.qmd#edges) |
+| `ops::eggshell` | [Specialised imaging and tracing](specialised.qmd#eggshell) |
+| `ops::element` | [Morphology, topology and distance](morphology.qmd#element) |
+| `ops::envelope` | [Morphology, topology and distance](morphology.qmd#envelope) |
+| `ops::exposure` | [Intensity, background and thresholds](intensity.qmd#exposure) |
+| `ops::features` | [Filters, derivatives and feature images](filtering.qmd#features) |
+| `ops::fft` | [Resampling, warps and sampling](geometry.qmd#fft) |
+| `ops::fill` | [Morphology, topology and distance](morphology.qmd#fill) |
+| `ops::intensity_statistics` | [Intensity, background and thresholds](intensity.qmd#intensity_statistics) |
+| `ops::interest` | [Spots, templates and fitted objects](detection.qmd#interest) |
+| `ops::interior` | [Spots, templates and fitted objects](detection.qmd#interior) |
+| `ops::interior_partition` | [Spots, templates and fitted objects](detection.qmd#interior_partition) |
+| `ops::label` | [Components, watershed and region cleanup](segmentation.qmd#label) |
+| `ops::label_energy` | [Graph and iterative segmentation](graph-segmentation.qmd#label_energy) |
+| `ops::lattice` | [Intensity, background and thresholds](intensity.qmd#lattice) |
+| `ops::lattice_samples` | [Intensity, background and thresholds](intensity.qmd#lattice_samples) |
+| `ops::level_set` | [Graph and iterative segmentation](graph-segmentation.qmd#level_set) |
+| `ops::local` | [Intensity, background and thresholds](intensity.qmd#local) |
+| `ops::measure` | [Measurements and relationships](measurements.qmd#measure) |
+| `ops::mixing` | [Pointwise maps and channel arithmetic](pointwise.qmd#mixing) |
+| `ops::morphology` | [Morphology, topology and distance](morphology.qmd#morphology) |
+| `ops::normalise` | [Intensity, background and thresholds](intensity.qmd#normalise) |
+| `ops::path_opening` | [Morphology, topology and distance](morphology.qmd#path_opening) |
+| `ops::plane_sample` | [Resampling, warps and sampling](geometry.qmd#plane_sample) |
+| `ops::point_distance` | [Measurements and relationships](measurements.qmd#point_distance) |
+| `ops::psf_fit` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#psf_fit) |
+| `ops::rag` | [Graph and iterative segmentation](graph-segmentation.qmd#rag) |
+| `ops::rag_phases` | [Graph and iterative segmentation](graph-segmentation.qmd#rag_phases) |
+| `ops::random_walker` | [Graph and iterative segmentation](graph-segmentation.qmd#random_walker) |
+| `ops::rank` | [Filters, derivatives and feature images](filtering.qmd#rank) |
+| `ops::rasterise` | [Coordinates, painting and row operations](rows-regions.qmd#rasterise) |
+| `ops::reconstruct` | [Morphology, topology and distance](morphology.qmd#reconstruct) |
+| `ops::regional` | [Components, watershed and region cleanup](segmentation.qmd#regional) |
+| `ops::resample` | [Resampling, warps and sampling](geometry.qmd#resample) |
+| `ops::ridge` | [Filters, derivatives and feature images](filtering.qmd#ridge) |
+| `ops::rows` | [Coordinates, painting and row operations](rows-regions.qmd#rows) |
+| `ops::scikitimage_watershed` | [Components, watershed and region cleanup](segmentation.qmd#scikitimage_watershed) |
+| `ops::segment_split` | [Graph and iterative segmentation](graph-segmentation.qmd#segment_split) |
+| `ops::skeleton` | [Morphology, topology and distance](morphology.qmd#skeleton) |
+| `ops::slice_normalise` | [Intensity, background and thresholds](intensity.qmd#slice_normalise) |
+| `ops::sliding` | [Filters, derivatives and feature images](filtering.qmd#sliding) |
+| `ops::smooth` | [Filters, derivatives and feature images](filtering.qmd#smooth) |
+| `ops::spline` | [Resampling, warps and sampling](geometry.qmd#spline) |
+| `ops::stack_align` | [Registration and alignment](registration.qmd#stack_align) |
+| `ops::star_convex` | [Spots, templates and fitted objects](detection.qmd#star_convex) |
+| `ops::structure_tensor` | [Filters, derivatives and feature images](filtering.qmd#structure_tensor) |
+| `ops::suppress` | [Spots, templates and fitted objects](detection.qmd#suppress) |
+| `ops::surfaces` | [Graph and iterative segmentation](graph-segmentation.qmd#surfaces) |
+| `ops::tabulate` | [Measurements and relationships](measurements.qmd#tabulate) |
+| `ops::template_match` | [Spots, templates and fitted objects](detection.qmd#template_match) |
+| `ops::threshold` | [Intensity, background and thresholds](intensity.qmd#threshold) |
+| `ops::tiled_watershed` | [Components, watershed and region cleanup](segmentation.qmd#tiled_watershed) |
+| `ops::transform` | [Resampling, warps and sampling](geometry.qmd#transform) |
+| `ops::transform_bank` | [Filters, derivatives and feature images](filtering.qmd#transform_bank) |
+| `ops::unmixing` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#unmixing) |
+| `ops::vessel_trace` | [Specialised imaging and tracing](specialised.qmd#vessel_trace) |
+| `ops::voxelize` | [Coordinates, painting and row operations](rows-regions.qmd#voxelize) |
+| `ops::voxelwise` | [Pointwise maps and channel arithmetic](pointwise.qmd#voxelwise) |
+| `ops::walk` | [Coordinates, painting and row operations](rows-regions.qmd#walk) |
+| `ops::watershed` | [Components, watershed and region cleanup](segmentation.qmd#watershed) |
+
+## Other public image-analysis modules
+
+| Module | Reference page |
+|---|---|
+| `agreement` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `classical_centers` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `feature_index` | [Coordinates, painting and row operations](rows-regions.qmd) |
+| `forest` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `gpu` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `intensity_pyramid` | [Resampling, warps and sampling](geometry.qmd) |
+| `label_pyramid` | [Resampling, warps and sampling](geometry.qmd) |
+| `model_registry` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `model_segment` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `model_training` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `model_worker` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `object_table` | [Coordinates, painting and row operations](rows-regions.qmd) |
+| `points` | [Coordinates, painting and row operations](rows-regions.qmd) |
+| `pyramid` | [Resampling, warps and sampling](geometry.qmd) |
+| `sam` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `sam_training` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `sampling` | [Resampling, warps and sampling](geometry.qmd) |
+| `segmentation_metrics` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `synthetic` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `synthetic_tissue` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `table` | [Coordinates, painting and row operations](rows-regions.qmd) |
+| `track` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `yolo` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+| `yolo3d` | [Classification, learned models and evaluation](models-evaluation.qmd) |
+
+## Source and API detail
+
+The [source module declarations](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/mod.rs)
+and [feature definitions](https://github.com/henriksson-lab/blockflow/blob/main/Cargo.toml)
+provide exact signatures and compile-time availability. The accompanying
+`inventory.json` maps declarations to pages so future additions can be checked
+for documentation coverage. Coverage here means a discoverable, described module;
+it is not a claim that every specialized option already has its own tutorial.

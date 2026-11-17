@@ -1,0 +1,101 @@
+---
+title: "Components, watershed and region cleanup"
+---
+
+Local connected-component labels are provisional. Components crossing block
+faces need a seam merge before their final identities, sizes or exterior status
+can be trusted. Watershed variants additionally differ in ordering and tile-grid
+semantics; choose one deliberately.
+
+## Available operations
+
+### `components` {#components}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/components.rs).
+
+**Entry points:** `Connectivity`, `Union`, `LabelIndex`, `walk_seams`.
+
+Shared component labeling, connectivity steps, seam facts and union-find structures. These are building blocks for labeling, filling, hysteresis and region extraction.
+
+**Execution:** Local kernels plus global component merging; merged component state can grow with object count.
+
+### `label` {#label}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/label.rs).
+
+**Entry points:** `LabelComponentsOp`, `RelabelComponentsOp`, `LabelPointsOp`.
+
+Label connected masks, merge seam equivalences and relabel blocks. Also stamp weighted/named points into labels and widen label dtypes. Point painting is not connected-component labeling.
+
+**Execution:** Planned component/relabel phases and point painting; label IDs must remain exact integers.
+
+### `detect` {#detect}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/detect.rs).
+
+**Entry points:** `LabelRegionsOp`, `RegionPointsOp`, `detect_phases`.
+
+Extract connected regions and merge their moments into centroid/measurement rows. Connectivity, emission mode and core ownership determine which rows leave each block.
+
+**Execution:** Planned fragments with seam merge; resident region and moment helpers also exist.
+
+### `regional` {#regional}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/regional.rs).
+
+**Entry points:** `LabelPlateauxOp`, `RegionalMaximaOp`, `regional_maxima`.
+
+Identify connected flat plateaux and determine whether they have a higher neighbor. A plateau spanning blocks cannot be decided by testing each tile independently.
+
+**Execution:** Planned plateau facts and global merge; resident helpers available. Plateau state is data-dependent.
+
+### `watershed` {#watershed}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/watershed.rs).
+
+**Entry points:** `SeededWatershedOp`, `ScalableWatershedOp`, `blockwise_minimax_watershed`.
+
+Seeded flooding and alternative minimax/scalable routines over a cost image. Seed, separation and tie-order conventions influence labels; the APIs do not promise all variants give the same partition.
+
+**Execution:** Resident/global and planned whole-volume routes exist. A planned wrapper alone does not establish bounded memory.
+
+### `tiled_watershed` {#tiled_watershed}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tiled_watershed.rs).
+
+**Entry points:** `TiledWatershedConfig`, `TiledWatershedOp`.
+
+Produce supervoxels by independent watershed on globally fixed tiles with halos. The pinned tile grid is part of the algorithm, unlike a freely chosen compute grid.
+
+**Execution:** Bounded tile buffers with explicit support; an oversegmentation, not exact global watershed.
+
+### `scikitimage_watershed` {#scikitimage_watershed}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/scikitimage_watershed.rs).
+
+**Entry points:** `watershed_raveled`.
+
+A flattened-array watershed helper with explicit queue semantics used for reference-compatible behavior. Callers supply shape/connectivity information in the raveled representation.
+
+**Execution:** Resident helper; not a separate out-of-core planner phase.
+
+### `cleanup` {#cleanup}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/cleanup.rs).
+
+**Entry points:** `append_remove_small_objects_phases`, `append_remove_small_holes_phases`, `ExpandLabelsOp`, `RingLabelsOp`.
+
+Remove small components/holes; clear selected borders; filter label sizes; fill label holes in 2D; expand or ring labels; prune by object distance. Bounds, connectivity and label conflict rules are part of the configuration.
+
+**Execution:** A mix of component/reduction pipelines and bounded neighborhood operations. Choose the named planned helper rather than assuming a resident helper scales.
+
+```{mermaid}
+flowchart LR
+  M[Mask blocks] --> L[Local labels and face facts]
+  L --> U[Merge seam equivalences]
+  U --> R[Relabel or filter each block]
+  R --> O[Consistent regions]
+```
+
+A global merge here can operate on component facts rather than retaining the
+whole intensity volume. Its own state still grows with the number of components.

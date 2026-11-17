@@ -1,0 +1,72 @@
+---
+title: "Resampling, warps and sampling"
+---
+
+Intensity interpolation, label interpolation and anti-aliasing are separate
+choices. Compose coordinate maps before resampling where possible. A wider
+interpolation kernel alone does not supply the low-pass filter needed before
+minification.
+
+## Available operations
+
+### `resample` {#resample}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/resample.rs).
+
+**Entry points:** `ResampleOp`, `Ratio`, `append_resample_phase`, `append_block_mean_phases`.
+
+Rational-grid nearest/linear resampling with explicit output extent. Block means are a separate downsampling route. Output voxel-center placement needs to be reflected in metadata.
+
+**Execution:** Planned shape-changing phases with mapped source footprints; resident nearest/linear kernels.
+
+### `transform` {#transform}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/transform.rs).
+
+**Entry points:** `CoordinateMap`, `WarpOp`, `append_warp_phase`, `TransformInterpolation`.
+
+Affine/projective transforms, rotations, polar/log-polar maps and remapping. Nearest/linear plus Keys cubic, Lanczos-3 and cubic B-spline evaluation have explicit boundary policies. Higher-order intensity interpolation accepts f32/f64; use nearest for label identities.
+
+**Execution:** Planned mapped finite source footprints, not a single constant halo for every map. Extreme transforms can request very large source regions.
+
+### `spline` {#spline}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/spline.rs).
+
+**Entry points:** `coefficients_axis`, `SplineCoefficientsOp`.
+
+Prepare interpolating cubic B-spline coefficients by a tridiagonal solve along each axis. Evaluating the B-spline basis on raw intensities is a different smoothing operation.
+
+**Execution:** f64 whole-axis line dependency; bounded transverse strips and line scratch. Run all spatial-axis passes before spline interpolation.
+
+### `plane_sample` {#plane_sample}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/plane_sample.rs).
+
+**Entry points:** `PhysicalGrid`, `PlaneGrid`, `PlaneSampleOp`, `append_plane_sample_phase`.
+
+Sample oriented physical planes with explicit z/y/x origin, spacing and voxel-center domain. Output is f64 with NaN for unsupported/nonfinite contributing samples; masks can be sampled as support separately.
+
+**Execution:** Planned affine footprint sampling and resident getter-based kernels; intensity/support normalization belongs to the caller.
+
+### `fft` {#fft}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fft.rs).
+
+**Entry points:** `RealTransform2`, `RealTransform3`, `Correlation2`, `SquaredDifference`.
+
+Real Fourier transforms, prepared correlation spectra and squared-difference shift landscapes. Set padding/shift bounds; a circular transform without enough padding is not a linear correlation.
+
+**Execution:** Resident FFT/landscape helpers, not `BlockOp`s. Optional `fftw` adds a selectable system FFT backend.
+
+## Sampling outside `ops`
+
+`sampling::sample_points` reads intensities and gradients at physical points from
+chunk-backed `SampleSource`s under explicit work/read budgets. Its current
+`SourceLayout` uses a positive diagonal spacing/origin map. It is a bounded sampler,
+not a generic interpolating label lookup.
+
+`pyramid`, `intensity_pyramid` and `label_pyramid` provide multiscale construction;
+the OME-Zarr builders require `zarr`. Mean/max intensity reduction and nearest label
+reduction have different semantics. Preserve each writer's documented edge-window
+and voxel-center convention when comparing levels.

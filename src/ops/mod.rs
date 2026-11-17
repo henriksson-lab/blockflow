@@ -52,6 +52,10 @@
 // | `sliding` | a windowed statistic over a histogram carried along a scan line | the first op whose kernel has **state between voxels**, so the answer depends on the order voxels are visited in — and the first with a stated *element type* constraint, since a histogram needs a bounded integer domain and refuses a float rather than binning it |
 // | `reconstruct` | grey reconstruction, and the h-maxima transform over it | the first `IterativeOp` here: a **fixed point** whose substage count is a function of the data, reached at the external reach of *one* substage — the third answer to transitivity, beside a wide halo and a fragment-and-join |
 // | `deconvolve` | spatial iterative deconvolution against a known separable kernel | one `BlockOp` folds the stated iteration count into its halo, `2rn` per axis; FFT acceleration of a finite-PSF convolution can also have bounded reach, as `convolve::TransformConvolveOp` demonstrates |
+// | `camera` | repeat-frame moments, photon-transfer gain/read-noise fits and signed camera correction | bounded repeat batches with TupleOp |
+// | `unmixing` | calibrated spectra and QR-based active-set NNLS with KKT/conditioning diagnostics | joint control summaries and voxelwise tuples |
+// | `spline` | interpolating cubic B-spline coefficient line solves | whole-axis dependency, bounded transverse strips and declared line scratch |
+// | `psf_fit` | pixel-integrated Gaussian bead fits, local isolation/quality diagnostics and bounded empirical/model PSF accumulation | planned response maxima and raw fitting windows; small calibration outputs |
 // | `deconvolution` | independent finite-PSF Richardson–Lucy and SHB deconvolution | cached f32 real FFTs, per-pass halos, normalized missing-data boundaries, global stopping, and four reusable disk-backed state images; includes a resident helper and OME-Zarr example |
 // | `configuration` | a mask rewritten by a table indexed on the 3x3x3 neighbourhood | the first op whose rule is **data rather than code** — 2^27 entries the caller supplies — and the first written as *both* shells over one kernel, so what a stated pass count and a fixed point cost differently is a comparison rather than an argument |
 // | `mixing` | a K-ary reach-0 shell (`TupleOp`), its kernel trait and the per-voxel matrix | the first op parameterised by **arity** rather than by a window — K co-located arrays in, K' out, every value read at the voxel it is written to. A window is what `Reach` describes and needs an axis to be stated over; arity needs only somewhere for the operands to come from, which is why this became reachable when a run could be handed images it did not compute. This is the register's G10 closed |
@@ -318,6 +322,7 @@ pub mod agglomerate;
 pub mod align;
 pub mod background;
 pub mod boundaries;
+pub mod camera;
 pub mod classify;
 pub mod cleanup;
 pub mod components;
@@ -362,6 +367,7 @@ pub mod normalise;
 pub mod path_opening;
 pub mod plane_sample;
 pub mod point_distance;
+pub mod psf_fit;
 pub mod rag;
 pub mod rag_phases;
 pub mod random_walker;
@@ -381,6 +387,7 @@ pub mod skeleton;
 pub mod slice_normalise;
 pub mod sliding;
 pub mod smooth;
+pub mod spline;
 pub mod stack_align;
 pub mod star_convex;
 pub mod structure_tensor;
@@ -392,6 +399,7 @@ pub mod threshold;
 pub mod tiled_watershed;
 pub mod transform;
 pub mod transform_bank;
+pub mod unmixing;
 pub mod voxelize;
 pub mod voxelwise;
 pub mod walk;

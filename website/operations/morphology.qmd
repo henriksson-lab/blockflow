@@ -1,0 +1,109 @@
+---
+title: "Morphology, topology and distance"
+---
+
+Structuring elements describe the mathematical neighborhood. Connectivity
+describes which voxels belong to the same region. Keep these choices explicit,
+especially when foreground and background topology must agree.
+
+## Available operations
+
+### `element` {#element}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/element.rs).
+
+**Entry points:** `StructuringElement`, `ElementShape`, `StepOrigin`, `Rank`.
+
+Define neighborhood geometry, even-sized anchor placement and selected ranks. Reflect an asymmetric element where the mathematical operation requires it.
+
+**Execution:** Configuration shared by bounded morphology/rank kernels; no execution by itself.
+
+### `morphology` {#morphology}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/morphology.rs).
+
+**Entry points:** `MorphologyOp`, `GreyErodeOp`, `GreyDilateOp`, `HitOrMissOp`.
+
+Binary and grey erosion/dilation, opening/closing, top-hats, gradients and hit-or-miss. Composed opening/closing support includes both passes.
+
+**Execution:** Planned bounded-support operations and resident kernels; boolean and grey-value APIs are separate.
+
+### `fill` {#fill}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/fill.rs).
+
+**Entry points:** `LabelBackgroundOp`, `FillHolesOp`, `append_open_on`.
+
+Fill enclosed background components. Select connectivity and which true volume faces count as open; opening only one side can define the region beneath a sheet.
+
+**Execution:** Local component fragments plus global exterior merge, followed by blockwise painting.
+
+### `reconstruct` {#reconstruct}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/reconstruct.rs).
+
+**Entry points:** `HExtremaOp`, `reconstruct`, `h_extrema_iterative`.
+
+Geodesic reconstruction and h-extrema suppression iterate local updates to stability under a fixed mask/constraint. A fixed number of updates and a converged reconstruction are different operations.
+
+**Execution:** Resident helpers and planned iterative execution; one substage has bounded support, but propagation can travel globally.
+
+### `distance` {#distance}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/distance.rs).
+
+**Entry points:** `DistanceParams`, `DistanceSweepOp`, `DistanceFinishOp`, `distance_transform`.
+
+Exact anisotropic Euclidean distance to background via one-dimensional parabola-envelope sweeps. `chamfer_distance` is a separate approximate method. Set physical sampling and the unbounded-mask behavior.
+
+**Execution:** Planned whole-axis line passes over transverse strips; not an arbitrary fixed-halo stencil.
+
+### `envelope` {#envelope}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/envelope.rs).
+
+**Entry points:** `RollingBallEnvelope`, `append_rolling_ball_envelope_phases`.
+
+Construct a binary envelope using exterior rolling-ball accessibility at a physical radius. This is a geometric mask operation, distinct from intensity-background subtraction.
+
+**Execution:** Composes exact distance sweeps and global exterior-component merging.
+
+### `path_opening` {#path_opening}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/path_opening.rs).
+
+**Entry points:** `PathParams`, `PathOpeningOp`, `PathCones`.
+
+Grey path openings/closings retain sufficiently long structures along planar or volume adjacency cones. The robust variant allows a bounded run of gaps.
+
+**Execution:** Planned finite reach derived from path length/cones/gaps, plus resident kernels.
+
+### `skeleton` {#skeleton}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/skeleton.rs).
+
+**Entry points:** `ThinningOp`, `thin`, `thin_to_fixed_point`, `betti_numbers`.
+
+Topology-preserving binary thinning, explicit subfields and pass limits. Additional resident helpers count components, Euler characteristic and Betti numbers.
+
+**Execution:** Planned bounded-pass thinning; fixed-point helpers are separate. Repeated local deletions can require many passes.
+
+### `directional` {#directional}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/directional.rs).
+
+**Entry points:** `DirectionalPassOp`, `directional_thin`, `directional_to_fixed_point`.
+
+Directional template-based thinning using deletion tables and explicit border handling. Distinguish a single directional sweep from a full cycle or convergence.
+
+**Execution:** Bounded-support planned passes and resident fixed-point helpers.
+
+### `configuration` {#configuration}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/configuration.rs).
+
+**Entry points:** `ConfigurationPassOp`, `ConfigurationFixedPointOp`, `ConfigurationTable`.
+
+Apply a caller-supplied 3×3×3 binary neighborhood lookup table. The table defines the rewrite rule; arbitrary rules do not automatically preserve topology or converge.
+
+**Execution:** Planned finite passes or iterative fixed-point execution with a required limit.

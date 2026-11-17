@@ -1,0 +1,99 @@
+---
+title: "Intensity, background and thresholds"
+---
+
+Local normalization and a global histogram answer different questions. Prefer
+a bounded histogram or a declared sample when the full intensity population is
+unnecessary. Record whether thresholds come from all voxels, a mask or a sample.
+
+## Available operations
+
+### `background` {#background}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/background.rs).
+
+**Entry points:** `background_estimate`, `remove_background`, `DifferenceCombine`.
+
+Estimate background by grey morphological opening and subtract it as a top-hat. This module composes rank filters and a subtraction branch; it is not a separate rolling-ball fitting algorithm.
+
+**Execution:** Planned chain composition, with the combined support of erosion and dilation.
+
+### `normalise` {#normalise}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/normalise.rs).
+
+**Entry points:** `LevelCorrectionOp`, `LocalContrastOp`, `LocalGainOp`.
+
+Subtract or divide by a supplied level estimate, normalize against local statistics, or apply a bounded gain. Supply the removal mode, denominator behavior and gain bounds explicitly.
+
+**Execution:** Planned local/source-aware blocks and resident arithmetic; support depends on the estimator used.
+
+### `local` {#local}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/local.rs).
+
+**Entry points:** `LocalStatisticOp`, `AdaptiveThresholdOp`, `Statistic`, `Population`.
+
+Neighborhood means, dispersions and rank-like summaries, with optional masks, sampled populations and explicit empty-population rules. Niblack, Sauvola and Isodata threshold models use those local summaries.
+
+**Execution:** Planned finite windows; sampled windows retain a globally anchored lattice.
+
+### `lattice` {#lattice}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/lattice.rs).
+
+**Entry points:** `LatticeStatisticOp`, `LatticeInterpolateOp`.
+
+Compute expensive statistics on a sparse global lattice and interpolate them into a dense estimate. The lattice spacing and window determine the approximation; they are not incidental compute-block parameters.
+
+**Execution:** Planned statistic/interpolation phases with source-footprint declarations.
+
+### `lattice_samples` {#lattice_samples}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/lattice_samples.rs).
+
+**Entry points:** `LatticeSamplesOp`, `GatherSamplesOp`, `InterpolateSamplesOp`.
+
+Separate sparse sample emission, gathering and interpolation. This supports reusable sampled statistics without recomputing every dense neighborhood.
+
+**Execution:** Planned fragments plus interpolation; sample state and interpolation neighborhoods must be budgeted.
+
+### `threshold` {#threshold}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/threshold.rs).
+
+**Entry points:** `append_global_threshold_phases`, `append_bounded_otsu_threshold_phases`, `SampledValuesOp`.
+
+Global Otsu, Yen, Li, triangle, minimum, multi-Otsu, robust-sigma and log-Otsu helpers; threshold masks/classes and sampled threshold reduction. The bounded Otsu route uses fixed bins, whereas exact/sample-retaining routes have different memory costs.
+
+**Execution:** Pointwise application after global reduction. Resident threshold functions and planned routes are distinct APIs.
+
+### `exposure` {#exposure}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/exposure.rs).
+
+**Entry points:** `append_equalize_histogram_phases`, `append_equalize_adapthist_phases`, `match_histogram`.
+
+Global histogram equalization, CLAHE, histogram matching and low-contrast detection. CLAHE tile layout and clipping affect the image and must not follow arbitrary scheduler tiles.
+
+**Execution:** Planned global/CLAHE pipelines plus resident helpers; histogram matching and low-contrast helpers are resident.
+
+### `slice_normalise` {#slice_normalise}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/slice_normalise.rs).
+
+**Entry points:** `slice_statistics`, `slice_mapping`, `SliceNormaliseOp`.
+
+Estimate intensity levels per slice, optionally smooth them along the stack, and apply a chosen target mapping. Estimate the small calibration state first, then pass it to the application op.
+
+**Execution:** Resident slice-statistic estimation and planned zero-reach application with precomputed levels.
+
+### `intensity_statistics` {#intensity_statistics}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/intensity_statistics.rs).
+
+**Entry points:** `IntensityStatistics`, `IntensityStatisticsPartial`.
+
+Accumulate and merge intensity summaries. Reuse the partial-state abstraction when a pipeline needs global diagnostics rather than a new image.
+
+**Execution:** Mergeable summary helpers; their presence does not imply every exact distribution statistic has bounded storage.

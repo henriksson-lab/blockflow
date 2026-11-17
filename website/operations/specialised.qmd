@@ -1,0 +1,59 @@
+---
+title: "Specialised imaging and tracing"
+---
+
+These operations encode acquisition-specific physics or shape assumptions.
+Their presence does not make those assumptions appropriate for every microscopy
+modality. Start from the runnable example closest to the experiment.
+
+## Available operations
+
+### `dic` {#dic}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/dic.rs).
+
+**Entry points:** `DicNormaliseOp`, `DicIntegrateOp`, `DicTextureOp`, `CentreSurroundOp`.
+
+DIC normalization, shear-direction Tikhonov integration, texture/center-surround cues and shear calibration from gradient moments or a cosine fit. The shear direction is a calibration parameter, not an arbitrary image rotation.
+
+**Execution:** Local filtering mixed with whole-plane Fourier inversion; DIC integration reaches all y/x and no neighboring z planes.
+
+### `eggshell` {#eggshell}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/eggshell.rs).
+
+**Entry points:** `fit_shell_plane`, `fit_ellipse_ransac`, `fit_ellipsoid`, `ellipsoid_mask`.
+
+Estimate embryo-shell geometry from texture rays and edge contrast; combine plane ellipses into an ellipsoid. RANSAC and fitting diagnostics determine which calibration points support the result.
+
+**Execution:** Resident calibration geometry and mask helpers; no standalone planned shell-fit phase.
+
+### `destripe` {#destripe}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/destripe.rs).
+
+**Entry points:** `DestripeParams`, `Destriper`, `DestripeOp`.
+
+Suppress a wedge of each plane spectrum to remove directional stripes. Set stripe angle, wedge/taper, minimum frequency and mirror padding; biological structure in that spectral wedge is also attenuated.
+
+**Execution:** Whole-plane FFT operation: all y/x and independent z slices, not a finite local stencil.
+
+### `vessel_trace` {#vessel_trace}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/vessel_trace.rs).
+
+**Entry points:** `TraceConfig`, `TraceResult`, `trace`, `wall_supported_mask`.
+
+Trace image-supported paths from source candidates to target groups with explicit voxel/expansion caps, clearance/image costs and refinement bounds. Paths are constrained by the provided crop and geometry.
+
+**Execution:** Resident image/crop tracing, not a globally scheduled tracing phase. `trace_with_required_points`, `fit_paths_with_required_points` and `candidate_branches` add constrained fitting through direct re-exports.
+
+### `cost` {#cost}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/cost.rs).
+
+**Entry points:** `measure`, `report`.
+
+Run the operation cost-measurement harness and report coefficients used as planning seeds. This is developer tooling, not an image transformation or a universal performance guarantee.
+
+**Execution:** Measurements must use release builds; machine, shape, dtype and workload affect their interpretation.

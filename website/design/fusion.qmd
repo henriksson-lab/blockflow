@@ -1,0 +1,41 @@
+---
+title: "Fusion and intermediate storage"
+---
+
+There are several different ways to avoid work between operations. It helps to name exactly which one a pipeline uses.
+
+```{mermaid}
+%%| label: fig-design-fusion
+%%| fig-cap: "One composed phase removes the stored intermediate while retaining local kernel buffers and combined upstream reach."
+flowchart TB
+  subgraph Separate["Separate phases"]
+    direction TB
+    A["Read block"] --> B["Smooth"] --> C["Write intermediate image"]
+    C --> D["Read with derivative halo"] --> E["Derivative"] --> F["Write output"]
+  end
+  subgraph Composed["Composed phase"]
+    direction TB
+    G["Read larger input window"] --> H["Smooth into local buffer"]
+    H --> I["Derivative"] --> J["Write owned output"]
+  end
+  Choice{"Phase boundaries"} --> Separate
+  Choice --> Composed
+```
+
+A `Chain::sequence` inside one pixel phase keeps intermediate arrays local to the task. It avoids a full stored image between its members. It still calls the operation kernels and holds block buffers: this is **not automatic compilation into one pixel loop**.
+
+## The tradeoff
+
+A composed chain needs the combined upstream reach. Smoothing results in halos may be recomputed for neighboring blocks. Splitting into phases stores the intermediate and can reuse its owned outputs, at the cost of writing and reading that image. Wider halos, expensive upstream kernels, compression, cache reuse and storage speed all affect the choice.
+
+`PlanBuilder::pixels` records one phase for the chain supplied by the caller. `PlanBuilder::partition` asks a selected strategy to partition a chain under explicit constraints. This is a concrete planning facility; it is not an unrestricted optimizer for every possible image DAG.
+
+## Branches and specialized sharing
+
+`Chain::parallel` computes branches and combines their answers. A combine that declares a folding implementation can process branches incrementally rather than retain every branch result at once. Source leaves can borrow already fetched buffers. Specialized operations can share deeper work: `TransformBankOp`, for example, reuses an input transform across multiple correlations.
+
+## Scheduling is a separate choice
+
+`SchedulePriority::BlockMajor` advances ready work through phases. It **does not eliminate phase images**. `PhaseMajor` is the default. Calling a change in visit priority “fusion” would promise storage savings the executor does not provide.
+
+Compare alternatives with the same output convention and inspect intermediate traffic, active buffers and halo work as well as elapsed time.

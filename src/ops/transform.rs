@@ -25,6 +25,13 @@ use crate::Chain;
 pub enum TransformInterpolation {
     Nearest,
     Linear,
+    /// Keys cubic convolution with a = -0.5 (Catmull–Rom), four taps per axis.
+    Cubic,
+    /// Normalized three-lobed Lanczos interpolation, six taps per axis.
+    Lanczos3,
+    /// Cubic B-spline evaluation of coefficients prepared by `ops::spline`.
+    /// Raw samples are not interpolation coefficients.
+    CubicBSpline,
 }
 
 impl TransformInterpolation {
@@ -32,6 +39,9 @@ impl TransformInterpolation {
         match self {
             Self::Nearest => dtype != Dtype::F16,
             Self::Linear => !matches!(dtype, Dtype::Bool | Dtype::F16),
+            Self::Cubic | Self::Lanczos3 | Self::CubicBSpline => {
+                matches!(dtype, Dtype::F32 | Dtype::F64)
+            }
         }
     }
 }
@@ -761,6 +771,16 @@ where
         TransformInterpolation::Linear => {
             sample_linear(input, point, boundary, source_offset, full_shape)
         }
+        TransformInterpolation::Cubic
+        | TransformInterpolation::Lanczos3
+        | TransformInterpolation::CubicBSpline => sample_higher(
+            input,
+            point,
+            interpolation,
+            boundary,
+            source_offset,
+            full_shape,
+        ),
     }
 }
 
@@ -861,6 +881,110 @@ where
     T::from_f64(out)
 }
 
+// Windowed interpolation weights are normalized before boundary extension.
+// Integer-coordinate samples use exactly one tap, avoiding sinc roundoff and
+// propagation of NaNs from neighbors whose mathematical weight is zero.
+fn higher_taps(point: f64, interpolation: TransformInterpolation) -> Vec<(f64, f64)> {
+    if !point.is_finite() {
+        return Vec::new();
+    }
+    if point.fract() == 0. && interpolation != TransformInterpolation::CubicBSpline {
+        return vec![(point, 1.)];
+    }
+    let radius = if interpolation != TransformInterpolation::Lanczos3 {
+        2
+    } else {
+        3
+    };
+    let base = point.floor();
+    let mut taps = Vec::with_capacity(2 * radius as usize);
+    for d in (1 - radius)..=radius {
+        let at = base + d as f64;
+        let x = (point - at).abs();
+        let w = if interpolation == TransformInterpolation::CubicBSpline {
+            if x < 1. {
+                (4. - 6. * x * x + 3. * x * x * x) / 6.
+            } else if x < 2. {
+                (2. - x).powi(3) / 6.
+            } else {
+                0.
+            }
+        } else if interpolation == TransformInterpolation::Cubic {
+            if x < 1. {
+                1.5 * x * x * x - 2.5 * x * x + 1.
+            } else if x < 2. {
+                -0.5 * x * x * x + 2.5 * x * x - 4. * x + 2.
+            } else {
+                0.
+            }
+        } else if x < 3. {
+            let sinc = |v: f64| {
+                if v == 0. {
+                    1.
+                } else {
+                    (std::f64::consts::PI * v).sin() / (std::f64::consts::PI * v)
+                }
+            };
+            sinc(x) * sinc(x / 3.)
+        } else {
+            0.
+        };
+        if w != 0. {
+            taps.push((at, w));
+        }
+    }
+    let sum: f64 = taps.iter().map(|t| t.1).sum();
+    for (_, w) in &mut taps {
+        *w /= sum;
+    }
+    taps
+}
+fn sample_higher<T: VoxelElement>(
+    input: ArrayView3<'_, T>,
+    point: Option<[f64; 3]>,
+    interpolation: TransformInterpolation,
+    boundary: TransformBoundary,
+    source_offset: [usize; 3],
+    full_shape: [usize; 3],
+) -> T {
+    let Some(point) = point else {
+        return T::from_f64(boundary_value(boundary));
+    };
+    if point.iter().any(|v| !v.is_finite()) {
+        return T::from_f64(boundary_value(boundary));
+    }
+    let taps = point.map(|p| higher_taps(p, interpolation));
+    let mut sum = 0.;
+    for &(z, wz) in &taps[0] {
+        for &(y, wy) in &taps[1] {
+            for &(x, wx) in &taps[2] {
+                let mut local = [0; 3];
+                let mut outside = false;
+                for (a, p) in [z, y, x].into_iter().enumerate() {
+                    match resolve_axis(p, full_shape[a], boundary)
+                        .and_then(|v| local_axis(v, source_offset[a], input.shape()[a]))
+                    {
+                        Some(v) => local[a] = v,
+                        None => {
+                            outside = true;
+                            break;
+                        }
+                    }
+                }
+                sum += wz
+                    * wy
+                    * wx
+                    * if outside {
+                        boundary_value(boundary)
+                    } else {
+                        input[local].into_f64()
+                    };
+            }
+        }
+    }
+    T::from_f64(sum)
+}
+
 fn local_axis(global: usize, source_offset: usize, held_len: usize) -> Option<usize> {
     let local = global.checked_sub(source_offset)?;
     (local < held_len).then_some(local)
@@ -944,6 +1068,27 @@ fn include_sample_footprint(
         }
         TransformInterpolation::Linear => {
             include_linear_footprint(point, input_volume, boundary, bounds)
+        }
+        TransformInterpolation::Cubic
+        | TransformInterpolation::Lanczos3
+        | TransformInterpolation::CubicBSpline => {
+            let taps = point.map(|p| higher_taps(p, interpolation));
+            for &(z, wz) in &taps[0] {
+                for &(y, wy) in &taps[1] {
+                    for &(x, wx) in &taps[2] {
+                        if wz * wy * wx == 0. {
+                            continue;
+                        }
+                        if let (Some(z), Some(y), Some(x)) = (
+                            resolve_axis(z, input_volume[0], boundary),
+                            resolve_axis(y, input_volume[1], boundary),
+                            resolve_axis(x, input_volume[2], boundary),
+                        ) {
+                            bounds.include([z, y, x]);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1097,5 +1242,7 @@ fn transform_cost(interpolation: TransformInterpolation) -> f64 {
     match interpolation {
         TransformInterpolation::Nearest => 7.0,
         TransformInterpolation::Linear => 36.0,
+        TransformInterpolation::Cubic | TransformInterpolation::CubicBSpline => 220.0,
+        TransformInterpolation::Lanczos3 => 700.0,
     }
 }

@@ -1,5 +1,6 @@
 [package]
 name = "blockflow-bead-layer-distance"
+default-run = "bead-layer-distance"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
@@ -7,6 +8,9 @@ publish = false
 description = "Beads on a mucus layer over an epithelium: layer surfaces, bead detection and bead-to-epithelium distances, planned over OME-Zarr."
 
 [dependencies]
+csv = "1.4"
+ngff-object-table = { path = "../../crates/ngff-object-table" }
+plotters = { version = "0.3.7", default-features = false, features = ["svg_backend"] }
 blockflow = { path = "../..", features = ["zarr"] }
 clap = { version = "4.5", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
@@ -20,3 +24,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "bead-layer-distance"
 path = "src/main.rs"
+
+[[bin]]
+name = "bead-distance-violins"
+path = "src/bin/plot_distances.rs"
+
+[dev-dependencies]
+tempfile = "3"

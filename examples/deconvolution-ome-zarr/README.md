@@ -221,3 +221,12 @@ the CLI end-to-end test passed. Clippy with warnings denied, strict docs in
 both configurations, formatting, and portable manifest checks also passed.
 The 13 deconvolution tests include the full physical-chunk allowance for a
 selected 5D channel/time view and admission under a competing memory lease.
+
+
+## Obtaining a measured PSF
+
+The [bead calibration example](../psf-fit-ome-zarr/README.md) fits isolated beads
+from an OME-Zarr calibration stack and exports measured and Gaussian PSF arrays.
+Pass either output array as `--psf`, using calibration data with the same voxel
+spacing and imaging conditions as the sample. Its per-bead diagnostics help
+exclude crowded, clipped, saturated and poorly fitted beads before averaging.

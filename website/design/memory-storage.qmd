@@ -1,0 +1,32 @@
+---
+title: "Memory, caches and storage"
+---
+
+A block size is not a memory size. A task can hold its input, output, halo, additional sources, chain intermediates and kernel scratch at the same time. FFT workspaces and decoder buffers can be substantial even when the output core is small.
+
+```{mermaid}
+%%| label: fig-design-memory-storage
+%%| fig-cap: "Compute, cache and prefetch share accounting while retaining different admission priorities."
+flowchart TB
+  B["Process memory budget"] --> A["Reserved active compute leases"]
+  B --> C["Opportunistic cache leases"]
+  B --> P["Opportunistic prefetch retention"]
+  A --> W["Input, output, sources, intermediates and scratch"]
+  S["Chunked storage"] <--> C
+  C --> W
+  W --> S
+```
+
+## Active work comes first
+
+The shared budget separates reserved work from opportunistic retention. Cache and prefetch allocations must yield opportunity to compute; a prefetch that cannot be retained is dropped rather than blocking a compute worker waiting for space. Caches cooperate by releasing opportunistic allocations under pressure. A lease is accounting permission, not an allocator-enforced RSS limit or a mechanism that can forcibly revoke arbitrary memory.
+
+The process cap can be set explicitly or derived from environment, cgroup and host information. A reserve leaves room for runtime overhead. Plans price declared buffers and scratch; undeclared allocations or unrelated process memory still matter. Near-cap runtime sampling helps, but does not turn incomplete operation accounting into a hard guarantee over all allocations.
+
+## Chunk storage and task geometry
+
+Zarr arrays store compressed chunks. Compute blocks need not equal storage chunks, and halo reads often revisit chunks. A shared chunk cache can reduce repeated decode and I/O. Choosing block geometry therefore affects both arithmetic amplification and storage reuse.
+
+Phase intermediates are stored images unless composed into a single phase. Their lifetimes follow reader dependencies. Pin only those needed after execution; keeping every intermediate can dominate disk use.
+
+The prefetch component accepts declared future regions and prioritizes requests by when they will be needed. Its own fetch threads and opportunistic retention separate it from computation. Greater depth can hide latency but also wastes bandwidth and memory if requests are canceled or the visit order changes. Prefetch integration and effectiveness depend on the execution and storage route; a hint alone is not evidence that reads overlap compute.

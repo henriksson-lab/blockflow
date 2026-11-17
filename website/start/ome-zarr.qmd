@@ -1,0 +1,34 @@
+---
+title: "Reading and writing OME-Zarr"
+---
+
+An OME-Zarr image can contain channels, time points and several resolution levels. Select these explicitly before attaching an image to a run. Blockflow's spatial arrays use z,y,x; metadata carries physical scale, translation and units.
+
+The following is an API sketch; `root` and `work` are caller-selected paths:
+
+```rust
+use blockflow::ome_zarr::OmeVolumePyramid;
+use blockflow::zarr_env::ZarrEnvironment;
+
+let pyramid = OmeVolumePyramid::open(root, 0, 0)?; // channel, time
+let source = pyramid.attached_level(0)?;
+let environment = ZarrEnvironment::attach(work, &[source])?;
+```
+
+Attaching a selection exposes region reads; it does not load the complete image. Choose the plan's shape and dtype from that selection rather than assuming level zero, a particular channel order or a fixed integer type.
+
+```{mermaid}
+flowchart LR
+  A[OME image group] --> B[Channel and time]
+  B --> C[Resolution level]
+  C --> D[Attached source]
+  D --> E[Block reads during execution]
+```
+
+**Compute blocks and storage chunks serve different purposes.** A block is a scheduling and dependency unit. A chunk is the storage unit that may be decoded to satisfy a read. A halo can intersect several chunks, and cache reuse can avoid repeated decoding.
+
+Outputs initially live in a work directory. Phase `p` writes its primary image as `level{p+1}`. Intermediates may be released after their last reader; pin an image with `Hints::keep_images` if the caller will inspect or publish it later.
+
+Publishing is a separate application step. Intensity outputs need correct axes, scale and translation. Label outputs use `uint64`, nearest-label pyramids and label metadata. `ome_zarr::publish_label` installs a planned label image; see the [segmentation examples](../examples/segmentation.qmd).
+
+A raw Zarr array path and an OME image-group path are not interchangeable. Each example documents which it accepts. An oblique sampled plane also needs its own plane frame: it should not be advertised as an ordinary axis-aligned global image.

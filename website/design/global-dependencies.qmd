@@ -1,0 +1,31 @@
+---
+title: "Global dependencies and barriers"
+---
+
+Some algorithms need information from the entire dataset, but not the entire image in memory. A histogram threshold is the simplest example: each block contributes bins, one reduction determines the threshold, and a later application thresholds pixels locally.
+
+```{mermaid}
+%%| label: fig-design-global-dependencies
+%%| fig-cap: "A small global reduction separates phase-wide synchronization from local pixel reads."
+flowchart TB
+  A["Block 1: histogram"] --> R["Barrier: merge histograms and select threshold"]
+  B["Block 2: histogram"] --> R
+  C["Block 3: histogram"] --> R
+  R --> X["Apply threshold to block 1"]
+  R --> Y["Apply threshold to block 2"]
+  R --> Z["Apply threshold to block 3"]
+```
+
+## Read geometry and waiting are different
+
+A global synchronization requirement should not be encoded by fetching the whole image into every block. `FragmentOp::barrier` declares the phase-wide requirement; `reduce` produces a shared byte result before block applications run. A reduction without a barrier declaration is refused.
+
+A bounded histogram can stay small as image size grows. An exact list of every sampled intensity cannot. Likewise, a global component merge can be much smaller than the image but still grow with component count. A barrier describes ordering, not a guarantee that its reduced state has bounded size.
+
+## Reduction contracts
+
+The reduction sees completed fragments and its result is exposed through `BlockView::reduced`. Use a versioned encoding and validate it on read. `SeamFold` states the ordering contract. For `Unordered` reductions, the executor checks the result under reversed traversal as well; a logically single reduction can therefore invoke the kernel twice for validation.
+
+Global image operations are a different case. `Reach::all()` honestly declares a whole-axis or whole-volume dependency. A whole-volume watershed can be correct and planned while remaining unsuitable for an image larger than available memory. Spline coefficient preparation instead solves complete lines in bounded transverse strips.
+
+Layered surfaces illustrate a useful middle ground: blocks reduce voxel evidence into column costs, a global graph solve finds the surfaces, and blocks paint labels from the solved state. The size of the global structure, rather than the word “barrier,” determines its scaling limit.

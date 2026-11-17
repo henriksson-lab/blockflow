@@ -321,6 +321,49 @@ memory accounting and benchmark commands. The older `ops::deconvolve` BlockOp
 remains a spatial separable fixed-count operation with halo `2rn` and clamped
 boundaries.
 
+### 4.11 Bead fitting and measured PSFs
+
+`ops::psf_fit` adds a bounded pixel-integrated Gaussian fitting kernel
+(`fit_gaussian`), an isolated response-maxima fitting `FragmentOp`
+(`BeadFitOp`), and small mergeable empirical/model PSF accumulators
+(`PsfAccumulator`). Build a LoG response with `BlobResponseOp`, then fit raw
+source pixels through `BeadFitOp`. Fit windows and isolation neighborhoods use
+explicit halos; each detection anchor is handled by its owning core. Diagnostic
+rows include rejected beads, while only accepted beads contribute to the PSFs.
+See [the bead calibration example](../examples/psf-fit-ome-zarr/README.md) for
+planned OME-Zarr execution, physical metadata, streamed reduction and PSF
+outputs compatible with finite-PSF deconvolution.
+
+### 4.12 Camera calibration and repeat statistics
+
+`ops::camera::{Moments, RepeatMomentsKernel}` provides stable repeated-frame
+mean/variance/count updates. The [camera example](../examples/camera-calibration/README.md)
+executes fixed-size repeat batches with `mixing::TupleOp`, retaining only three
+disk-backed statistics maps between batches. `CameraCalibrationKernel` fits
+per-pixel variance-versus-mean curves and produces gain, read noise and validity;
+`ApplyCameraKernel` preserves signed corrected intensities. All operands are
+explicit planned inputs, with ordinary `WidenOp` phases for numeric acquisitions.
+
+### 4.13 Calibrated spectral NNLS
+
+`ops::unmixing::{NnlsModel, NnlsKernel, SpectrumSummaryOp, calibrate_spectra}`
+adds small QR-based active-set nonnegative least squares and joint control
+summaries. The [unmixing example](../examples/spectral-unmixing/README.md) calibrates
+unit-sum spectra from blank/pure controls, then uses `TupleOp` for component,
+residual, KKT and validity outputs. Negative blank-subtracted observations are
+allowed; missing/saturated/nonconverged estimates are NaN with validity zero.
+
+### 4.14 Higher-order interpolation and spline coefficients
+
+`ops::transform::TransformInterpolation` adds cubic convolution, Lanczos-3 and
+cubic B-spline evaluation through the same explicit-footprint warp planner.
+`ops::spline::SplineCoefficientsOp` prepares interpolating coefficients with
+three whole-axis line solves, tiled over transverse dimensions and declaring
+line scratch. Do not feed raw samples to the B-spline evaluator. The
+[resampling example](../examples/higher-order-resampling/README.md) includes
+coefficient preparation, physical half-voxel geometry and a memory-cap guard.
+Minification still requires an explicit anti-aliasing filter.
+
 ## 5. Doing less work
 
 What the framework already skips, and what an op has to skip itself. Measured

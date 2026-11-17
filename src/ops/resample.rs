@@ -66,18 +66,12 @@
 // nearest, not truncated — a blend of 7 and 8 is 8 at `t > 0.5`, and truncation
 // would bias every interpolated volume downward by half a step.
 //
-// **Higher order is deliberately absent, and there are two different reasons.**
-// A cubic convolution (Catmull-Rom, or Keys with a parameter) is four samples
-// per axis and would fit here exactly — the reach derivation below is written
-// against a tap count and would extend to it — but *which* cubic is a parameter
-// nobody has asked for, and the choice changes the answer, so shipping one would
-// be inventing a default in a crate whose first rule is that everything is a
-// parameter. Spline interpolation of order 3 and above is a different matter: it
-// is not a wider window at all but a **global IIR prefilter** followed by a local
-// evaluation, and the prefilter's dependency is the whole axis
-// ([`AxisReach::All`]) — a planning barrier, i.e. a separate op with a separate
-// reach, not a variant of this one. Recording which of the two a missing feature
-// is worth more than the feature.
+// Higher-order intensity resizing is available through `ops::transform::WarpOp`
+// and its explicit source-footprint planner: Keys cubic convolution, Lanczos-3,
+// and cubic B-spline evaluation. This rational nearest/linear path stays
+// unchanged. Interpolating B-splines require `ops::spline` coefficient line
+// solves first: their global axis dependency is a separate planned operation,
+// not a wider local interpolation window. See `examples/higher-order-resampling`.
 //
 // Aliasing: whose job is the prefilter
 // ------------------------------------

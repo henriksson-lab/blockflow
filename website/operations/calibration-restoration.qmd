@@ -1,0 +1,73 @@
+---
+title: "Calibration, unmixing and deconvolution"
+---
+
+Calibration products are inputs to later image operations. Preserve their
+units, coordinate frame and validity masks. In particular, signed camera-corrected
+measurements cannot simply be supplied to a Poisson-only fitting model.
+
+## Available operations
+
+### `camera` {#camera}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/camera.rs).
+
+**Entry points:** `RepeatMomentsKernel`, `CameraCalibrationKernel`, `ApplyCameraKernel`.
+
+Stable repeat mean/variance/count, per-pixel photon-transfer gain/offset/read-noise estimates, and signed electron correction. Repeated acquisitions need matched exposure/temperature and stable illumination. Dark variance includes other temporal noise unless those terms are negligible.
+
+**Execution:** Bounded repeated-frame batches via `TupleOp`; small per-voxel fits. Current kernels use f64.
+
+### `unmixing` {#unmixing}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/unmixing.rs).
+
+**Entry points:** `NnlsModel`, `NnlsKernel`, `SpectrumSummaryOp`, `calibrate_spectra`.
+
+Estimate normalized spectra from blank/pure controls and solve weighted nonnegative least squares. Inspect matrix conditioning, residuals, KKT violations and validity. Signed observations are allowed, abundances remain nonnegative.
+
+**Execution:** Planned bounded control summaries and voxelwise f64 tuples. Current limits: 64 detectors and 16 components, with detectors ≥ components.
+
+### `psf_fit` {#psf_fit}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/psf_fit/mod.rs).
+
+**Entry points:** `fit_gaussian`, `BeadFitOp`, `PsfAccumulator`.
+
+Fit pixel-integrated axis-aligned Gaussian spots under a Poisson model. Reject edge, crowded, saturated or failed candidates; pool accepted aligned patches and fitted models into normalized PSFs. This is isolated-bead calibration, not crowded multi-emitter fitting.
+
+**Execution:** Resident bounded-window fit and planned candidate fitting; small mergeable PSF accumulators.
+
+### `deconvolution` {#deconvolution}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolution/mod.rs).
+
+**Entry points:** `Psf`, `solve`, `deconvolve`, `ZarrSource`, `ZarrState`.
+
+Independent Richardson–Lucy and scaled-heavy-ball reconstruction with arbitrary finite nonnegative 3D PSFs. State boundary normalization, initialization, iteration/stopping policy and missing-data treatment explicitly.
+
+**Execution:** f32 FFT-based solver with per-convolution halos and region `Source`/`StateStore`; `zarr` enables four reusable disk-backed state images. This solver does not use the general iterative executor.
+
+### `deconvolve` {#deconvolve}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/deconvolve.rs).
+
+**Entry points:** `PointSpread`, `Deconvolution`, `DeconvolveOp`.
+
+Older spatial separable fixed-count RL-style deconvolution with clamped boundaries. It remains a distinct API with different numerical/boundary conventions from `deconvolution`.
+
+**Execution:** Planned composed operation, with halo growing as `2 × radius × iterations`; resident helper also available.
+
+```{mermaid}
+flowchart LR
+  D[Dark and flat repeats] --> C[Camera maps]
+  B[Bead image] --> F[Isolated spot fits]
+  F --> P[Measured or model PSF]
+  I[Image] --> R[Finite-PSF reconstruction]
+  P --> R
+```
+
+Camera calibration and PSF fitting currently have different noise contracts; the
+arrows above do not imply a camera read-noise likelihood has already been added
+to the bead fitter. Runnable calibration and restoration examples document the
+accepted inputs and diagnostics.

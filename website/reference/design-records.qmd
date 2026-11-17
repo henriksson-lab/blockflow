@@ -1,0 +1,27 @@
+---
+title: Detailed design records
+---
+
+The [design section](../design/index.qmd) describes the current execution model.
+Repository records retain investigations, measurements and decisions that explain
+how it developed. Several preserve earlier proposals alongside later corrections;
+read their status and subsequent sections before treating an opening claim as
+current behavior.
+
+| Subject | Record |
+| --- | --- |
+| Practical map for pipeline and operation authors | [GUIDE.md](https://github.com/henriksson-lab/blockflow/blob/main/docs/GUIDE.md) |
+| Operation contracts and branching | [Writing an op](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/writing-an-op.md) |
+| Storage, monitoring and execution | [Executing a run](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/executing-a-run.md) |
+| Global synchronization and reduction | [Barriers](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/barriers.md) |
+| Within-block parallelism and its costs | [Intra-block threading](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/intra-block.md) |
+| Cache and prefetch design investigation | [Cache and prefetch](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/cache-and-prefetch.md) |
+| Distributed data placement | [Distributed locality](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/distributed-locality.md) |
+| Model and execution fidelity | [Simulator fidelity](https://github.com/henriksson-lab/blockflow/blob/main/docs/design/simulator-fidelity.md) |
+| Metadata-first task preparation | [Task preparation](https://github.com/henriksson-lab/blockflow/blob/main/docs/TASK_PREPARATION.md) |
+| Physical sampling contracts | [Point sampling](https://github.com/henriksson-lab/blockflow/blob/main/docs/physical-point-sampling.md) |
+
+For algorithms, follow the [operation topic pages](../operations/index.qmd) to
+source and example documentation. For a new operation, begin with declared reach,
+output ownership, boundary behavior and workspace, then choose an execution
+interface that can express those requirements.

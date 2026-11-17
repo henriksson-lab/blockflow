@@ -1,0 +1,34 @@
+---
+title: "Images, phases and tasks"
+---
+
+An **image** is a typed array addressed in a coordinate space. A **phase** applies a chain, fragment operation or iterative operation on a block grid. A **task** is one phase's work for one block; iterative phases also require phase-wide coordination.
+
+```{mermaid}
+%%| label: fig-design-data-model
+%%| fig-cap: "A logical image pipeline expands into phases and block-level tasks; phase outputs can include fragments as well as pixels."
+flowchart TB
+  subgraph Pipeline
+    A["Input image 0"] --> P["Phase 0: smooth and threshold"]
+    P --> B["Image 1"]
+    B --> Q["Phase 1: label components"]
+    Q --> C["Image 2 and seam fragments"]
+  end
+  P -. decomposes into .-> T["One task per output block"]
+```
+
+A phase's block grid determines output ownership. Each block has a core it owns and an input region it reads. Neighboring reads can overlap, but the owned output regions tile the image. A storage chunk is a different unit: a block can read several chunks, and neighboring blocks can reuse the same cached chunk.
+
+## Identifiers and inputs
+
+`ImageId(0)` names the initial input. Phase `p` writes image `p + 1` when it produces pixels. `ImageId::supplied(i)` names an additional attached array, such as another fluorescence channel. A typed `Phase` handle names a producing phase; it is deliberately distinct from `ImageId`.
+
+Additional sources are explicit. `Chain::source` starts a branch from a named image; `SourceInput` declares an operation's additional image operands. This keeps both dependencies and buffer costs visible.
+
+## Images are not the only output
+
+A `BlockOp` transforms image regions. A `FragmentOp` can emit or consume named byte streams, optionally alongside pixels. Fragment lifecycles control retention, and coverage declarations distinguish a deliberately empty result from missing work. Reductions can turn many fragments into a small result used by every block.
+
+The **environment** supplies reads, writes and storage allocation. For example, `ZarrEnvironment` attaches selected input arrays and stores phase outputs. It does not decide an algorithm's halo: that belongs to the operation and recorded decomposition.
+
+Implementation anchors: `assemble`, `op`, `fragment`, `geometry` and `env`.

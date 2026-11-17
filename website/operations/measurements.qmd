@@ -1,0 +1,73 @@
+---
+title: "Measurements and relationships"
+---
+
+Measurement coverage is much broader than basic region properties. The
+`Measurements` builder selects feature families, checks image/frame contracts and
+assembles the required passes. Exact, approximate and resident computations have
+different memory behavior; name that choice alongside the output column.
+
+## Available operations
+
+### `measure` {#measure}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/measure.rs).
+
+**Entry points:** `Measurements`, `ShapeSet`, `IntensitySet`, `MeasurementSourceFacts`.
+
+Per-label size, centroid, moments/principal axes, boundaries, contacts, topology and components; intensity/distribution summaries; granularity; GLCM/Haralick texture; Hu/Zernike and 3D moments; projected convex features. Relationships include overlap/assignment, centroid neighbors, boundary distances and expansion. Colocalization includes Pearson, Manders, Costes and rank-weighted variants.
+
+**Execution:** Builder-generated block/reduction routes with source dtype/extent/physical-frame facts. Some exact distributions and object-local geometry retain values/support; inspect each selected family.
+
+### `tabulate` {#tabulate}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/tabulate.rs).
+
+**Entry points:** `TabulateValuesOp`, `TabulateLabelsOp`, `append_tabulate_phases`, `RegionShape`.
+
+Aggregate keyed counts, intensity totals and region moments into mergeable tables. Fixed-point accumulation and explicit signed-column encodings avoid silently treating typed words as ordinary floating-point values.
+
+**Execution:** Planned block partials and merge phases; state scales with labels/keys.
+
+### `adjacency` {#adjacency}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/adjacency.rs).
+
+**Entry points:** `AdjacentPairsOp`, `adjacent_pairs`, `collect_pairs`.
+
+Enumerate touching label pairs with a defined forward-offset neighborhood. Merge per-block contact facts before interpreting global adjacency.
+
+**Execution:** Planned local boundary reads and sparse pair reduction; contact population can grow with label count.
+
+### `boundaries` {#boundaries}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/boundaries.rs).
+
+**Entry points:** `FindBoundariesOp`, `boundary_points`, `labelled_boundary_points`.
+
+Derive boundary masks or boundary-point records from labels using explicit connectivity and boundary mode. Boundary conventions should match the downstream distance or score definition.
+
+**Execution:** Planned bounded-neighborhood mask and resident point helpers.
+
+### `point_distance` {#point_distance}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/point_distance.rs).
+
+**Entry points:** `MaskBoundaryOp`, `PointDistanceOp`, `append_point_distance_phases`.
+
+Measure signed point-to-mask boundary distances without producing a dense distance field. Supply physical pitch, inside test and distance cap; results distinguish exact, capped and missing boundaries.
+
+**Execution:** Planned boundary fragments and bounded-radius neighboring fragment queries. A capped result is not an uncapped exact distance.
+
+## Important limits
+
+The direct Costes operation requests whole-volume sources; a pair-and-merge route
+still retains intensity pairs. Neither should be described as a constant-memory
+threshold estimator. Similarly, an exact per-object convex hull or distribution
+may need memory proportional to object support even when its image reads are
+blockwise.
+
+Keep label IDs as integer columns. Some measurement scalar outputs have explicit
+representability/tolerance contracts because large integers cannot all be stored
+exactly in f64. Physical distances additionally require compatible source-frame
+facts; spacing alone is insufficient to establish alignment.

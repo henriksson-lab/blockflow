@@ -1,0 +1,16 @@
+---
+title: "Worked examples"
+---
+
+Examples are complete applications around Blockflow. They select inputs, assemble computations, execute them and publish outputs with metadata. They also make the assumptions and remaining limits visible.
+
+| Topic | Start with |
+| --- | --- |
+| Camera and PSF calibration, unmixing, restoration | [Calibration and restoration](calibration-restoration.qmd) |
+| Classical and model-based masks and labels | [Segmentation](segmentation.qmd) |
+| Image alignment, stitching and resampling | [Registration and geometry](registration.qmd) |
+| Measurements and multi-stage image workflows | [Image analysis workflows](image-workflows.qmd) |
+
+Each topic links to the repository README containing exact commands and expected outputs. Prefer a prepared fixture when one is provided: preparation can use small resident arrays while the processing command exercises the real chunk-backed path.
+
+The examples are workspace packages. Build one with `cargo run --release -p PACKAGE -- --help`, rather than assuming a file under Rust's single-file `examples/` convention. Most inputs are OME image groups; some lower-level demonstrations take raw Zarr arrays. The example's input contract is authoritative.

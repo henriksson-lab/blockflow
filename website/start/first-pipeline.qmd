@@ -1,0 +1,54 @@
+---
+title: "Your first pipeline"
+---
+
+This program places one bright voxel in a small volume and applies a Gaussian filter. Its purpose is to expose the normal assembly and execution APIs. `ArrayEnvironment` deliberately keeps this teaching input and its images in memory; use [Zarr storage](ome-zarr.qmd) for large data.
+
+```{mermaid}
+flowchart LR
+  A[Impulse image] --> B[PlanBuilder]
+  B --> C[Gaussian phase]
+  C --> D[Eight output blocks]
+  D --> E[Smoothed image]
+```
+
+The volume is `[16,32,32]`, the block shape `[8,16,16]`, and all shapes use **z,y,x**. Gaussian sigma is one voxel and truncation three standard deviations, so each output core needs a three-voxel input margin. You specify the filter, not a second independent halo setting.
+
+```rust
+use blockflow::{assemble::PlanBuilder, env::ArrayEnvironment,
+    geometry::BlockGrid, op::Chain, ops::SmoothOp,
+    strategy::{execute_phases, Hints}, voxels::Voxels, Dtype};
+
+fn main() -> blockflow::error::Result<()> {
+    let shape = [16, 32, 32];
+    let block = [8, 16, 16];
+    let mut input = Voxels::zeros(Dtype::F64, shape)?;
+    input.view_mut::<f64>()?[[8, 16, 16]] = 1.0;
+
+    let mut builder = PlanBuilder::new(
+        shape, Dtype::F64, BlockGrid::new(shape, block)?);
+    builder.pixels(Chain::op(SmoothOp::isotropic("smooth", 1.0, 3.0)?))?;
+    let assembly = builder.finish()?;
+    let environment = ArrayEnvironment::for_decomposition(
+        input, &assembly.decomposition, block)?;
+    execute_phases("first-pipeline", &assembly.workflow,
+        &assembly.decomposition, &Hints::default(), &environment,
+        &[], &assembly.work())?;
+
+    let output = environment.output();
+    println!("centre = {}", output.view::<f64>()?[[8, 16, 16]]);
+    Ok(())
+}
+```
+
+`PlanBuilder::pixels` adds a phase, `finish` derives its decomposition, and `execute_phases` runs the resulting work. The environment uses the decomposition's output shapes and dtypes to allocate storage. The final `output()` is read only after execution finishes.
+
+To run the code in an application, put it in `src/main.rs`, add the dependency described in [installation](installation.qmd), and run:
+
+```bash
+cargo run --release
+```
+
+The complete snippet is also available as [a Rust source file](snippets/first_pipeline.rs). Try another block shape that divides the volume differently: the filter still needs the same neighboring voxels, and internal block seams must not become image boundaries.
+
+Next, replace the in-memory environment with an attached OME-Zarr selection. Keep fixture creation separate from the actual large-image processing path.

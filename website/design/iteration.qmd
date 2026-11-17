@@ -1,0 +1,32 @@
+---
+title: "Iteration and changing state"
+---
+
+Repeated local updates introduce a dependency on the previous state. Computing many updates independently within each tile requires increasingly wide halos. Exchanging state after every update keeps the per-pass footprint fixed instead.
+
+```{mermaid}
+%%| label: fig-design-iteration
+%%| fig-cap: "Each substage finishes before the next state becomes an input; the per-pass halo remains fixed."
+flowchart LR
+  A["State k"] --> B["Read each block with one-step halo"]
+  B --> C["Compute next owned cores"]
+  C --> D["Finish substage and test changes"]
+  D --> E["State k + 1"]
+  E -. next substage .-> B
+```
+
+## Image state
+
+`IterativeOp` declares running, fixed and additional source operands with per-substage reach. Every substage reads a consistent previous state and writes the next. A required `SubstageLimit` prevents an accidental infinite run. A stationary update can declare that unchanged neighborhoods remain unchanged, allowing a dirty-block set to avoid needless work.
+
+**Current limitation:** the generic executor allocates two whole-volume private image buffers for this state. Storage is constant in the number of substages, but grows with image volume. Declaring a bounded one-step halo does not by itself make this execution route out of core. Generic iterative image phases also do not currently have the distributed shared-state implementation needed to run as independent worker tasks.
+
+## Small global state
+
+`IterativeReduceOp` instead carries a small parameter vector or model. Each iteration maps blocks using that state, reduces their evidence, and updates the state once globally. Registration parameter fitting is an example. Its scaling depends on the size of the reduced evidence and model, and it uses a specialized phase assembly route rather than `PlanBuilder::iterate`.
+
+## Disk-backed deconvolution
+
+The finite-PSF RL/SHB solver has a separate `Source`/`StateStore` region interface and Zarr-backed state arrays. It performs bounded convolution passes and retains four reusable state images on disk. Its halo is tied to the finite PSF per pass, independently of iteration count.
+
+This distinction is important when choosing an example: the mathematical recurrence, dependency declaration and concrete state-storage implementation must all support the intended image size.

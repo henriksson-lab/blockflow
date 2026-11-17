@@ -1,0 +1,30 @@
+---
+title: Glossary
+---
+
+| Term | Meaning in Blockflow |
+| --- | --- |
+| **Block** | One work region in a phase's grid; its image read may extend beyond the output it owns. |
+| **Core** | The output region assigned to a block. Neighboring cores partition the output. |
+| **Reach** | An operation's declared dependency beyond its output, expressed in a named coordinate space. |
+| **Halo** | Extra region provisioned around a core to satisfy dependencies. Reach is a requirement; halo is what the plan supplies. |
+| **Read region** | The source extent fetched for a block, after applying geometry and boundary constraints. |
+| **Trustworthy region** | Output positions whose declared dependencies are satisfied by the available input. |
+| **Valid region** | The part of a block's core that is trustworthy. Valid regions must cover the intended output exactly. |
+| **Operation** | An algorithm with declared input, output, dependency and resource contracts. Some algorithms are resident helpers rather than planned operations. |
+| **Chain** | A composition of block operations evaluated within a phase. |
+| **Phase** | A planned stage with its block geometry, work definition and output identity. |
+| **Task** | One block's work in one phase, ordered by the task dependency graph. |
+| **Plan** | The binding decomposition: phase partition, block grids, read geometry and correctness-visible contracts. |
+| **Hint** | A performance or retention preference that execution can vary without changing the declared image computation. |
+| **Environment** | The storage interface used by the executor, such as arrays or Zarr-backed images. |
+| **Barrier** | A synchronization contract requiring earlier phases to finish before this phase's work begins. |
+| **Reduction** | A global combination of partial results, often producing small shared state for later block computations. Its state may still grow with the data. |
+| **Fragment** | A per-block byte output, such as encoded rows or partial measurements, with declared coverage and lifetime. |
+| **Materialisation** | Storing an intermediate image or fragment set so later tasks can read it. |
+| **Fusion** | Combining work to avoid a phase boundary or intermediate storage; changing task priority alone does not accomplish it. |
+| **Scratch** | Temporary algorithm workspace beyond its input and output buffers. |
+| **Slab** | A subdivision of a block for intra-block execution where the operation supports safe slicing. |
+
+Start with [the data model](../design/data-model.qmd) and
+[halos](../design/halos.qmd) for the geometric relationship between these terms.

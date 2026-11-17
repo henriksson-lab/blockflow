@@ -16,3 +16,8 @@ __pycache__/
 
 # Separate local SAM2 checkout; builds keep using the pinned git dependency.
 /sam2-rs/
+
+# Documentation is rendered by GitHub Actions; keep only Quarto sources.
+/website/_site/
+/website/.quarto/
+/website/site_libs/

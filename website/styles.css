@@ -1,0 +1,26 @@
+/* Inspired by the quantbio course's docked navigation and section palette. */
+.sidebar-item-section > .sidebar-item-container {
+  font-weight: 700;
+  border-left: 4px solid var(--section-color, #6c757d);
+  background: var(--section-tint, #f1f3f5);
+  padding: .25rem .4rem;
+  margin: .4rem 0 .15rem;
+  border-radius: 0 4px 4px 0;
+}
+.sidebar-menu-container > ul > li:nth-child(2) { --section-color: #2a7f8f; --section-tint: #e6f3f5; }
+.sidebar-menu-container > ul > li:nth-child(3) { --section-color: #6b4fa0; --section-tint: #efebf7; }
+.sidebar-menu-container > ul > li:nth-child(4) { --section-color: #a8324a; --section-tint: #f8e9ec; }
+.sidebar-menu-container > ul > li:nth-child(5) { --section-color: #8a6a12; --section-tint: #f6f0de; }
+.sidebar-menu-container > ul > li:nth-child(6) { --section-color: #3b5bab; --section-tint: #e9eef8; }
+.sidebar-menu-container > ul > li:nth-child(7) { --section-color: #6c757d; --section-tint: #f1f3f5; }
+.sidebar-item-section .sidebar-item-section > .sidebar-item-container {
+  border-left: 0;
+  background: transparent;
+}
+.quarto-title-block .title { color: #245d68; }
+.quarto-figure { margin-block: 1.5rem; }
+.cell-output-display { overflow-x: auto; }
+figcaption, .figure-caption { color: #53616c; }
+table { font-size: .94em; }
+.home-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; }
+.home-paths > div { border: 1px solid #dae4e7; border-top: 4px solid #2a7f8f; border-radius: 4px; padding: 1rem; }

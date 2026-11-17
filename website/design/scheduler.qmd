@@ -1,0 +1,35 @@
+---
+title: "How the scheduler works"
+---
+
+The scheduler runs tasks whose dependencies are complete. Readiness follows the recorded geometry; priority decides which ready task is considered first. A high priority cannot make unavailable input safe to read.
+
+```{mermaid}
+%%| label: fig-design-scheduler
+%%| fig-cap: "Dependency readiness and resource admission are separate requirements for ordinary block work."
+flowchart LR
+  A["Task dependencies"] --> B["Ready queue"]
+  B --> C{"Compute slot and memory available?"}
+  C -- yes --> D["Prepare, read and compute"]
+  D --> E["Commit outputs"]
+  E --> F["Release resources and unlock dependents"]
+  F --> B
+  C -- no --> G["Wait for resource release"]
+  G --> C
+```
+
+This is a conceptual lifecycle: operations that declare metadata preparation can sometimes finish before reading pixels or entering the ordinary active-work admission path.
+
+## Ordering and admission
+
+`Hints` carries performance choices such as concurrency, traversal order and schedule priority. `PhaseMajor`, the default, favors completing a phase across blocks. `BlockMajor` favors advancing blocks through available later phases. Both use the same dependency graph and both retain the recorded phase boundaries.
+
+Memory admission limits the active working set. Work is admitted as slots and budget become available rather than in mandatory fixed waves. Buffer estimates include the input/output, additional source arrays, live chain intermediates and operation costs. Near-cap measurements can refine the active charge, subject to conservative floors.
+
+When an internal image has no remaining reader, it can be released. `Hints::keep_images` retains selected intermediates for inspection. More overlapping phases can keep more images live, so an ordering that sounds more local is not automatically cheaper.
+
+## Special task shapes
+
+Barrier reductions run only after their prerequisites are complete, before their phase's block applications. Iterative image phases run with phase-wide substage coordination rather than as unrelated ready tasks. These shapes preserve dependencies that a simple local-filter task would not express.
+
+Prefetch and caches can improve latency and reuse, but they do not establish readiness. The scheduler must still see producer completion and committed outputs. Progress events expose reads, compute, waits and other runtime evidence so that a slow run can be diagnosed without changing the algorithm.

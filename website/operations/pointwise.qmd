@@ -1,0 +1,54 @@
+---
+title: "Pointwise maps and channel arithmetic"
+---
+
+These operations combine values at the same voxel. Their spatial reach is zero;
+channel count and temporary/output arrays still contribute to memory. Match image
+coordinates before combining channels. A shared array shape alone does not prove
+physical alignment.
+
+## Available operations
+
+### `voxelwise` {#voxelwise}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/voxelwise.rs).
+
+**Entry points:** `VoxelwiseMapOp`, `VoxelwiseMaskOp`, `CombineOp`, `WidenOp`, `NarrowOp`.
+
+Apply intensity maps, comparisons, gamma/log/sigmoid correction, rescaling, boolean logic, arithmetic and selection. `CarryOp` preserves values; explicit conversion ops make dtype changes visible. Integer narrowing requires the chosen rounding/range policy rather than an implicit cast.
+
+**Execution:** Planned block chains and resident kernels. Pointwise; accepted types depend on the selected map.
+
+### `mixing` {#mixing}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/mixing.rs).
+
+**Entry points:** `TupleKernel`, `TupleOp`, `LinearMap`.
+
+Combine K co-located source images into one or more voxelwise results. `LinearMap` applies a supplied channel-mixing matrix; a tuple kernel can return diagnostic side arrays as well as the primary image.
+
+**Execution:** Planned source-aware tuples, zero spatial halo. Each source and output must be accounted for.
+
+### `activity` {#activity}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/activity.rs).
+
+**Entry points:** `ActivityOp`.
+
+Summarise whether spatial regions contain mask support. These metadata fragments let a consumer decide that a task is empty before reading pixels; a missing summary must remain unknown.
+
+**Execution:** Planned fragment producer and metadata-first task preparation; summaries are not an alternative pixel image.
+
+## Composition example
+
+```{mermaid}
+flowchart LR
+  A[Detector A] --> M[Linear channel map]
+  B[Detector B] --> M
+  M --> T[Threshold]
+  T --> O[Mask]
+```
+
+This shape needs no neighborhood halo. A following morphology pass changes that:
+its input window must include the neighboring **corrected** values, so the chain's
+required input region grows even though the correction itself is pointwise.

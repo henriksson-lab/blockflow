@@ -5,10 +5,12 @@
 members = [
     ".",
     "crates/blockflow-progress",
+    "crates/blockflow-example-support",
     "crates/blockflow-label-edit",
     "crates/blockflow-embedding",
     "crates/ngff-object-table",
     "crates/ngff-label-map",
+    "crates/spatial-mesh-asset",
     "crates/yolo3d",
     "crates/atlas-regions",
     "examples/cellprofiler-human",
@@ -37,6 +39,10 @@ members = [
     "examples/atlas-registration",
     "examples/physical-plane-sampling",
     "examples/deconvolution-ome-zarr",
+    "examples/psf-fit-ome-zarr",
+    "examples/camera-calibration",
+    "examples/spectral-unmixing",
+    "examples/higher-order-resampling",
     "examples/cell-density",
     "examples/vessel-graph",
 ]

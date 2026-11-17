@@ -1,0 +1,26 @@
+---
+title: "Registration and geometry"
+---
+
+Registration estimates a coordinate map; resampling evaluates an image through a map. Keep these steps separate so transforms can be composed and inspected before creating another image.
+
+| Example | Workflow |
+| --- | --- |
+| [Atlas registration](https://github.com/henriksson-lab/blockflow/tree/main/examples/atlas-registration) | Fit affine/B-spline transforms between fixed and moving OME-Zarr volumes; export transforms and optionally warp images |
+| [Tile stitching](https://github.com/henriksson-lab/blockflow/tree/main/examples/tile-stitching) | Estimate neighboring tile shifts, solve placement, track slice drift and fuse into a multiscale image |
+| [Higher-order resampling](https://github.com/henriksson-lab/blockflow/tree/main/examples/higher-order-resampling) | Compare linear, Keys cubic, Lanczos-3 and prefiltered cubic B-spline interpolation |
+| [Physical plane sampling](https://github.com/henriksson-lab/blockflow/tree/main/examples/physical-plane-sampling) | Sample an oriented physical plane from intensity and support arrays using explicit source footprints |
+
+```{mermaid}
+flowchart LR
+  F[Fixed frame] --> T[Estimate coordinate map]
+  M[Moving frame] --> T
+  T --> W[Pull samples from moving image]
+  W --> O[Image on fixed lattice]
+```
+
+The atlas-registration convention maps **fixed coordinates to moving coordinates**, as required for pull resampling. A familiar filename such as “sample to atlas” is not enough to establish direction: inspect the explicit source and target frames.
+
+Use nearest interpolation for categorical labels. Higher-order intensity interpolation can overshoot and requires a defined boundary policy. Cubic B-spline interpolation needs coefficient preparation; simply applying the spline basis to raw samples gives a different filter. Minification needs an explicit anti-aliasing policy.
+
+For plane sampling, voxel coordinates refer to centers and physical distances share the configured unit. Invalid or out-of-domain samples become NaN. The example keeps intensity and support sampling separate; choosing support thresholds, depth averaging or acceptance criteria belongs to the larger workflow.

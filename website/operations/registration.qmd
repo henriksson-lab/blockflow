@@ -1,0 +1,47 @@
+---
+title: "Registration and alignment"
+---
+
+An estimated transformation is small; the evidence used to estimate it may
+come from a very large image. Separate parameter fitting, transformation storage
+and image resampling. Registration metric interpolation is not automatically the
+same interpolation selected for the final output image.
+
+## Available operations
+
+### `align` {#align}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/align.rs).
+
+**Entry points:** `VolumeFitParams`, `FittedTransform`, `run_with_diagnostics`, `fit_stochastic`.
+
+Fit translation, affine and B-spline deformation models with explicit physical frames, metrics, sampling and multiresolution schedules. Stochastic fitting exposes optimizer gains, scales, initialisation and relative stopping. Inspect convergence and sample diagnostics.
+
+**Execution:** Block-reduced fitting plus resident and pyramid helpers. Zarr pyramid access requires `zarr`; reduced parameters do not imply every helper is out-of-core.
+
+### `stack_align` {#stack_align}
+
+[Source](https://github.com/henriksson-lab/blockflow/blob/main/src/ops/stack_align.rs).
+
+**Entry points:** `SliceShiftParams`, `estimate_slice_shifts`, `SliceShiftOp`.
+
+Estimate pairwise in-plane slice shifts, accumulate and optionally detrend the path, then resample slices using that path. This targets stack drift, not arbitrary 3D deformation.
+
+**Execution:** Resident shift estimation with planned shift application. Estimate on representative/downsampled data when a full plane is too large.
+
+## Practical sequence
+
+```{mermaid}
+flowchart LR
+  A[Fixed image pyramid] --> E[Fit transformation]
+  B[Moving image pyramid] --> E
+  E --> Q[Inspect diagnostics and overlap]
+  Q --> W[Warp original image once]
+```
+
+Use physical units consistently across pyramid levels. A transformation fitted in
+voxel coordinates of a coarse image must be converted before applying it to the
+native grid. Existing tile-stitching examples show overlap alignment and image
+assembly; they are workflow compositions rather than a separate `ops::stitch`
+module. Heterogeneous stains can require a different metric from same-channel
+cycle drift, even though the final warp machinery is shared.

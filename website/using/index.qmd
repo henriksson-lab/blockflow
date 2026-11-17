@@ -1,0 +1,17 @@
+---
+title: "Using Blockflow"
+---
+
+A practical run has four parts: select inputs, assemble a plan, execute it within resource limits, and publish the result with the right metadata. Keeping these steps visible makes small experiments easier to turn into large-image tools.
+
+| Task | Read |
+| --- | --- |
+| Choose phases and compose operations | [Assembling pipelines](pipelines.qmd) |
+| Read channels or earlier results | [Multiple inputs](multiple-inputs.qmd) |
+| Control memory and redundant work | [Blocks and memory](blocks-memory.qmd) |
+| Observe execution and retain diagnostics | [Running and monitoring](running-monitoring.qmd) |
+| Diagnose common mistakes | [Troubleshooting](troubleshooting.qmd) |
+
+Use a prepared synthetic fixture first, then a representative real crop, then the full image. A test on several block grids is particularly valuable: it exposes missing halos, duplicated ownership and assumptions that only hold when an object fits inside a block.
+
+Keep application choices—paths, thresholds, acquisition interpretation and reports—in the example or application. Reuse operations for the numerical computation and dependency declarations. Add a new operation only when a complete workflow reveals a reusable need.

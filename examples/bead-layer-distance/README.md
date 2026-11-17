@@ -145,3 +145,73 @@ candidates held by the selection step (about 30 B each).
   mucus top are kept and measured (they may be in suspension).
 - The 2D height maps in the bead step and the coarse graph grow with the
   image's area; in practice they fit to well beyond 10k × 10k.
+
+## Compare datasets as violin plots
+
+After processing the images, summarize every dataset beneath a root directory:
+
+```sh
+cargo run --release -p blockflow-bead-layer-distance --bin bead-distance-violins -- \
+  --root /husky/otherdataset/teresa/bjorn \
+  --out /path/to/bjorn_distance_violins.svg
+```
+
+This reads measurements only; it does not load image pixels or run segmentation.
+It recursively finds `tables/bjorn-beads` in images or derived overlays, with
+`bjorn-report/beads.csv` or `beads.csv` as a fallback for report-only folders.
+When a dataset contains both, the table wins and is counted once. Traversal
+stops at dataset roots and ignores hidden directories and directory symlinks.
+Unprocessed `.zarr` datasets are reported and skipped; invalid processed data
+or a missing requested measurement produces an error.
+
+The default is `--distance surface`: signed closest distance to the fitted
+surface. `--distance vertical`, `euclidean`, or `epithelium` selects another
+measurement. The experimental stained `epithelium` measurement must exist in
+all included datasets. Only retained beads (`deleted = 0` in the native table,
+`kept = 1` in CSV) with finite, exact distances are plotted; capped and missing
+estimates are excluded. These are the stored pipeline decisions; external
+viewer review sidecars are not applied. Negative distances are retained.
+
+One horizontal violin per dataset appears on a shared distance axis. White dots
+mark medians and black bars show the interquartile range. Counts are printed
+next to the dataset labels. Violin peaks have equal widths, so width compares
+within-dataset density shape rather than sample size. Gaussian kernel density
+estimation uses one pooled Silverman bandwidth for all datasets; override with
+`--bandwidth-um 10`. Densities are clipped to each sample's observed range, and
+singleton/constant groups show their median marker without an invented spread.
+An empty dataset remains labelled `n=0`. No plot is produced if all are empty.
+
+The SVG is a vector figure suitable for export. A CSV with the same stem lists
+all sample counts, excluded rows, min/max, quartiles, median, mean, measurement
+column and source path. Dataset labels use paths relative to the root to avoid
+collisions. `--title` customizes the figure heading.
+
+Use `--require-matching-provenance` for a controlled comparison. Every dataset
+must then contain `bjorn-report/job-provenance.json` with the same workflow
+executable SHA-256, parameters and resource settings. Missing or different
+provenance aborts plotting, so old undocumented runs cannot silently join a
+uniform rerun. The same ROZT adapter can be run without the server to create
+these reports; ROZT is a launcher for the example, not a separate analysis.
+
+To reprocess every dataset consistently before plotting, use the batch wrapper:
+
+```sh
+cargo build --release -p blockflow-bead-layer-distance --bins
+cargo build --release --manifest-path ../imaging_bjorn/crates/rozt-bead-job/Cargo.toml
+examples/bead-layer-distance/run-comparison.sh \
+  /husky/otherdataset/teresa/bjorn /path/to/new-comparison
+```
+
+It uses the same adapter and default parameters as ROZT, without requiring the
+server. It freezes a copy of the workflow executable and runs sequentially.
+Per-image results are published into each original dataset: existing `bjorn-*`
+labels, paired tables and `bjorn-report/` are replaced, while raw pixels remain
+unchanged. Only the combined `distance_violins.svg`, `.csv` and run records go
+into `new-comparison`; no dataset copies are created there. Provenance checking
+is enabled for the plot. The plot directory must not already exist and must be
+outside the image root. Logs, progress and manifests are retained
+under `.run/`. Requires Bash, GNU find/sort/realpath and jq. `BEAD_WORKERS` (default
+8), `BEAD_MEMORY_BYTES` (default 34359738368), `BEAD_ADAPTER` and `BEAD_WORKFLOW`
+can override resources or executable locations. Input `.zarr` directories must
+be images with the workflow's expected channels; an invalid dataset stops the
+batch and prints the workflow error.
