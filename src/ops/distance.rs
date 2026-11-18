@@ -185,6 +185,10 @@ use crate::reach::{AxisReach, Reach};
 use crate::voxels::Voxels;
 use crate::Dtype;
 
+/// Conservative physical growth of protection masks, with explicit distance-bound metadata.
+#[path = "distance_protection.rs"]
+pub mod protection;
+
 // ----------------------------------------------------------- the parameters --
 
 /// What a foreground voxel's distance is when the volume has **no** background.
