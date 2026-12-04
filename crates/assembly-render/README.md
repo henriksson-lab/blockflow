@@ -1,6 +1,6 @@
 # assembly-render
 
-`assembly-render render MANIFEST.json --pitch UM --out X.ome.zarr [--region x0,y0,z0,x1,y1,z1] [--labels] [--source-channel] [--blend mean|feather] [--threads N] ...`
+`assembly-render render MANIFEST.json --pitch UM --out X.ome.zarr [--region x0,y0,z0,x1,y1,z1] [--labels] [--source-channel] [--blend mean|feather] [--intensity FILE] [--threads N] ...`
 
 Renders an assembly of pieces into one sharded multiscale OME-Zarr 0.5. Each piece is a source OME-Zarr pyramid with a
 rigid pose, disk stacking and a vertical-only flattening map, all described by an `assembly_render_manifest_v1`
@@ -19,10 +19,29 @@ For an output voxel centre (X, Y, Z) in µm:
    scale/translation. The level is the coarsest with voxel ≤ 1.05 × pitch, or `--source-level`.
 
 A piece contributes only:
-- inside its clip box (tissue bbox ± 1 mm, as `organ_mosaic.py`);
-- within its disk's rows, with height h ≤ T;
+- inside its clip box (tissue bbox ± 1 mm, as `organ_mosaic.py`; z half-open on voxel centres);
+- within its disk's gate, Z in [z_base, z_base + T] (also limited by the clip z);
 - inside its source array;
 - and only where the sample is non-zero in some channel.
+
+## Disk stacking
+
+The manifest decides where each disk sits in z (`gate.z_base_um`, `clip_um.z`). With `canvas.stacking = contiguous`
+(the imaging exporter's default since manifest v2) disk d fills Z in [base_d, base_d + T_d) with base_d = sum of T
+below, so consecutive disks abut: no empty row and no row rendered by both, at any pitch (tested at 7, 10, 13, 80 µm
+on a synthetic assembly, `tests/stacking_intensity.rs`). `canvas.disk_z_um` gives the exact ranges; the output's
+`whole_organ.disk_rows` are computed from it at the render pitch. Older `grid80` manifests (organ_mosaic.py review-layer
+frame) leave a 42–119 µm empty layer above each disk; `canvas.z_shift_from_review_frame` maps that frame to the new one.
+
+## Intensity correction
+
+`--intensity FILE` (`assembly_intensity_v1`, written by the imaging repository's `disk_fit/intensity_fit.py`) corrects
+every sample of a piece, per channel, before fusion: `out = offset + gain (raw − offset)`, clamped to [0, 65535]; a raw
+0 (channel not acquired there) stays 0.
+Piece ids and channel labels must match the manifest (unknown ids or labels are an error; pieces the file does not list
+stay unchanged). The coverage test (all channels 0 = unacquired) uses the raw sample; `source_piece` and the labels are
+untouched. The applied table, the file's sha256 and its provenance go into `assembly_render.intensity` in the attrs, and
+the sha256 into the resume parameters.
 
 ## Algorithm
 

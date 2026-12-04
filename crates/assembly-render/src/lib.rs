@@ -4,6 +4,7 @@
 //! sharded multiscale OME-Zarr 0.5, output-block driven and fully parallel.
 //! Standalone: not a blockflow op/pipeline. See `render` for the algorithm.
 
+pub mod intensity;
 pub mod manifest;
 pub mod render;
 pub mod source;

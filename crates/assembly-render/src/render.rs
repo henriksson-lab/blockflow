@@ -36,6 +36,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 use serde_json::{json, Value};
 
+use crate::intensity::Intensity;
 use crate::manifest::Manifest;
 use crate::source::{gather, ChunkCache, Gathered};
 use crate::zarr::{err, write_group, Dtype, Layout, Result, ZArray};
@@ -65,6 +66,8 @@ pub struct Config {
     pub source_level: Option<usize>,
     pub cache_bytes: u64,
     pub min_level_dim: usize,
+    /// per-piece, per-channel intensity correction applied to every sample before fusion
+    pub intensity: Option<std::sync::Arc<Intensity>>,
 }
 
 pub struct Stats {
@@ -279,7 +282,8 @@ impl<'a> Renderer<'a> {
         json!({"manifest": self.man.path, "manifest_sha256": self.man.sha256, "pitch_um": self.cfg.pitch,
                "shapes_xyz": self.shapes, "shard_zyx": self.cfg.shard_zyx, "inner_zyx": self.cfg.inner_zyx, "sharded": self.cfg.sharded,
                "blend": format!("{:?}", self.cfg.blend), "labels": self.cfg.labels, "source_channel": self.cfg.source_channel,
-               "source_level": self.src_level, "region_um": self.cfg.region_um, "zstd_level": self.cfg.zstd_level})
+               "source_level": self.src_level, "region_um": self.cfg.region_um, "zstd_level": self.cfg.zstd_level,
+               "intensity": self.cfg.intensity.as_ref().map(|i| json!({"file": i.path, "sha256": i.sha256}))})
     }
 
     fn level_dir(&self, l: usize) -> PathBuf {
@@ -336,26 +340,43 @@ impl<'a> Renderer<'a> {
         }
         let p = self.cfg.pitch;
         let wo = &self.man.json["canvas"];
-        let rows: serde_json::Map<String, Value> = wo["disk_rows_80um"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(d, r)| {
-                let f = wo["ref_pitch_um"].as_f64().unwrap() / p;
-                (d.clone(), json!([(r[0].as_f64().unwrap() * f).round() as i64, (r[1].as_f64().unwrap() * f).round() as i64]))
-            })
-            .collect();
+        // disk rows at this pitch: from the exact disk z ranges when the manifest has them (voxel centres in
+        // [lo, hi)), else scaled from the 80 um rows
+        let rows: serde_json::Map<String, Value> = if let Some(dz) = wo["disk_z_um"].as_object() {
+            dz.iter()
+                .map(|(d, r)| {
+                    let row = |v: f64| ((v - self.man.origin_um[2]) / p - 1e-6).ceil().max(0.0) as i64;
+                    (d.clone(), json!([row(r[0].as_f64().unwrap()), row(r[1].as_f64().unwrap())]))
+                })
+                .collect()
+        } else {
+            wo["disk_rows_80um"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(d, r)| {
+                    let f = wo["ref_pitch_um"].as_f64().unwrap() / p;
+                    (d.clone(), json!([(r[0].as_f64().unwrap() * f).round() as i64, (r[1].as_f64().unwrap() * f).round() as i64]))
+                })
+                .collect()
+        };
         let mut attrs = json!({
             "ome": {"version": "0.5", "multiscales": [{"name": self.cfg.name, "axes": Self::axes(), "datasets": self.datasets()}],
                     "omero": {"channels": chans, "rdefs": {"model": "greyscale"}}},
             "whole_organ": {"assembly": self.man.json["provenance"]["assembly"], "pitch_um": p,
                             "origin_mm": [self.man.origin_um[0] / 1000.0, self.man.origin_um[1] / 1000.0],
-                            "disk_rows": rows, "note": "disk_rows in rows of this volume's level 0 (pitch_um)"},
+                            "disk_rows": rows, "note": "disk_rows in rows of this volume's level 0 (pitch_um)",
+                            "stacking": wo.get("stacking").cloned().unwrap_or(json!("grid80")),
+                            "disk_z_um": wo.get("disk_z_um").cloned().unwrap_or(Value::Null),
+                            "z_shift_from_review_frame": wo.get("z_shift_from_review_frame").cloned().unwrap_or(Value::Null)},
             "assembly_render": {"params": self.params_json(), "provenance": self.man.json["provenance"],
                                 "pieces": self.man.pieces.iter().map(|p| json!({"id": p.id, "label": p.label, "source": p.source_path})).collect::<Vec<_>>(),
                                 "fusion": match self.cfg.blend { Blend::Mean => "mean of covering pieces (all-zero samples excluded)",
                                     Blend::Feather => "weighted mean, weight 1 + distance (output voxels) to the piece's clip/source box in XY" },
                                 "pyramid": "2x2x2 mean (image channels), mode (piece-index channel and labels); level shape ceil(n/2)",
+                                "intensity": match &self.cfg.intensity {
+                                    Some(i) => i.attrs(&self.man.pieces.iter().map(|p| p.id.clone()).collect::<Vec<_>>(), &self.man.channels),
+                                    None => Value::Null },
                                 "extra": extra},
         });
         if self.cfg.source_channel || self.cfg.labels {
@@ -674,6 +695,7 @@ impl<'a> Renderer<'a> {
             self.stats.gather_ns.fetch_add(tg.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let feather = self.cfg.blend == Blend::Feather;
             let label = pc.label;
+            let corr = self.cfg.intensity.as_deref().filter(|i| !i.is_identity(pi));
             let weight = |x: f64, y: f64, pp: [f64; 3]| -> f32 {
                 if feather {
                     let dc = (x - pc.clip[0][0]).min(pc.clip[0][1] - x).min(y - pc.clip[1][0]).min(pc.clip[1][1] - y) / p;
@@ -707,6 +729,9 @@ impl<'a> Renderer<'a> {
                                 Sample::Outside => {}
                                 Sample::Miss => miss.push([gx, gy, gz]),
                                 Sample::Value => {
+                                    if let Some(ic) = corr {
+                                        ic.apply(pi, &mut vals[..nimg]);
+                                    }
                                     let w = weight(x, y, pp);
                                     let vi = (gy - lo[1]) * v[0] + (gx - lo[0]);
                                     accumulate(&mut acc[vi * stride..(vi + 1) * stride], &vals[..nimg], w, &mut best[vi], &mut lab[vi], label);
@@ -744,6 +769,9 @@ impl<'a> Renderer<'a> {
                 let mut vals = [0f32; 8];
                 for ([gx, gy, gz], pp, idx) in idxs {
                     if let Sample::Value = sample(&g2, idx, ns, nimg, &mut vals) {
+                        if let Some(ic) = corr {
+                            ic.apply(pi, &mut vals[..nimg]);
+                        }
                         let (x, y) = (o[0] + gx as f64 * p, o[1] + gy as f64 * p);
                         let w = weight(x, y, pp);
                         let vi = ((gz - lo[2]) * v[1] + (gy - lo[1])) * v[0] + (gx - lo[0]);

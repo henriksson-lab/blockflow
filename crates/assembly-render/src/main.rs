@@ -15,6 +15,8 @@
 //!   --threads N                  rayon threads (default 24)
 //!   --cache-gb G                 source chunk cache (default 16)
 //!   --work DIR                   journal / progress / stats directory
+//!   --intensity FILE             per-piece, per-channel intensity correction (assembly_intensity_v1),
+//!                                applied to every source sample before fusion
 //! Writes `<parent>/.tmp_<name>` and renames it to `<name>` when complete;
 //! rerun with the same arguments to resume a killed run.
 
@@ -23,13 +25,14 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use assembly_render::intensity::Intensity;
 use assembly_render::manifest::Manifest;
 use assembly_render::render::{Blend, Config, Renderer};
 use assembly_render::zarr::{read_json, write_atomic, Error, Result};
 use serde_json::json;
 
 fn usage() -> ! {
-    eprintln!("usage: assembly-render render MANIFEST --pitch UM --out X.ome.zarr [--region x0,y0,z0,x1,y1,z1] [--labels] [--source-channel] [--blend mean|feather] [--shard Z,Y,X] [--chunk Z,Y,X] [--no-shard] [--zstd N] [--levels N] [--source-level L] [--threads N] [--cache-gb G] [--work DIR]");
+    eprintln!("usage: assembly-render render MANIFEST --pitch UM --out X.ome.zarr [--region x0,y0,z0,x1,y1,z1] [--labels] [--source-channel] [--blend mean|feather] [--shard Z,Y,X] [--chunk Z,Y,X] [--no-shard] [--zstd N] [--levels N] [--source-level L] [--threads N] [--cache-gb G] [--work DIR] [--intensity FILE]");
     std::process::exit(2)
 }
 
@@ -65,6 +68,7 @@ fn run() -> Result<()> {
     let (mut threads, mut cache_gb) = (24usize, 16.0f64);
     let mut work = None;
     let mut dry = false;
+    let mut intensity_path: Option<PathBuf> = None;
     let mut i = 2;
     while i < a.len() {
         let next = |i: &mut usize| -> String {
@@ -98,6 +102,7 @@ fn run() -> Result<()> {
             "--threads" => threads = next(&mut i).parse().expect("threads"),
             "--cache-gb" => cache_gb = next(&mut i).parse().expect("cache"),
             "--work" => work = Some(PathBuf::from(next(&mut i))),
+            "--intensity" => intensity_path = Some(PathBuf::from(next(&mut i))),
             _ => usage(),
         }
         i += 1;
@@ -114,6 +119,14 @@ fn run() -> Result<()> {
     let t_load = Instant::now();
     let man = Manifest::load(&man_path)?;
     eprintln!("manifest: {} pieces, loaded in {:.1}s", man.pieces.len(), t_load.elapsed().as_secs_f64());
+    let intensity = match &intensity_path {
+        Some(ip) => {
+            let it = Intensity::load(ip, &man)?;
+            eprintln!("intensity: {} ({} pieces corrected, {} identity)", ip.display(), man.pieces.len() - it.identity_pieces.len(), it.identity_pieces.len());
+            Some(Arc::new(it))
+        }
+        None => None,
+    };
     let cfg = Config {
         pitch,
         dir: tmp.clone(),
@@ -131,6 +144,7 @@ fn run() -> Result<()> {
         source_level,
         cache_bytes: (cache_gb * 1e9) as u64,
         min_level_dim: 128,
+        intensity,
     };
     let r = Renderer::new(&man, cfg)?;
     if dry {
