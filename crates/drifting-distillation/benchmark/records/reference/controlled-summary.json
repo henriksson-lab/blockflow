@@ -1,0 +1,85 @@
+{
+  "eager": {
+    "threads": 1,
+    "steps": 200,
+    "warmup": 20,
+    "median_ms": 21.957844030112028,
+    "p10_ms": 16.468161996454,
+    "p90_ms": 26.507105375640094,
+    "mean_ms": 21.772529292179065,
+    "windows": [
+      {
+        "start_step": 21,
+        "end_step": 60,
+        "median_ms": 21.382020553573966
+      },
+      {
+        "start_step": 61,
+        "end_step": 100,
+        "median_ms": 21.56061551067978
+      },
+      {
+        "start_step": 101,
+        "end_step": 140,
+        "median_ms": 25.037551997229457
+      },
+      {
+        "start_step": 141,
+        "end_step": 180,
+        "median_ms": 21.218835026957095
+      },
+      {
+        "start_step": 181,
+        "end_step": 200,
+        "median_ms": 19.0553868887946
+      }
+    ],
+    "memory": {
+      "cpu_peak_rss_kib": 1900144,
+      "cuda_peak_allocated_bytes": 192004096,
+      "cuda_peak_reserved_bytes": 247463936
+    }
+  },
+  "compiled": {
+    "threads": 1,
+    "steps": 200,
+    "warmup": 20,
+    "median_ms": 19.763804972171783,
+    "p10_ms": 16.89549928996712,
+    "p90_ms": 21.72802626155317,
+    "mean_ms": 19.556036745456773,
+    "windows": [
+      {
+        "start_step": 21,
+        "end_step": 60,
+        "median_ms": 18.407315015792847
+      },
+      {
+        "start_step": 61,
+        "end_step": 100,
+        "median_ms": 19.405425526201725
+      },
+      {
+        "start_step": 101,
+        "end_step": 140,
+        "median_ms": 20.04600304644555
+      },
+      {
+        "start_step": 141,
+        "end_step": 180,
+        "median_ms": 20.288181956857443
+      },
+      {
+        "start_step": 181,
+        "end_step": 200,
+        "median_ms": 19.8660169262439
+      }
+    ],
+    "memory": {
+      "cpu_peak_rss_kib": 1780816,
+      "cuda_peak_allocated_bytes": 146492416,
+      "cuda_peak_reserved_bytes": 245366784
+    }
+  },
+  "interpretation": "Thread-count reduction alone did not reproduce the earlier ~11 ms compiled class-one run. These controlled runs reduce the original variability but do not establish its cause; no hardware clock controls were changed."
+}

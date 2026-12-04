@@ -1,0 +1,9 @@
+{
+  "evaluation_feature_mode": "cls",
+  "coverage": {
+    "0": 0.0,
+    "1": 0.0
+  },
+  "knn_accuracy_percent": 100.0,
+  "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+}

@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "purpose": "Rust/LibTorch image distillation port with pinned provenance, numerical oracles, reproducible baselines and explicit Blockflow 2D OME-Zarr input adapters.",
+  "repository": "https://github.com/GeorgeCazenavette/drifting-distillation",
+  "commit": "9615f037562c2ea57cf163381d7103bd01a778a2",
+  "commit_date": "2026-11-13T12:11:15-05:00",
+  "checked_on": "2026-11-17",
+  "license": "MIT, with third-party exceptions identified in upstream README",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "071e4eb70a7bb6adbd3853f84e1fb825f6c0b11c77968744c71e291b73ceafad",
+      "git_blob": "c8b70fca8c03b1c6f80b03df93d69ca516e0b0ec"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "f7ebcc1505457c7e017204461421f38424b10cf5a5914498132ceee462623a7d",
+      "git_blob": "b3e5134af7073cae2b5ec7811a4ad4c5bef82bbe"
+    },
+    {
+      "path": "src/distillation/drifting.py",
+      "sha256": "c6f52139ba15a913f01a77ddbaca1ec35b45819cf4ed344f1bdd4765f082c5fc",
+      "git_blob": "0cd32a81232ab27833881e6da72859893d473e48"
+    },
+    {
+      "path": "src/distillation/optimize_image.py",
+      "sha256": "781bed29a2d031c4850d385e193d6885657a38c50abbc9caf50f50407d9fafaf",
+      "git_blob": "2c4de534b35843b79a75491f568c291f5606904e"
+    },
+    {
+      "path": "src/distillation/rded_init.py",
+      "sha256": "83fd1fac43785376a8e72282f35d622132c01fd1767b0c3170ee935d1e9942a0",
+      "git_blob": "3b55817af726a2dda84b9f3b5a916dd16b29b8ac"
+    },
+    {
+      "path": "src/pyramid/image_pyramid.py",
+      "sha256": "7b1acb7d54134119b0b383022cecba380d0ac9068a2098e7471ec7a90354f714",
+      "git_blob": "6739f676f3bced290af3dabbdee973f544a468e2"
+    },
+    {
+      "path": "src/pyramid/matmul_upsample.py",
+      "sha256": "32afba910c5d823f43fa52e3a4f56a642908642dbf875f3d057d395815c81324",
+      "git_blob": "b811998f192c8c8fcdae286e88440025e8823616"
+    },
+    {
+      "path": "src/pyramid/pixel_parameterization.py",
+      "sha256": "eec18bce7a4a45bae3e45abe5ad94e6fa39de8db6bffb923fbc1de882bf4c1c9",
+      "git_blob": "d3dcfdc8e53d7cf7748f77eb81395fd358f67982"
+    },
+    {
+      "path": "src/augmentation/__init__.py",
+      "sha256": "582db5d4e58847ff792d43b412936d88fb8f319a62a24ee6c2c9fb99742c3b3c",
+      "git_blob": "defdafc93e220ece64fb1ac37e53e897350858f3"
+    },
+    {
+      "path": "src/augmentation/ops.py",
+      "sha256": "61f00969f80c3f673ef9fb3f74d6bdf05d7a0eae3ccfa22db41741e81b33ea85",
+      "git_blob": "22740d31c94c32ccabc699c7471148eae0fac6e2"
+    },
+    {
+      "path": "src/datasets/__init__.py",
+      "sha256": "e316c7f3ce597f6b612c621055e7fd7b7a362e9cf9c3e9f488f40bccbceff749",
+      "git_blob": "e078b743e6f844ea9ba200c07cfdd3c6ccce6d94"
+    },
+    {
+      "path": "src/args/image_args.py",
+      "sha256": "fa7c0aca99b219744412a209b1b0f221439494dc8639c058f933c046b8e5fd44",
+      "git_blob": "d200ead7f20c21f117a8baf43c0d3cfcef069ed6"
+    },
+    {
+      "path": "src/extractors/__init__.py",
+      "sha256": "dcb324e0c71200f0ccae871d754ffc479defa30d08429855450f5422aab0e4e9",
+      "git_blob": "ef9028a666e534b1cb37850883d76cb5c919a092"
+    },
+    {
+      "path": "src/extractors/image/_utils.py",
+      "sha256": "3c07e3732a2d60def08ed88a4bf86ee41fa5983d7f5b11d2693fff5fc6b5382c",
+      "git_blob": "4ac59775f8da3c29da08c407a738ce0a30aa80b6"
+    },
+    {
+      "path": "src/extractors/image/resnet_extractor.py",
+      "sha256": "a25943431121a9cfeba4d7f1449cb181aed9d2bfa1989d1af0ce3881f1eb9b1e",
+      "git_blob": "6123bdeb89e9e703fdd97649f7c293072839765a"
+    },
+    {
+      "path": "src/extractors/image/dinov3_extractor.py",
+      "sha256": "182222229d6d6b9d5197248e82319df90153a687a36a36fee2d6bdc244a6f9fc",
+      "git_blob": "14921a3b07dbfe5c4b556fa7d4cea42f64cda25b"
+    },
+    {
+      "path": "src/evaluation/coverage.py",
+      "sha256": "400505a473de19fd352b1ef97b24d2a542994174b7f3d3a302093879ff9d2f8c",
+      "git_blob": "fee09bbcbe9ef37e3cce8afd4e2f612c1018b998"
+    },
+    {
+      "path": "src/evaluation/knn.py",
+      "sha256": "d71d25f270f6d9bba087bebb147758c02c377c3dcc08164b8730c8cdd8f3dd7a",
+      "git_blob": "6940023a8e5daf3d9b0a8a3bd474831e47beb9f8"
+    },
+    {
+      "path": "src/extractors/image/__init__.py",
+      "sha256": "77d39e6c646312092ef5b29ab36c64bde6b6a246724352cc6380a35d2a3998a2",
+      "git_blob": "cb0d319a7dd3985ef4950ec537289c20059a3202",
+      "role": "reference/import registry; not a claim that every imported backend is translated"
+    },
+    {
+      "path": "src/evaluation/__init__.py",
+      "sha256": "614055ec863f2e8d75e8a59df01886319b5c22d24f31d93d30489c0f40c77f0a",
+      "git_blob": "7ca47d4eb178d6825093248c01d8e7f5a29c7d9e",
+      "role": "reference/import registry; not a claim that every imported backend is translated"
+    }
+  ],
+  "runtime": {
+    "rust_tensor_crate": "tch =0.23.0",
+    "torch": "2.10.0",
+    "torchvision_export_reference": "0.25.0"
+  },
+  "translation_map": {
+    "src/drifting.rs": [
+      "src/distillation/drifting.py"
+    ],
+    "src/native.cpp": [
+      "src/pyramid/matmul_upsample.py"
+    ],
+    "src/pyramid.rs": [
+      "src/pyramid/image_pyramid.py"
+    ],
+    "src/pixels.rs": [
+      "src/pyramid/pixel_parameterization.py"
+    ],
+    "src/augmentation.rs": [
+      "src/augmentation/__init__.py",
+      "src/augmentation/ops.py"
+    ],
+    "src/dataset.rs": [
+      "src/datasets/__init__.py",
+      "src/distillation/optimize_image.py"
+    ],
+    "src/extractors.rs": [
+      "src/extractors/image/resnet_extractor.py",
+      "src/extractors/image/_utils.py"
+    ],
+    "src/evaluation.rs": [
+      "src/evaluation/coverage.py",
+      "src/evaluation/knn.py"
+    ],
+    "src/train.rs": [
+      "src/distillation/optimize_image.py",
+      "src/args/image_args.py"
+    ],
+    "tools/export_encoder.py": [
+      "src/extractors/__init__.py",
+      "src/extractors/image/dinov3_extractor.py",
+      "src/extractors/image/resnet_extractor.py"
+    ],
+    "src/initialization.rs": [
+      "src/distillation/rded_init.py"
+    ]
+  },
+  "scope_notes": [
+    "Checkpoint serialization, artifact manifests and ImageFolder CLI integration are new Rust infrastructure, not a verbatim upstream file translation.",
+    "TorchScript export invokes upstream extractor implementations; this does not make every upstream backbone a native Rust implementation.",
+    "RDED factor-1 initialization and custom ResNet-18 teacher conversion are implemented; other stitching factors are deferred.",
+    "No audio/video branches, unlicensed third-party evaluation trainers are included.",
+    "Blockflow inputs, float dataset interchange and the TrainingImages trait are new adapters; the upstream optimization objective is unchanged."
+  ]
+}

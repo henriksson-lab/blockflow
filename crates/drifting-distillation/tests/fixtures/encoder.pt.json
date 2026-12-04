@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "upstream_commit": "9615f037562c2ea57cf163381d7103bd01a778a2",
+  "artifact_kind": "torchscript",
+  "artifact_sha256": "2e4128e5f035299b89fb6827c5040cdf13ccfd7a91a56dd25b36f411b7616942",
+  "backbone": "fixture-conv",
+  "mode": "fixture",
+  "standardize": false,
+  "feature_names": [
+    "cls",
+    "grid"
+  ],
+  "input_channels": 3,
+  "input_size": 8,
+  "normalization_owned": true,
+  "weights_source": "deterministic-gradient-fixture-not-a-trained-encoder",
+  "torch_version": "2.10.0+cu128"
+}

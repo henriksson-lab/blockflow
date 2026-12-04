@@ -18,9 +18,11 @@ detections by their centre, merges fragment rows, and writes an indexed NGFF
 object table. A CSV can also be written for tools that have not yet adopted the
 native table reader.
 
-The fastest GPU path uses Burn's LibTorch backend. It requires PyTorch 2.9 with
+The GPU path uses Burn's LibTorch backend. It requires PyTorch 2.10 with
 CUDA and uses four workers to overlap Zarr reading and preparation with model
-inference. Build and run it in release mode:
+inference. The workspace pins `tch`/`torch-sys` 0.23.0 through the
+[shared compatibility patch](../../vendor/burn-tch/UPSTREAM.md). Activate the
+PyTorch 2.10 environment before building, and run in release mode:
 
 ```bash
 export LIBTORCH_USE_PYTORCH=1

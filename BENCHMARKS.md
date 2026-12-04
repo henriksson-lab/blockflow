@@ -11,6 +11,14 @@ SciPy 1.15.2, scikit-image 0.26.0, imageio 2.37.4, and OpenCV Python 5.0.0.
 The separate Dask environment used Dask 2026.8.0, dask-image 2026.5.0,
 NumPy 2.5.3, and SciPy 1.18.1.
 
+## Drifting dataset distillation
+
+A separate [Rust/LibTorch image-distillation comparison](crates/drifting-distillation/benchmark/README.md)
+records the pinned upstream eager and compiled baselines, numerical validation,
+ImageNette data hashes and raw measurements. The 2026-11-17 short-run results are
+exploratory; they do not establish full-length convergence or downstream quality
+parity. This standalone crate currently runs outside Blockflow's scheduler.
+
 ## Image-processing pipelines
 
 The scripts below generated deterministic BMP fixtures, prepared Blockflow's

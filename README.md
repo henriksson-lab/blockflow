@@ -39,6 +39,15 @@ halos, fusion, scheduling, memory and parallelism. Website sources live in
 [`website/`](website/README.md); GitHub Actions renders and deploys them.
 The [website plan](website/PLAN.md) records the first-pass scope and follow-up work.
 
+## Drifting dataset distillation
+
+The standalone [drifting-distillation crate](crates/drifting-distillation/README.md)
+translates the upstream image algorithm to Rust/LibTorch, with pinned source
+provenance, ImageFolder inputs, encoder exports and numerical reference tests.
+[Blockflow adapters](examples/drifting-distillation-ome-zarr/README.md) supply
+explicit OME-Zarr patches directly or through lossless float exports. The global
+distillation optimizer runs separately from the spatial block scheduler.
+
 ## Benchmarks
 
 In the [current example benchmarks](BENCHMARKS.md), Blockflow's planned Zarr

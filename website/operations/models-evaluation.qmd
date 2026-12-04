@@ -49,3 +49,26 @@ than inferring correctness from an attractive preview.
 Use `cargo run --release` and `cargo test --release` for runnable examples and
 checks. CUDA feature names and dependencies differ between models; consult the
 manifest and the particular example instead of enabling every backend together.
+
+## Drifting dataset distillation inputs
+
+The [Rust image trainer](https://github.com/henriksson-lab/blockflow/tree/main/crates/drifting-distillation)
+uses a frozen encoder to optimize a small synthetic image bank per class.
+The [worked OME-Zarr example](https://github.com/henriksson-lab/blockflow/tree/main/examples/drifting-distillation-ome-zarr)
+shows direct Blockflow inputs and a lossless float-patch export path.
+
+[DatasetSpec](https://github.com/henriksson-lab/blockflow/blob/main/src/drifting_adapter.rs)
+declares class order and every patch's time, level, z-plane, YX bounds, immutable
+source revision, RGB channel mapping and fixed normalization ranges.
+[read_patch](https://github.com/henriksson-lab/blockflow/blob/main/src/drifting_adapter.rs)
+uses Blockflow's existing selected-volume reader with explicit read limits;
+nonfinite or masked context is rejected. [TrainingImages](https://github.com/henriksson-lab/blockflow/blob/main/crates/drifting-distillation/src/inputs.rs)
+feeds live selections, exported float32 patches and ordinary ImageFolder inputs
+into the same class-wise optimizer, including real-image initialization.
+
+This is a global optimization consumer, not an independent filter over scheduler
+blocks. Bounded patch reads avoid loading the full acquisition, while the
+upstream objective still keeps all positive features and pairwise-affinity
+workspace on the selected device. No halo approximation or per-block averaging
+is introduced. Blockflow's optional LibTorch consumers share PyTorch 2.10 /
+`tch` 0.23; exporting patches alone needs only the `zarr` feature.

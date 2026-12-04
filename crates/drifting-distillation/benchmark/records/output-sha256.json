@@ -1,0 +1,23 @@
+{
+  "rust/controlled-fp32/0000/images.safetensors": "ce37b6829b94eab32920164fb7e05e6603ac62f84e9635f2b70f90aa2a08f208",
+  "rust/fp32-repeat3/0000/images.safetensors": "fdeec9ff5de31fb80db162a0910b9e26580ab5e98c317dc1c92a5779c0fd6ea2",
+  "rust/amp/0001/images.safetensors": "f3dae2e5d10cd14abfab77db9ce68f0242584b434cba792f9daee004f462db25",
+  "rust/amp/0000/images.safetensors": "8978dd987404faf436da0103da7313bca9da758482a5fba6791031f77c650a6e",
+  "rust/fp32-repeat2/0000/images.safetensors": "40d91529d9d8dbdec29501515daec9cd01c72abc2e2734bb20f296f0c1d342d5",
+  "rust/fp32/0001/images.safetensors": "111d9c370d3c540489fb016d94239f7f0a6f187930a698dee02e0f352e07bd90",
+  "rust/fp32/0000/images.safetensors": "df0424562e2c8c28063004b1d2a33d981b974ada00953889b1230dc782c04ac8",
+  "reference/eager-fp32-class0-repeat3.synthetic.npy": "fb20b48cffe8a16a45006c9ace16d447ae71c57287a09262c7b1531fabac6f33",
+  "reference/eager-amp-class0.synthetic.npy": "fdb0541003ad0ef462e57341cfce28576ce0905bf37e47ef04eea6f1565dfb31",
+  "reference/compiled-fp32-class0-repeat3.synthetic.npy": "5050fd6fd0765959d3997cc0965a0c60cd47605c1273636820b8d4ea049fd0df",
+  "reference/eager-fp32-class0-repeat2.synthetic.npy": "de3b0f51d5270e6eb4c6f9c4049c5df238366d3c7b7f42e1a899528212116e21",
+  "reference/compiled-amp-class1.synthetic.npy": "2e6cd8a4bc0c6a18244b014390dcde1eba9d51a3ad7f9aa2c947648a770681ff",
+  "reference/controlled-eager-fp32.synthetic.npy": "05f2c7c10aae8d6bd9f3e97a7b0de0d41df1882dfd97f2898c3b0812cb46379d",
+  "reference/compiled-amp-class0.synthetic.npy": "1d38dca6a895534e8550dca5d9bd11f201abdd1ea3883d2bea36b4062ec32331",
+  "reference/eager-fp32-class0.synthetic.npy": "862599ef5e5e6cca657bb95542fa93d5c3a5b71f428d119418e94bc1cd94d145",
+  "reference/controlled-compiled-fp32.synthetic.npy": "8e4bbfe272b03f8c7d22f18508f32570c8fe979837167fbc1edd096a4c57b484",
+  "reference/eager-fp32-class1.synthetic.npy": "3c6b2d451a986d754fa21daad9fbf5b4a4c184e55d1da82e979b3e50687e8728",
+  "reference/eager-amp-class1.synthetic.npy": "bbb23d87deab9b09e300f6e2b617a8a8264b58e6555efdf0fedf69ed560cd5ca",
+  "reference/compiled-fp32-class0.synthetic.npy": "25ab8c6c9af63f3ecb4bda1e94ac455c23b40a79d9123358383f51c85fbe083e",
+  "reference/compiled-fp32-class1.synthetic.npy": "512875e14e23bdb3900961645843c60c4d6663d3e656c991a28ff0a1b950aa24",
+  "reference/compiled-fp32-class0-repeat2.synthetic.npy": "86b00ac6e2e4f1abc8689d43fd924008a9d11e79e366b2c55ddb9340085bf1fb"
+}

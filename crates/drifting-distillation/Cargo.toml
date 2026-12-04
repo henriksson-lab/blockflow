@@ -1,0 +1,29 @@
+[package]
+name = "drifting-distillation"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pinned Rust/LibTorch translation of Dataset Distillation via Drifting"
+publish = false
+
+[features]
+blockflow = ["dep:blockflow"]
+
+[dependencies]
+blockflow = { path = "../..", features = ["zarr"], optional = true }
+blockflow-image-dataset = { path = "../blockflow-image-dataset" }
+anyhow = "1"
+tch = "=0.23.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4.5", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "bmp", "webp", "pnm"] }
+sha2 = "0.10"
+
+[build-dependencies]
+cc = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+ndarray = "0.17"

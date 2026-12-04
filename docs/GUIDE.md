@@ -560,3 +560,18 @@ thresholds, components, rows from barrier ops, `publish_label`,
 - Module headers cite `docs/design/BLOCK_OPS.md`, which does not exist.
 - `graph_cut::CutGraph` is an exact in-memory min cut. For surfaces use
   `ops::surfaces::append_layered_surface_phases` (§4.6).
+
+
+## 10. Image dataset distillation inputs
+
+`drifting_adapter` (feature `zarr`) reads explicit native-resolution 2D
+OME-Zarr patches with RGB mapping, time/level/z/ROI, optional support channel,
+source revision and accounted read limits. It uses the existing serial selected
+region reader, not a new spatial filter. `blockflow-drifting-export` writes
+lossless CHW float32 NumPy patches and a hashed manifest without LibTorch.
+The optional `drifting-distillation --features blockflow` trainer can read the
+same selections in-process. See the [worked example](../examples/drifting-distillation-ome-zarr/README.md).
+Its optimizer is global and still retains all positive features; the adapter
+bounds source reads, not training memory. The workspace's optional tensor
+consumers now share tch 0.23 / LibTorch 2.10; ordinary Blockflow builds do not
+require that runtime.

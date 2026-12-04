@@ -1,0 +1,29 @@
+{
+  "date": "2026-11-17",
+  "upstream_commit": "9615f037562c2ea57cf163381d7103bd01a778a2",
+  "blockflow_base_revision": "713944a91b38f7969b22749f069ff3627a192111",
+  "implementation": "uncommitted working tree; source distributed with this report",
+  "python": "3.12.2",
+  "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "cpu": "Intel Xeon Gold 6138, 20 physical cores / 40 logical CPUs",
+  "gpu": "NVIDIA Quadro RTX 5000, 16 GiB",
+  "cuda_runtime": "12.8",
+  "cudnn": 91002,
+  "packages": {
+    "torch": "2.10.0+cu128",
+    "torchvision": "0.25.0+cu128",
+    "triton": "3.6.0",
+    "numpy": "2.4.4",
+    "pillow": "11.3.0",
+    "einops": "0.8.2",
+    "safetensors": "0.7.0",
+    "typed-argument-parser": "1.11.0",
+    "timm": "0.9.8",
+    "transformers": "5.2.0"
+  },
+  "notes": [
+    "Local Python venv inherits system packages; listed versions are the relevant image execution/export dependencies.",
+    "Shared host; timings are exploratory and include run-to-run variation."
+  ],
+  "gpu_driver": "615.71.10"
+}

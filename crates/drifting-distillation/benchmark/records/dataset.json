@@ -1,0 +1,492 @@
+{
+  "source_url": "https://s3.amazonaws.com/fast-ai-imageclas/imagenette2-160.tgz",
+  "source_description": "https://github.com/fastai/imagenette",
+  "archive_sha256": "64d0c4859f35a461889e0147755a999a48b49bf38a7e0f9bd27003f10db02fe5",
+  "canonicalization": "Pillow RGB conversion only; original spatial dimensions preserved",
+  "classes": [
+    "n01440764",
+    "n02102040"
+  ],
+  "records": [
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00000293.JPEG",
+      "source_sha256": "0b1297a87e4d8cfbdb204ebbfdb80bc3210039bbf57fe719bc11184cb6b4a85b",
+      "path": "train/n01440764/0000.png",
+      "png_sha256": "42149f7c483ff71ccc9a5d65d8950b8197cd6d83bfb1cdf8296d9102c97d9a95"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00002138.JPEG",
+      "source_sha256": "52c57b996755c45b6bd00c3ffadc5e124cdc029a734e7c416f813ca7a0ac710b",
+      "path": "train/n01440764/0001.png",
+      "png_sha256": "0e2c510d6c9727f0848686ceeabfa400bbef3a08e4b33b614c21a9c253f47f97"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00003014.JPEG",
+      "source_sha256": "b2868a8190fd2862808fbdd7c2e7624028019b9872fa44bfee4312f1475bd610",
+      "path": "train/n01440764/0002.png",
+      "png_sha256": "95f3b10a099ebe35518578a3aa3280907f699dc0556f8c21f6bcb47c4935b58c"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00006697.JPEG",
+      "source_sha256": "c4187c81731c4857a86df8b368a544258eb5c90cd5b086980255cda5a073e714",
+      "path": "train/n01440764/0003.png",
+      "png_sha256": "b03b498bc3b267377c691ba1fbda96e92daf363e7793110a47ee14a579d2834a"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00007197.JPEG",
+      "source_sha256": "e2c54915f52ee6d9cef5d38930652ca6a7cff43db7307befc49cfecba2fcfaef",
+      "path": "train/n01440764/0004.png",
+      "png_sha256": "b67e95d62b622b7720162542f3f39f0964a1f3119499b2fe5d7b94a5291f1b83"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00009346.JPEG",
+      "source_sha256": "46e871398372cbdf0cf6981a4e258acceaad34141f6dc1d9f0a575ef1d1c50cd",
+      "path": "train/n01440764/0005.png",
+      "png_sha256": "d854467fedd1075d31f873d9cdac1d88d94bb89f4116237fce1bc72673df7ef0"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00009379.JPEG",
+      "source_sha256": "5c1aeb074aab6e92def2e32b18bbe9dca3d0323543e47b2f0784ee9a0edaad6f",
+      "path": "train/n01440764/0006.png",
+      "png_sha256": "ef580f118e0f8efe1d9fb233066bacef24a1038f56a9581a4201ffa76bcae1cc"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00009396.JPEG",
+      "source_sha256": "305a479bb21ced7c40937ad9661e5125a7ffb8950219e353dc0c3fe93d9a2274",
+      "path": "train/n01440764/0007.png",
+      "png_sha256": "385d08e23baeba513924a722c75357c30676f969d49af7438e4327d151bf7e5b"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00010306.JPEG",
+      "source_sha256": "b4de22e8f96e9baa087734846748cb47197c34289e1ad0b4355604d904f9dba8",
+      "path": "train/n01440764/0008.png",
+      "png_sha256": "3603489b6d4d12c2a75782a5057ba1c8d6f66174c378d0ed46dbb24430325aad"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00011233.JPEG",
+      "source_sha256": "863352665eed6ff092145181f62946e427bfab2f4f69e4515ef7dbfc938bba0c",
+      "path": "train/n01440764/0009.png",
+      "png_sha256": "5e7d4b45b3d8786da5aea99cce8d453aa30b4474dfab14796cee545089bd6ac5"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00011993.JPEG",
+      "source_sha256": "40a33e69f2b0e3bd4b59422ad44ee86afaf675fcfbb5aacea16b0c45d31681b1",
+      "path": "train/n01440764/0010.png",
+      "png_sha256": "aee95cfaff27f3a2671aa5d55dea3b310b5b4415eaa289f40b9a422cb95b52ca"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00012503.JPEG",
+      "source_sha256": "16fa14ef4844b02cb878f3635825ed20083faa46fa7e515386aecad47432a911",
+      "path": "train/n01440764/0011.png",
+      "png_sha256": "478b2082489a87fa884d61bb4845c1d2af50fb09d65b1b82fb0317ab287af724"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00013716.JPEG",
+      "source_sha256": "7b557fe2fda960d8d6a6da563dfb2a8bc03b34655fb06a3b8b02effaa0c2e916",
+      "path": "train/n01440764/0012.png",
+      "png_sha256": "08c6951da91a483c131be501a6a1a4fea0827df879b0ae078c0edf1e8c7905ef"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00016018.JPEG",
+      "source_sha256": "2bf7c614a12f53cda165bb9be121bede16b92d34001ea4b0714e74bf79bcf869",
+      "path": "train/n01440764/0013.png",
+      "png_sha256": "95ed11235ef136b7d500c300eb962f3bf5e70fe34c24b61867b13e6cb74d9fb2"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00017699.JPEG",
+      "source_sha256": "11e2c5f8f560bc43d59fbf8e1cc2f1bf70af3c7127bf68de3256eb353aa96e5c",
+      "path": "train/n01440764/0014.png",
+      "png_sha256": "6fe52f65e0a5be50164b77242c2cf828ce82cd614ac7099c73fb755039520000"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00017995.JPEG",
+      "source_sha256": "168c770d2da771bbd11dbefb944bbdc14123b4b2207fdacf7f1b63d0632509ec",
+      "path": "train/n01440764/0015.png",
+      "png_sha256": "c43ef742f8cf5812cf2418de1e2804c551fc7c1ee2dbe1f709b3e91ce1d4f28e"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00018317.JPEG",
+      "source_sha256": "6553d856491375ae790a595817e0cdceebd85fb67486a77b107990439bb2aeda",
+      "path": "train/n01440764/0016.png",
+      "png_sha256": "40a18834f698108a5d0f323a766c8ad416f6d19cb0d70b63e626bd8dad73ccff"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00023559.JPEG",
+      "source_sha256": "c385b65200015ee06d107157a54095afccef63ce6090bf9563b65453ce2c02d0",
+      "path": "train/n01440764/0017.png",
+      "png_sha256": "5299db0b119203addc74fc67fb74ee87edefe91840c7ee993de1b53302e7af71"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00024235.JPEG",
+      "source_sha256": "0399b33066dc435275c0b6e4876c36abb39e81f95af4bb56f0e76e98de7f42df",
+      "path": "train/n01440764/0018.png",
+      "png_sha256": "5efcbea0bbff029350125281e566b9fb8d8207cb0506c1c81aa7daac4cd7bb20"
+    },
+    {
+      "source": "imagenette2-160/train/n01440764/ILSVRC2012_val_00024327.JPEG",
+      "source_sha256": "aa7c0946fed9c3f8923832cd0c8dab8f5defb5007f09c76dee1f2039d5411479",
+      "path": "train/n01440764/0019.png",
+      "png_sha256": "21b923b472b011f6c21400d1b9f47d58fc5c68a01d87e9d02e0b8bf96581c079"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00000665.JPEG",
+      "source_sha256": "3734043a0c8ea42992f309027477fd321cd256cec7744b4d41214dc404db741b",
+      "path": "train/n02102040/0000.png",
+      "png_sha256": "a0efacd5c0e717a2e49de3400a0507a5c2257d7ab86c870395efe50c662d58ad"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00001968.JPEG",
+      "source_sha256": "62beb76a24bb0d2e307627bfff7c1b275e859f3d1f5307472944fdd422eb2f72",
+      "path": "train/n02102040/0001.png",
+      "png_sha256": "908d8c0046cb84e15a6359c20f0db178b417121b94a4b9e8fa6ded71258fd190"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00002294.JPEG",
+      "source_sha256": "3b34bebe2f6c6af035b15b8adfde3303f0902bb5acbc6bdace2a624f3bad31cd",
+      "path": "train/n02102040/0002.png",
+      "png_sha256": "4a13e998d2953c1e0ef62fba347b1b6da1209422cc22fa7a0255a39e62fc3c70"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00002315.JPEG",
+      "source_sha256": "1eb92917ce1f4f6c7ef6c411e865d388ee263aa3b143a4e7be334e8d34e73536",
+      "path": "train/n02102040/0003.png",
+      "png_sha256": "e27a13e68739a52d841bbc884a71dd1918ff8ccc4d5e94bc9f0c21f3f13fc2fb"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00004548.JPEG",
+      "source_sha256": "b7028bbfc96c9867b30db52222de9569e26ec4a1fc76c8fa511d63ef68f5ae8e",
+      "path": "train/n02102040/0004.png",
+      "png_sha256": "0f29db40809c333b8b80ab7f85997bc317b45d53167b55cd2208a69eb1cc4848"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00004553.JPEG",
+      "source_sha256": "4d8dd27288965d6f950857df2fadef743f45db3d194e94523cd6ad82dcbed457",
+      "path": "train/n02102040/0005.png",
+      "png_sha256": "06ec8310897ae5b2d6298268a505cdb5c7f04491ad7a7642fe589d6af1a57715"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00007568.JPEG",
+      "source_sha256": "990ff3241fb8ddc51e9a1c7830fa6c5fe3bb3703aecbfddf1b1e24361c0e596f",
+      "path": "train/n02102040/0006.png",
+      "png_sha256": "a6adcad879fe3550edabce82b1a30c8ce26aba28cfd9d23b5b0258d44049b76e"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00008334.JPEG",
+      "source_sha256": "fbbac1367b332883d758744ae1fffa3f6f0c874e37e8d833da493b8243cdbcb4",
+      "path": "train/n02102040/0007.png",
+      "png_sha256": "ed04a1fe5a84d90264c0f41132e4fb5dbbd0ecdbe64b087b3bf289f45f6dea94"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00010994.JPEG",
+      "source_sha256": "62e097d06b16347986a486672fbf19d3b2dd591519a2ef26d8c79fc86c52ebf8",
+      "path": "train/n02102040/0008.png",
+      "png_sha256": "4d6d0865835f12f87c8b46955c2b683f37fe6ad165761452ff710d6f4c596739"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00012689.JPEG",
+      "source_sha256": "64ae39ab32e3657ad872d95ee495cdf11876f9862c1e4666c8c0f27583dfa2d1",
+      "path": "train/n02102040/0009.png",
+      "png_sha256": "8dde26e77cff7db5543c19699058e4a6f91bd4874795f2da9ca1ba1c9c82c480"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00014125.JPEG",
+      "source_sha256": "a65d98e2956ee1e67edc1fb2426b4720322a682713a5c95f51708709d508d079",
+      "path": "train/n02102040/0010.png",
+      "png_sha256": "73dbe05ed24d379e27dc402b8d7c11045aebfda0dbd1fada7af4fb9e6b345bb5"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00015499.JPEG",
+      "source_sha256": "60c6253b2d6d585efd91dcce300bc6c879b4c041885e61ab9b3fdf2ee37119c4",
+      "path": "train/n02102040/0011.png",
+      "png_sha256": "06cf3718e0fbcc1aa88f3081bbbe355568b31f5af70b13d0a807e0e1f68e7357"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00015694.JPEG",
+      "source_sha256": "dade05bee57b1a1269dbcffb449295a2cc775cdb4d3a5b487a53741363aa4b5c",
+      "path": "train/n02102040/0012.png",
+      "png_sha256": "64e06185a1ca53ce276e68e0a8d726bbe75acafc4f15439f18384a7604880ccf"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00016768.JPEG",
+      "source_sha256": "15f18c80442e805c81a6cfe4fd8cf92c0eb57ccdace9e6e8d8ed2a1615460b85",
+      "path": "train/n02102040/0013.png",
+      "png_sha256": "14ae69d8838387d94f69874ec741f9deb5b7ec26f1df543c59ede1bda7b8e5a1"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00016833.JPEG",
+      "source_sha256": "375f92f3484406dce2ffbe3ec3d089351fa8457d0cbb4c9e51dedcd522d1fd74",
+      "path": "train/n02102040/0014.png",
+      "png_sha256": "cfbc41a1bd4a03f7cc0d95a012f1e314f2e4cd9b7fd73bd9360bfb1850f6282a"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00017664.JPEG",
+      "source_sha256": "c489e8b1616d21ab117c43158e0d723a25cba9a1a67cb26c5e9f448f834f2637",
+      "path": "train/n02102040/0015.png",
+      "png_sha256": "ec2e3fbd15d286c062c4aeb473388cd7f09c63cf4d77ef823b2e7c3300f53f7c"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00018207.JPEG",
+      "source_sha256": "8db4b7a5c7edbacaccbe9ef6f1ff98877bc65ed27b71d0e7f586169d54066cd2",
+      "path": "train/n02102040/0016.png",
+      "png_sha256": "cdb2f558f9402edb97794a0d37bab523e198b27a4dfe7a9d261b6cd7718ba3f1"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00019414.JPEG",
+      "source_sha256": "f55b79f81db298066d33520e392f0ce1bd391d58389bca9f53dcc30a9d9bb261",
+      "path": "train/n02102040/0017.png",
+      "png_sha256": "001096febe5ce59698ddb8d2943a2b040de47b3c7767c1ed3dfcfdcfa2727380"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00021016.JPEG",
+      "source_sha256": "d7797ed905d3e5b5d6067268fd6cfcf9813168b9a48b5bb7a05496ff98c9f002",
+      "path": "train/n02102040/0018.png",
+      "png_sha256": "eb292c093a9b08f1cf863f0eb4b7cac57ccbd9952c04a45d1c7b2fb2325f78a0"
+    },
+    {
+      "source": "imagenette2-160/train/n02102040/ILSVRC2012_val_00021205.JPEG",
+      "source_sha256": "02adf0aedc8f1cee0daf027d0b357f2c7c2dce86cc6abc25d7628d47aa28415f",
+      "path": "train/n02102040/0019.png",
+      "png_sha256": "a437a874fa36f7be2895fb567c27c3913ef929d7c7933436e59b3abe4d10f236"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00009111.JPEG",
+      "source_sha256": "35f017eff957abc92897ed441585a7e48076efe8213661b062d8e40a01f5483d",
+      "path": "val/n01440764/0000.png",
+      "png_sha256": "c43ff84a3a034dbfb887e6d70eb354b295010099e59bc7dc759ba836130a885e"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00009191.JPEG",
+      "source_sha256": "6b1d89c440f3a1d3718c2a50796319bc777bcda2c5b36de9a9c08043646dac53",
+      "path": "val/n01440764/0001.png",
+      "png_sha256": "8dc316063922cfbbcb396f450d0e4f261eef79415ba7b7c2a96a0c601e63c3eb"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00017472.JPEG",
+      "source_sha256": "80a68c4c1ed184f956a04135dee6b45a9030a0512e8231e64b2845473ddc8b45",
+      "path": "val/n01440764/0002.png",
+      "png_sha256": "7eebd7a9f0c711e78636d65ae3ceeef5f983d0cebe97f3ff8935ceb8712ee2ff"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00017700.JPEG",
+      "source_sha256": "a41d1cecf5302e6df6bf2ab0937d48acbb04fa1bc83277e7c87fc325de5ef793",
+      "path": "val/n01440764/0003.png",
+      "png_sha256": "1fe9eb3224f2dfdaf3ba033a36da326d814ba6bedbc142c831273298c72d85e4"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00021740.JPEG",
+      "source_sha256": "d8eb01da9d353ac2ddd0269cd486c6e58f9046fee89407788a5ba2909fe30105",
+      "path": "val/n01440764/0004.png",
+      "png_sha256": "9c552b26acb814be676a74fe1d0b852919a138bd696e5e043388c38e123f82e5"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00029930.JPEG",
+      "source_sha256": "2145bbdabbcbede11cf4a059a3554af5c6b23f4f7c1104d6cf89741b8fb0591a",
+      "path": "val/n01440764/0005.png",
+      "png_sha256": "d95e8062c607083e45968ffac9a8cf3cda99dad5425e2d293f7297d48934ef2f"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00030740.JPEG",
+      "source_sha256": "4fb166830e48a43c52a9e9c460118cb2d4c47b4e265aa56d978fd643fa10a80d",
+      "path": "val/n01440764/0006.png",
+      "png_sha256": "77e69dee00dbeffcfdf1c84f0fcada9fa6849972a37ec0ad40a776b91b28ae73"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00037861.JPEG",
+      "source_sha256": "d0710b204fee20b7b6acaf6ea42f1ca2cb9484966e4903551e3a18ea5d8a89c7",
+      "path": "val/n01440764/0007.png",
+      "png_sha256": "1cf37dcb5ec6079d2525b3cd01eea29329c2496f7fa8215be368596207f6f36a"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00045880.JPEG",
+      "source_sha256": "819f2a3f32c984d78a8c5be6658191d80943ef3cdd3d26c48c849da9a7b3f37a",
+      "path": "val/n01440764/0008.png",
+      "png_sha256": "dfacd614b2108be25c188b8104b57e5dd4f84ed813da75efc41a332c3c849c9e"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/ILSVRC2012_val_00046252.JPEG",
+      "source_sha256": "717435faee01c5be5a616405027ef689021f73384d1092c401c3333aaca9450b",
+      "path": "val/n01440764/0009.png",
+      "png_sha256": "3e9666b4b200a9234dd8604ecc7b48aad50884ca49d547e290970af747969656"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10040.JPEG",
+      "source_sha256": "664b010cf9322e1aafb79cfc4c1833d16afa64a7b944c8599c7dd1f3fd2982f9",
+      "path": "val/n01440764/0010.png",
+      "png_sha256": "738f358c34c4f60b029b6f58d39e6b60e84200ea48e31c778b791d1139a4b146"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10042.JPEG",
+      "source_sha256": "632142982c74fc75883792e4c502f95b78ef608ea7032b7b2471ff633f09e253",
+      "path": "val/n01440764/0011.png",
+      "png_sha256": "59a1f1dea566ed35635911db716c6309a0812db59c53979b09b805d34de4d8cc"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10110.JPEG",
+      "source_sha256": "1ba8bcf4a403f79ffb5ad6fa4514b81fe01b7a7a2ac505977b3aff787f14bf40",
+      "path": "val/n01440764/0012.png",
+      "png_sha256": "a2e725a8bc6522d8baa72abb3938e5b574e663bafc60ce9cbd638dfcca177ac5"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10120.JPEG",
+      "source_sha256": "f499fa827161843817a88e61f0b19796d871426fe53a2280f6f67516fd3f2e49",
+      "path": "val/n01440764/0013.png",
+      "png_sha256": "b601b01671f6dfea15eb351fa271deeed61382c749f008790d8aef051aa03647"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10150.JPEG",
+      "source_sha256": "4f2b0f8f7e7593ffd1eee01db869d8fda76ed5fc51070f70321e478807b6a6cc",
+      "path": "val/n01440764/0014.png",
+      "png_sha256": "8b95c55baa8b462c24358fd0fc98c3c55b5787f383260a5c271eb9df6e6b95a0"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10162.JPEG",
+      "source_sha256": "2c60a2da083b6dab1420a2a75fd69e98618dce932869fa4780a154d7733291ab",
+      "path": "val/n01440764/0015.png",
+      "png_sha256": "7ae6b41c8fe15ad35bf8f738685fe35ed10fad3cb87ba9746d05a21056c1868d"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10211.JPEG",
+      "source_sha256": "695789753c5c467dc74f6956061194075c8280bc700fd1039d9a21940215e760",
+      "path": "val/n01440764/0016.png",
+      "png_sha256": "65b58d37a3996d076a4761dec85c4e51adee09864f5c0ec7d69dae6dbe594a34"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10251.JPEG",
+      "source_sha256": "2e403f44e201a04d352be00d532ad2e0e4f36c50981a1f5a1e54ead0060781ca",
+      "path": "val/n01440764/0017.png",
+      "png_sha256": "31575acb5b14e48164e15e71d3180fad8359d317d80515916dc81fdf937131b0"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10281.JPEG",
+      "source_sha256": "4c2acffba08f8792242a0cd0ec4fb7b078406e33b967fdc7e5be63c61ff57970",
+      "path": "val/n01440764/0018.png",
+      "png_sha256": "ec9916901ce35ff28215cb366713a6bd5d7c96cfc1acc4d59865e63af2431507"
+    },
+    {
+      "source": "imagenette2-160/val/n01440764/n01440764_10290.JPEG",
+      "source_sha256": "b688ff4e4adf5a73b10e32c66f92647461df8ee35002c6494944f4bf9bd89ad5",
+      "path": "val/n01440764/0019.png",
+      "png_sha256": "2d5a3c874c2743d86ec604460fc524dac95e201244f226812994b085f84643d9"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00004650.JPEG",
+      "source_sha256": "6a68fe50375437c8ff4aed686da10a524dfe714a8acc7034c9258e1fd56d56bc",
+      "path": "val/n02102040/0000.png",
+      "png_sha256": "a4981fa8bc8f6e51e50d50b0b571b7e4bb7bb516dfaeabda756b1fb3f047c185"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00007032.JPEG",
+      "source_sha256": "9f79d394211efff524e7d3ebaaa6671b945a7652c99609d78029b38b0568a1a9",
+      "path": "val/n02102040/0001.png",
+      "png_sha256": "d76cb8b7a460c02145abe866519d1dcdba68cfd31928e780ad5dbba50243b98e"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00008162.JPEG",
+      "source_sha256": "cf568899895caffc556cbf2cb25daa4d417d944062a2ee89564b603aa3a57c66",
+      "path": "val/n02102040/0002.png",
+      "png_sha256": "84c334bbe7db4369c43b36a1c1d4dba033466a9d2927abc160e04ad4c8b9646f"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00014280.JPEG",
+      "source_sha256": "bb53db5bc58d7f319a06064b2a7fb3509e3ff949ad4688c5b446ab2d5f31ffc9",
+      "path": "val/n02102040/0003.png",
+      "png_sha256": "db610a625806430579585458869c6f46d1fd2fd49b8b0134a1a6985f04d10dc3"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00016582.JPEG",
+      "source_sha256": "66ce39895385acecc1fb67fd74da22a75a5ee71ef734f71405c694fb0ec170c6",
+      "path": "val/n02102040/0004.png",
+      "png_sha256": "c006da3cda4f7d60e93f7412b9ea0db6271c741aa573be1f1755bc29101878fa"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00017370.JPEG",
+      "source_sha256": "a8c435d868e883216a1ecf9af3255f00b4f93ab29da40a447c7e8ed0e4115ecc",
+      "path": "val/n02102040/0005.png",
+      "png_sha256": "3c07e97ff48ad27d728eb0173eb33163a50f3a20e57ffa29afce674ef5c2e476"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00022412.JPEG",
+      "source_sha256": "bdd249d8ebfcd0e78ba15c08573bc133db5650cd8edb28813393e06ea08bada5",
+      "path": "val/n02102040/0006.png",
+      "png_sha256": "f6438c4e48a129852ac703e2db0560c8d0dadc1d9e5c7f4677b041e47917caa5"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00023242.JPEG",
+      "source_sha256": "49fcc5d2c70fd2b9999261feceefa88d8d60a014ceb47dee0a730bf73626a750",
+      "path": "val/n02102040/0007.png",
+      "png_sha256": "16e13e3e42880d67c5fd9fa10f3f88135d95ed83c86dfec0fe4026be985c8a7c"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00023440.JPEG",
+      "source_sha256": "e1f1f283aa6c6dbc9137227b50bfc63eda69835d7867f012147060f520ddb6bc",
+      "path": "val/n02102040/0008.png",
+      "png_sha256": "cd2f4a9b1e2ba338e0824e5901ade09774dea77802327a3ee60cc764c068713d"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00025442.JPEG",
+      "source_sha256": "2d92326998b6cb99e822841ea39e924111d96d90dd18083140b74fde79078db1",
+      "path": "val/n02102040/0009.png",
+      "png_sha256": "54ed6b71dff2d64095c64642e37a95bca07d141116ae43af076b68d3c4d26776"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00026521.JPEG",
+      "source_sha256": "36c41b6caed8e2cb2baaf5af3c137a89ba9f5b1eb0402b8707a108334916eb79",
+      "path": "val/n02102040/0010.png",
+      "png_sha256": "a0d9ef5dc0e8ce228f6763cdaafab9872aa8bcd8c18044562f971efa35065f70"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00027182.JPEG",
+      "source_sha256": "4bce76d46f9c9f0024e8b50dea101ba00ebd3d4300bfff20f08f9b1ffbd7831f",
+      "path": "val/n02102040/0011.png",
+      "png_sha256": "9a0dc0e878c55a1b5f91b9c2f6c8066e51a3a88bb4215ce05ca799e86f854b6c"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00036282.JPEG",
+      "source_sha256": "705549e3671a99e0fa8d551463a3d54f001e03fb22d632a07c88be1974206f48",
+      "path": "val/n02102040/0012.png",
+      "png_sha256": "cc345f7498379888c7f21dea23c76f89283ed48fdc075535e74dc902603d71fe"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00037182.JPEG",
+      "source_sha256": "36f167ba5836201783852a5bce76037fca7a722860a13490bf03a2c95b950ada",
+      "path": "val/n02102040/0013.png",
+      "png_sha256": "e14efe5db52d4c6db796d79d940e7ff1b2c8fdcc919112c715726403a46b43ae"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/ILSVRC2012_val_00040140.JPEG",
+      "source_sha256": "58b013c6c409e8d25273a79363d49c3adae14ae2bce13404db10663b91d5ccb6",
+      "path": "val/n02102040/0014.png",
+      "png_sha256": "13c90cc3099b21fc1471f4be68aeff70539796ae527b3b97d14a4d1a12e96388"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/n02102040_1011.JPEG",
+      "source_sha256": "0ac0c801e33583b3519007fca984e50fa6602b947f7e07b3ae3d32ebd4f94968",
+      "path": "val/n02102040/0015.png",
+      "png_sha256": "2eef5eb9e7db8b376985a5b8b99799a11344c106a06ebd0223a7b156829fbccd"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/n02102040_1022.JPEG",
+      "source_sha256": "8dc5efd8deb2262a42015017656991f916d7ce79757c20f665171ff6b2af7b07",
+      "path": "val/n02102040/0016.png",
+      "png_sha256": "e93bccc09ba110be15cd8c776813cd562438ee18551b7dc90724347e15f9263d"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/n02102040_1030.JPEG",
+      "source_sha256": "8f231f82aefde82e440814fc5818f4bf04a73205add8851b1d7ded6d816a6c60",
+      "path": "val/n02102040/0017.png",
+      "png_sha256": "37afa8497575e368ddd0f437f18a42d9573951d11aa310a4d9773509dc62405b"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/n02102040_1081.JPEG",
+      "source_sha256": "750787083f4d964bd700ef21ee3e002a719d82e629630b0a1cc8f426c1a7d8d7",
+      "path": "val/n02102040/0018.png",
+      "png_sha256": "1a9be9356612ff24290447b88468560e4e152de858f643df3ce4ab5d40ef7cf3"
+    },
+    {
+      "source": "imagenette2-160/val/n02102040/n02102040_1082.JPEG",
+      "source_sha256": "dd4933e671867caca9d1c501d5cbc50eeb964c58bbc8d40727c140da482a0f06",
+      "path": "val/n02102040/0019.png",
+      "png_sha256": "9825efa001dd2bb49461557b88e4a41a4d5debf4a8cdf435cd5783d0a87636a3"
+    }
+  ]
+}

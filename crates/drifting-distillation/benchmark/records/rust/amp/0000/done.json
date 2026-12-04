@@ -1,0 +1,66 @@
+{
+  "completed_steps": 30,
+  "identity": {
+    "class_index": 0,
+    "class_name": "n01440764",
+    "class_names": [
+      "n01440764",
+      "n02102040"
+    ],
+    "dataset_content_sha256": "f1c9364a6bcc28c0ee079420dd151c1e0362a68efcd999f4599c5a51af5acb68",
+    "encoder": {
+      "artifact_kind": "native-resnet18",
+      "artifact_sha256": "9e59a24610ad2ea4fcdf29c541304f1550fa4cb2e6d4940247e28fd2597cdcdd",
+      "backbone": "resnet18",
+      "feature_names": [
+        "cls"
+      ],
+      "input_channels": 3,
+      "input_size": 224,
+      "mode": "cls",
+      "normalization_owned": true,
+      "schema_version": 1,
+      "standardize": false,
+      "torch_version": "2.10.0+cu128",
+      "upstream_commit": "9615f037562c2ea57cf163381d7103bd01a778a2",
+      "weights_source": "torchvision:resnet18:IMAGENET1K_V1"
+    },
+    "options": {
+      "amp": true,
+      "aug_syn": "standard",
+      "augs_per_batch": 2,
+      "crop_res": 224,
+      "device": "cuda:0",
+      "encoder": "native-resnet18",
+      "extend_every": 200,
+      "init": "noise",
+      "init_fit_lr": 0.05,
+      "init_fit_steps": 300,
+      "lr": 0.01,
+      "max_crop": 1.0,
+      "max_ratio": 1.3333333333333333,
+      "min_crop": 0.08,
+      "min_ratio": 0.75,
+      "no_decorrelate_color": false,
+      "noise_std": 0.1,
+      "num_images": 2,
+      "parameterization": "pyramid",
+      "pos_batch": 20,
+      "rded_batch_size": 300,
+      "rded_mipc": 300,
+      "rded_num_crop": 5,
+      "res": 256,
+      "seed": null,
+      "start_res": 8,
+      "syn_res": 256,
+      "temps": [
+        0.5
+      ],
+      "tf32": true,
+      "tileable": false
+    },
+    "rded_teacher": null,
+    "rng_state_saved": false,
+    "upstream_commit": "9615f037562c2ea57cf163381d7103bd01a778a2"
+  }
+}

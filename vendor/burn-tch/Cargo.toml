@@ -1,0 +1,19 @@
+[package]
+name = "burn-tch"
+version = "0.22.0-pre.2"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Pinned Burn LibTorch backend, updated to tch 0.23 / PyTorch 2.10"
+[features]
+default = ["std"]
+std = ["burn-backend/std"]
+doc = ["tch/doc-only"]
+tracing = ["burn-backend/tracing"]
+[dependencies]
+burn-backend = { git = "https://github.com/mahogny/burn.git", rev = "e20ada6837eaadf59e2e78efd572788c178c9bd5", version = "=0.22.0-pre.2", default-features = false }
+libc = "0.2"
+log = "0.4"
+tch = "=0.23.0"
+torch-sys = "=0.23.0"
+[build-dependencies]
+cc = "1.2.61"

@@ -45,6 +45,7 @@ pub struct OmeVolumeLevel {
 #[derive(Clone, Debug)]
 pub struct OmeVolumePyramid {
     root: PathBuf,
+    // usize::MAX denotes an absent z axis exposed as a singleton.
     spatial_axes: [usize; 3],
     fixed: Vec<(usize, usize)>,
     levels: Vec<OmeVolumeLevel>,
@@ -53,7 +54,8 @@ pub struct OmeVolumePyramid {
 impl OmeVolumePyramid {
     /// Select one channel and time point from the first OME multiscale image.
     /// Missing `c` or `t` axes are accepted only for index zero. Any other
-    /// non-spatial axis must have length one.
+    /// non-spatial axis must have length one. A missing z axis is a singleton
+    /// plane; y and x remain required.
     pub fn open(root: impl Into<PathBuf>, channel: usize, time: usize) -> Result<Self> {
         let container_root = root.into();
         let (root, metadata) = locate_image_group(&container_root)?;
@@ -85,8 +87,16 @@ impl OmeVolumePyramid {
                 .position(|candidate| candidate == name)
                 .ok_or_else(|| Error::invalid(format!("OME image has no {name} axis")))
         };
-        let spatial_axes = [axis("z")?, axis("y")?, axis("x")?];
-        if !(spatial_axes[0] < spatial_axes[1] && spatial_axes[1] < spatial_axes[2]) {
+        let spatial_axes = [
+            axes.iter()
+                .position(|name| name == "z")
+                .unwrap_or(usize::MAX),
+            axis("y")?,
+            axis("x")?,
+        ];
+        if !(spatial_axes[1] < spatial_axes[2]
+            && (spatial_axes[0] == usize::MAX || spatial_axes[0] < spatial_axes[1]))
+        {
             return Err(Error::invalid(format!(
                 "OME spatial axes must occur in z,y,x order; got {spatial_axes:?} in {axes:?}"
             )));
@@ -137,7 +147,13 @@ impl OmeVolumePyramid {
             }
             levels.push(OmeVolumeLevel {
                 path,
-                shape: spatial_axes.map(|axis| source_shape[axis]),
+                shape: spatial_axes.map(|axis| {
+                    if axis == usize::MAX {
+                        1
+                    } else {
+                        source_shape[axis]
+                    }
+                }),
                 coordinate_transformations: project_transforms(
                     dataset.get("coordinateTransformations"),
                     spatial_axes,
@@ -174,8 +190,16 @@ impl OmeVolumePyramid {
             .levels
             .get(level)
             .ok_or_else(|| Error::invalid(format!("OME pyramid has no level {level}")))?;
-        Ok(AttachedImage::at(self.root.join(&level.path))
-            .volume(self.spatial_axes, self.fixed.clone()))
+        Ok(AttachedImage::at(self.root.join(&level.path)).selected(
+            self.spatial_axes.map(|axis| {
+                if axis == usize::MAX {
+                    crate::zarr_env::SpatialAxis::Singleton
+                } else {
+                    crate::zarr_env::SpatialAxis::Source(axis)
+                }
+            }),
+            self.fixed.clone(),
+        ))
     }
 
     pub fn voxel_volume(&self) -> f64 {
@@ -636,10 +660,22 @@ mod publish_tests {
         )
         .unwrap();
         assert_eq!(resolve_ome_image_group(&image).unwrap(), image);
-        assert!(OmeVolumePyramid::open(&image, 0, 0)
-            .unwrap_err()
-            .to_string()
-            .contains("no z axis"));
+        let store = std::sync::Arc::new(FilesystemStore::new(image.join("0")).unwrap());
+        let level = ArrayBuilder::new(
+            vec![8, 8],
+            vec![4, 4],
+            data_type::float32(),
+            FillValue::from(0f32),
+        )
+        .build(store, "/")
+        .unwrap();
+        level.store_metadata().unwrap();
+        let pyramid = OmeVolumePyramid::open(&image, 0, 0).unwrap();
+        assert_eq!(pyramid.levels()[0].shape, [1, 8, 8]);
+        assert_eq!(
+            pyramid.attached_level(0).unwrap().metadata().unwrap().1,
+            [1, 8, 8]
+        );
         let image_v2 = root.0.join("image-v2.ome.zarr");
         fs::create_dir_all(&image_v2).unwrap();
         fs::write(

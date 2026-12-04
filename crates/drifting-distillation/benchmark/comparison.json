@@ -1,0 +1,623 @@
+{
+  "upstream_commit": "9615f037562c2ea57cf163381d7103bd01a778a2",
+  "methodology": "Exploratory 30-step real Imagenette subset; synchronized CUDA step timing excludes first 5 steps. Repeated FP32 class0 run medians show observed variability; optional controlled FP32 uses 200 steps/20 warmup and one CPU thread. No universal performance or convergence claim.",
+  "rows": [
+    {
+      "precision": "fp32",
+      "class_index": 0,
+      "upstream_mode": "eager",
+      "rust_steady_median_seconds": 0.01680506,
+      "upstream_steady_median_seconds": 0.021797548979520798,
+      "rust_over_upstream_time_ratio": 0.7709609927147619,
+      "rust_first_step_seconds": 0.542880388,
+      "upstream_first_step_seconds": 0.7020429919939488,
+      "upstream_setup_seconds": 3.770852813962847,
+      "rust_feature_precompute_seconds": 0.339493907,
+      "upstream_feature_precompute_seconds": 0.27938780398108065,
+      "rust_memory": {
+        "peak_allocated_bytes": 195735552,
+        "peak_reserved_bytes": 350224384
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 319622144,
+        "peak_reserved_bytes": 337641472
+      },
+      "rust_cpu_peak_rss_kib": 1487876,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 3716396,
+        "cuda_peak_allocated_bytes": 192004096,
+        "cuda_peak_reserved_bytes": 247463936
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "fp32",
+      "class_index": 0,
+      "upstream_mode": "compiled",
+      "rust_steady_median_seconds": 0.01680506,
+      "upstream_steady_median_seconds": 0.020414880011230707,
+      "rust_over_upstream_time_ratio": 0.8231770155276514,
+      "rust_first_step_seconds": 0.542880388,
+      "upstream_first_step_seconds": 15.932551621925086,
+      "upstream_setup_seconds": 13.374566973885521,
+      "rust_feature_precompute_seconds": 0.339493907,
+      "upstream_feature_precompute_seconds": 9.002903823973611,
+      "rust_memory": {
+        "peak_allocated_bytes": 195735552,
+        "peak_reserved_bytes": 350224384
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 319622144,
+        "peak_reserved_bytes": 337641472
+      },
+      "rust_cpu_peak_rss_kib": 1487876,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 3716396,
+        "cuda_peak_allocated_bytes": 146492416,
+        "cuda_peak_reserved_bytes": 245366784
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "fp32",
+      "class_index": 1,
+      "upstream_mode": "eager",
+      "rust_steady_median_seconds": 0.016733142,
+      "upstream_steady_median_seconds": 0.021491511026397347,
+      "rust_over_upstream_time_ratio": 0.7785930909858877,
+      "rust_first_step_seconds": 0.011446491,
+      "upstream_first_step_seconds": 0.7125237789005041,
+      "upstream_setup_seconds": 3.7834113631397486,
+      "rust_feature_precompute_seconds": 0.09045968,
+      "upstream_feature_precompute_seconds": 0.2729217940941453,
+      "rust_memory": {
+        "peak_allocated_bytes": 194768896,
+        "peak_reserved_bytes": 383778816
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 337136640,
+        "peak_reserved_bytes": 383778816
+      },
+      "rust_cpu_peak_rss_kib": 1487876,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 3716396,
+        "cuda_peak_allocated_bytes": 190595072,
+        "cuda_peak_reserved_bytes": 247463936
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "fp32",
+      "class_index": 1,
+      "upstream_mode": "compiled",
+      "rust_steady_median_seconds": 0.016733142,
+      "upstream_steady_median_seconds": 0.01142266090027988,
+      "rust_over_upstream_time_ratio": 1.4649075330241137,
+      "rust_first_step_seconds": 0.011446491,
+      "upstream_first_step_seconds": 5.323135126847774,
+      "upstream_setup_seconds": 8.797999046044424,
+      "rust_feature_precompute_seconds": 0.09045968,
+      "upstream_feature_precompute_seconds": 4.062025713967159,
+      "rust_memory": {
+        "peak_allocated_bytes": 194768896,
+        "peak_reserved_bytes": 383778816
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 337136640,
+        "peak_reserved_bytes": 383778816
+      },
+      "rust_cpu_peak_rss_kib": 1487876,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 3716396,
+        "cuda_peak_allocated_bytes": 146491904,
+        "cuda_peak_reserved_bytes": 245366784
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "amp",
+      "class_index": 0,
+      "upstream_mode": "eager",
+      "rust_steady_median_seconds": 0.020075471,
+      "upstream_steady_median_seconds": 0.023427079897373915,
+      "rust_over_upstream_time_ratio": 0.8569344147005868,
+      "rust_first_step_seconds": 0.819623541,
+      "upstream_first_step_seconds": 1.077605958795175,
+      "upstream_setup_seconds": 3.7633002118673176,
+      "rust_feature_precompute_seconds": 0.463299679,
+      "upstream_feature_precompute_seconds": 0.3542413399554789,
+      "rust_memory": {
+        "peak_allocated_bytes": 156862976,
+        "peak_reserved_bytes": 251658240
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 212126720,
+        "peak_reserved_bytes": 239075328
+      },
+      "rust_cpu_peak_rss_kib": 1713716,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 3716396,
+        "cuda_peak_allocated_bytes": 153973248,
+        "cuda_peak_reserved_bytes": 197132288
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "amp",
+      "class_index": 0,
+      "upstream_mode": "compiled",
+      "rust_steady_median_seconds": 0.020075471,
+      "upstream_steady_median_seconds": 0.021746837068349123,
+      "rust_over_upstream_time_ratio": 0.923144406559165,
+      "rust_first_step_seconds": 0.819623541,
+      "upstream_first_step_seconds": 18.809576923027635,
+      "upstream_setup_seconds": 13.630193267948925,
+      "rust_feature_precompute_seconds": 0.463299679,
+      "upstream_feature_precompute_seconds": 8.869273534975946,
+      "rust_memory": {
+        "peak_allocated_bytes": 156862976,
+        "peak_reserved_bytes": 251658240
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 212126720,
+        "peak_reserved_bytes": 239075328
+      },
+      "rust_cpu_peak_rss_kib": 1713716,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 3716396,
+        "cuda_peak_allocated_bytes": 127382528,
+        "cuda_peak_reserved_bytes": 144703488
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "amp",
+      "class_index": 1,
+      "upstream_mode": "eager",
+      "rust_steady_median_seconds": 0.007249742,
+      "upstream_steady_median_seconds": 0.021738732932135463,
+      "rust_over_upstream_time_ratio": 0.3334942299826044,
+      "rust_first_step_seconds": 0.010688399,
+      "upstream_first_step_seconds": 1.0016164258122444,
+      "upstream_setup_seconds": 4.101500689052045,
+      "rust_feature_precompute_seconds": 0.095128546,
+      "upstream_feature_precompute_seconds": 0.36476963898167014,
+      "rust_memory": {
+        "peak_allocated_bytes": 155585024,
+        "peak_reserved_bytes": 285212672
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 229542912,
+        "peak_reserved_bytes": 285212672
+      },
+      "rust_cpu_peak_rss_kib": 1713716,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 2142216,
+        "cuda_peak_allocated_bytes": 153973248,
+        "cuda_peak_reserved_bytes": 197132288
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    },
+    {
+      "precision": "amp",
+      "class_index": 1,
+      "upstream_mode": "compiled",
+      "rust_steady_median_seconds": 0.007249742,
+      "upstream_steady_median_seconds": 0.022559912875294685,
+      "rust_over_upstream_time_ratio": 0.32135505310125456,
+      "rust_first_step_seconds": 0.010688399,
+      "upstream_first_step_seconds": 6.1143399411812425,
+      "upstream_setup_seconds": 9.7579117519781,
+      "rust_feature_precompute_seconds": 0.095128546,
+      "upstream_feature_precompute_seconds": 4.754940531216562,
+      "rust_memory": {
+        "peak_allocated_bytes": 155585024,
+        "peak_reserved_bytes": 285212672
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 229542912,
+        "peak_reserved_bytes": 285212672
+      },
+      "rust_cpu_peak_rss_kib": 1713716,
+      "upstream_memory": {
+        "cpu_peak_rss_kib": 2053600,
+        "cuda_peak_allocated_bytes": 126203392,
+        "cuda_peak_reserved_bytes": 144703488
+      },
+      "matched_options": [
+        "lr",
+        "num_images",
+        "augs_per_batch",
+        "res",
+        "crop_res",
+        "syn_res",
+        "start_res",
+        "parameterization",
+        "aug_syn",
+        "noise_std",
+        "min_crop",
+        "max_crop",
+        "min_ratio",
+        "max_ratio",
+        "temps",
+        "amp",
+        "tf32"
+      ]
+    }
+  ],
+  "controlled_fp32": [
+    {
+      "upstream_mode": "eager",
+      "threads": 1,
+      "steps": 200,
+      "warmup": 20,
+      "rust_median_seconds": 0.016834401,
+      "rust_p10_seconds": 0.011009691400000002,
+      "rust_p90_seconds": 0.0182035892,
+      "upstream_median_seconds": 0.021957844030112028,
+      "rust_over_upstream_time_ratio": 0.766669121837009,
+      "image_rmse": 0.019844080326013064,
+      "image_max_abs": 0.10322022438049316,
+      "rust_optimization_memory": {
+        "peak_allocated_bytes": 195194880,
+        "peak_reserved_bytes": 367001600
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 320097280,
+        "peak_reserved_bytes": 354418688
+      },
+      "upstream_optimization_memory": {
+        "cpu_peak_rss_kib": 1900144,
+        "cuda_peak_allocated_bytes": 192004096,
+        "cuda_peak_reserved_bytes": 247463936
+      }
+    },
+    {
+      "upstream_mode": "compiled",
+      "threads": 1,
+      "steps": 200,
+      "warmup": 20,
+      "rust_median_seconds": 0.016834401,
+      "rust_p10_seconds": 0.011009691400000002,
+      "rust_p90_seconds": 0.0182035892,
+      "upstream_median_seconds": 0.019763804972171783,
+      "rust_over_upstream_time_ratio": 0.8517793523920875,
+      "image_rmse": 0.019676229036391445,
+      "image_max_abs": 0.09896433353424072,
+      "rust_optimization_memory": {
+        "peak_allocated_bytes": 195194880,
+        "peak_reserved_bytes": 367001600
+      },
+      "rust_feature_precompute_memory": {
+        "peak_allocated_bytes": 320097280,
+        "peak_reserved_bytes": 354418688
+      },
+      "upstream_optimization_memory": {
+        "cpu_peak_rss_kib": 1780816,
+        "cuda_peak_allocated_bytes": 146492416,
+        "cuda_peak_reserved_bytes": 245366784
+      }
+    }
+  ],
+  "controlled_upstream_eager_vs_compiled_images": {
+    "rmse": 0.019889203233670764,
+    "max_abs": 0.05901169776916504
+  },
+  "fp32_class0_repeats": {
+    "eager": {
+      "run_medians_seconds": [
+        0.021797548979520798,
+        0.019380994141101837,
+        0.01965330890379846
+      ],
+      "median_of_run_medians_seconds": 0.01965330890379846,
+      "min_run_median_seconds": 0.019380994141101837,
+      "max_run_median_seconds": 0.021797548979520798
+    },
+    "compiled": {
+      "run_medians_seconds": [
+        0.020414880011230707,
+        0.020369912032037973,
+        0.017247534124180675
+      ],
+      "median_of_run_medians_seconds": 0.020369912032037973,
+      "min_run_median_seconds": 0.017247534124180675,
+      "max_run_median_seconds": 0.020414880011230707
+    },
+    "rust": {
+      "run_medians_seconds": [
+        0.01680506,
+        0.016801621,
+        0.016512677
+      ],
+      "median_of_run_medians_seconds": 0.016801621,
+      "min_run_median_seconds": 0.016512677,
+      "max_run_median_seconds": 0.01680506
+    }
+  },
+  "image_comparisons": [
+    {
+      "precision": "fp32",
+      "class_index": 0,
+      "upstream_mode": "eager",
+      "rmse": 0.0018211763059813315,
+      "max_abs": 0.009501159191131592
+    },
+    {
+      "precision": "fp32",
+      "class_index": 0,
+      "upstream_mode": "compiled",
+      "rmse": 0.001271457695202735,
+      "max_abs": 0.007786542177200317
+    },
+    {
+      "precision": "fp32",
+      "class_index": 1,
+      "upstream_mode": "eager",
+      "rmse": 0.0014405801250952088,
+      "max_abs": 0.007067173719406128
+    },
+    {
+      "precision": "fp32",
+      "class_index": 1,
+      "upstream_mode": "compiled",
+      "rmse": 0.0014171527976128665,
+      "max_abs": 0.004667818546295166
+    },
+    {
+      "precision": "amp",
+      "class_index": 0,
+      "upstream_mode": "eager",
+      "rmse": 0.0032207600238129187,
+      "max_abs": 0.011010736227035522
+    },
+    {
+      "precision": "amp",
+      "class_index": 0,
+      "upstream_mode": "compiled",
+      "rmse": 0.005956488769417255,
+      "max_abs": 0.024348020553588867
+    },
+    {
+      "precision": "amp",
+      "class_index": 1,
+      "upstream_mode": "eager",
+      "rmse": 0.0027418797533139325,
+      "max_abs": 0.009244203567504883
+    },
+    {
+      "precision": "amp",
+      "class_index": 1,
+      "upstream_mode": "compiled",
+      "rmse": 0.006000410834093732,
+      "max_abs": 0.026395589113235474
+    }
+  ],
+  "upstream_eager_vs_compiled_images": [
+    {
+      "precision": "fp32",
+      "class_index": 0,
+      "rmse": 0.002063925594149283,
+      "max_abs": 0.009947359561920166
+    },
+    {
+      "precision": "fp32",
+      "class_index": 1,
+      "rmse": 0.0019486577072153686,
+      "max_abs": 0.007114619016647339
+    },
+    {
+      "precision": "amp",
+      "class_index": 0,
+      "rmse": 0.004870650274950324,
+      "max_abs": 0.025497525930404663
+    },
+    {
+      "precision": "amp",
+      "class_index": 1,
+      "rmse": 0.0059510255210900006,
+      "max_abs": 0.024635404348373413
+    }
+  ],
+  "heldout_quality": {
+    "quality-compiled-amp": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 100.0,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-compiled-fp32": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 97.5,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-eager-amp": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 100.0,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-eager-fp32": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 97.5,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-rust-amp": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 97.5,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-rust-final-amp": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 97.5,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-rust-final-fp32": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 97.5,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    },
+    "quality-rust-fp32": {
+      "evaluation_feature_mode": "cls",
+      "coverage": {
+        "0": 0.0,
+        "1": 0.0
+      },
+      "knn_accuracy_percent": 97.5,
+      "note": "Held-out feature-space kNN and coverage diagnostics only; no trained evaluation classifier and no convergence claim."
+    }
+  },
+  "dataset_manifest_sha256": "92f1d3b3f9b177ed0b4e2af598a7114887cd5193ed2af119294f5672ee7bd911"
+}

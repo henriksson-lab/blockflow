@@ -404,3 +404,6 @@ pub use zarr_env::{
     chunk_for_block, zarr_data_type, AttachedImage, SpatialAxis, VolumeSelection, Window,
     ZarrEnvironment,
 };
+
+#[cfg(feature = "zarr")]
+pub mod drifting_adapter;
