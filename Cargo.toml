@@ -5,6 +5,8 @@
 members = [
     ".",
     "crates/blockflow-progress",
+    "crates/assembly-render",
+    "crates/ome-tiff-writer",
     "crates/blockflow-example-support",
     "crates/blockflow-label-edit",
     "crates/blockflow-embedding",
