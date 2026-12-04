@@ -49,6 +49,8 @@ members = [
     "examples/higher-order-resampling",
     "examples/cell-density",
     "examples/vessel-graph",
+    "crates/assembly-render",
+    "crates/ome-tiff-writer",
 ]
 
 [package]

@@ -1,0 +1,21 @@
+[package]
+name = "ome-tiff-writer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Stream a multiscale OME-Zarr into a tiled BigTIFF OME-TIFF with an XY SubIFD pyramid: tiles compressed in parallel, written sequentially, empty tiles shared."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "zarr2tiff"
+path = "src/main.rs"
+
+[dependencies]
+# Reads zarr through assembly-render's small zarr v3 module (sharding_indexed + zstd).
+assembly-render = { path = "../assembly-render" }
+rayon = "1"
+serde_json = "1"
+zstd = "0.13"
+flate2 = "1"
