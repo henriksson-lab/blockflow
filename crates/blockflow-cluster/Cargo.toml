@@ -1,0 +1,16 @@
+[package]
+name = "blockflow-cluster"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Coordinator/worker plumbing without a task model: dependency-free HTTP, client, bind/advertise policy, rendezvous, and a pull-based opaque-task server with leases"
+
+# Deliberately std + serde_json. No async runtime, no HTTP package: the
+# transport is `http`, this crate's own (see the header of `src/http.rs`).
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "blockflow-cluster-echo-worker"
+path = "src/bin/blockflow_cluster_echo_worker.rs"

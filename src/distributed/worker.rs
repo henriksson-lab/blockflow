@@ -1017,7 +1017,7 @@ fn spawn_puller(
                 if shared.done.load(Ordering::Acquire) {
                     break;
                 }
-                let answer = client.post(path::PULL, &body);
+                let answer = client.post(path::PULL, &body).map_err(crate::Error::from);
                 if shared.first_pull_us.load(Ordering::Acquire) == 0 {
                     shared
                         .first_pull_us

@@ -96,8 +96,8 @@
 // | `placement` | Which *worker* gets a task when there are fewer tasks than workers. A barrier phase is one block, so that is the only placement decision it has. |
 // | `cache_model` | What the coordinator *believes* each worker holds, derived from assignments and never reported. |
 // | `spec` | What a job is on the wire, and the factory seam that turns one back into a chain and an environment. |
-// | `rendezvous` | Four ways to find the coordinator, behind one trait. |
-// | `client` | A JSON-over-HTTP client, no dependency. |
+// | `rendezvous` | Four ways to find the coordinator, behind one trait. Lives in `blockflow-cluster`; re-exported. |
+// | `client` | A JSON-over-HTTP client, no dependency. Lives in `blockflow-cluster`; re-exported. |
 // | `server` | *(feature `distributed`)* The coordinator's HTTP surface. |
 // | `worker` | Pull, execute through the crate's own executor, report. Plans nothing. |
 // | `shared_volume` | An `Environment` over files several processes can open, so a distributed run can be exercised for real. |
@@ -112,6 +112,19 @@
 // else here compiles and is tested with no feature at all. That split is
 // deliberate: the parts that can be wrong in an interesting way are the parts
 // that need no socket to test.
+//
+// What lives in `blockflow-cluster` (2026-12-05)
+// ----------------------------------------------
+// The transport (`crate::http`), bind policy (`crate::net`), `client` and
+// `rendezvous` moved to the workspace crate `crates/blockflow-cluster` and are
+// re-exported here at their old paths. That crate also has an opaque-task
+// coordinator (`blockflow_cluster::tasks`: open queue, leases on, workers join
+// and leave freely) for programs whose tasks are generated on the fly. The
+// block coordinator below does not run on it: its handout is a decision over
+// the static `(block, phase)` DAG with a modelled cache and barrier
+// placement, its wire carries regions, and a lost worker aborts the job by
+// design — none of which an opaque queue expresses without becoming this
+// module again.
 
 pub mod cache_model;
 pub mod client;
@@ -134,7 +147,7 @@ mod tests;
 /// The coordinator's default port, where an environment supplies a host and not
 /// a port. One above the progress view's, so a node running both needs neither
 /// moved.
-pub const DEFAULT_COORDINATOR_PORT: u16 = 8732;
+pub use blockflow_cluster::DEFAULT_COORDINATOR_PORT;
 
 pub use cache_model::{ChunkGrid, ModelledCache};
 pub use client::Client;

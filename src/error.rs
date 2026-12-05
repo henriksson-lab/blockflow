@@ -110,3 +110,16 @@ mod tests {
         );
     }
 }
+
+/// The cluster layer (transport, rendezvous, bind policy) lives in
+/// `blockflow-cluster` and has its own two-kind error; each kind maps to the
+/// kind of the same name here, so a message reads exactly as it did when the
+/// code lived in this crate.
+impl From<blockflow_cluster::Error> for Error {
+    fn from(error: blockflow_cluster::Error) -> Self {
+        match error {
+            blockflow_cluster::Error::InvalidArgument(message) => Self::InvalidArgument(message),
+            blockflow_cluster::Error::Backend(message) => Self::Backend(message),
+        }
+    }
+}

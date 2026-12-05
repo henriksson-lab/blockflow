@@ -5,6 +5,7 @@
 members = [
     ".",
     "crates/blockflow-progress",
+    "crates/blockflow-cluster",
     "crates/blockflow-image-dataset",
     "crates/drifting-distillation",
     "vendor/burn-tch",
@@ -74,6 +75,9 @@ schemars = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 fs2 = "0.4"
 blockflow-progress = { path = "crates/blockflow-progress" }
+# Transport, client, bind policy and rendezvous; also the opaque-task coordinator
+# other programs use. std + serde_json only.
+blockflow-cluster = { path = "crates/blockflow-cluster" }
 blockflow-image-dataset = { path = "crates/blockflow-image-dataset", optional = true }
 blockflow-label-edit = { path = "crates/blockflow-label-edit" }
 # `ops::fft` only, and the one exception to the rule stated at the top of this
