@@ -3,7 +3,7 @@
 Finds round, thick-walled shells (cysts: a thin bright wall over a darker band)
 in a 3D OME-Zarr image without learning, planned and out of core, and publishes
 them into the image as `labels/<layer>` + `tables/<layer>`, replacing an earlier
-layer of the same name. Design and rationale: `SHELL_OBJECTS_3D_PLAN.md`.
+layer of the same name. Design and rationale: `docs/plans/SHELL_OBJECTS_3D_PLAN.md`.
 
 ```
 cargo run --release -p blockflow-shell-objects-3d-ome-zarr -- \

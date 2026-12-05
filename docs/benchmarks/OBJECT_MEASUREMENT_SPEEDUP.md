@@ -44,12 +44,12 @@ Keep `object-3d-measurement` reporting separate timings for:
 - summary writing.
 
 Use measurement-only time when discussing algorithmic performance. Keep
-end-to-end wall time and RSS in `BENCHMARKS.md`, but do not use them as the
+end-to-end wall time and RSS in `docs/benchmarks/BENCHMARKS.md`, but do not use them as the
 main explanation for slower processing.
 
 Acceptance:
 
-- `BENCHMARKS.md` reports both compute-only and wall/RSS rows.
+- `docs/benchmarks/BENCHMARKS.md` reports both compute-only and wall/RSS rows.
 - Reproduction commands still verify exact CSV agreement for shared columns.
 
 ### 2. Remove Avoidable Basic-Geometry Work

@@ -58,7 +58,7 @@ derives anything from `voxel_size()` unless asked.
 ## What is generalised
 
 1. **Point suppression as a reusable barrier row op** (`ops::suppress`). Planned
-   item 3 of `CLASSICAL_3D_CENTERS_PLAN.md`, never built; today
+   item 3 of `docs/plans/CLASSICAL_3D_CENTERS_PLAN.md`, never built; today
    `classical_centers::suppress_within_distance` takes one fixed distance. The op
    orders rows by a priority column and drops a row within
    `factor × pair(r_kept, r_row)` of a kept one, where the radius is fixed or a

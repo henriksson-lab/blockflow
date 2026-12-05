@@ -11,7 +11,7 @@ CellMap/TubeMap scripts run it:
    positions come out of the frames with no hand-given offset.
 
 A driver script over the examples' binaries, not a crate yet (the start of
-item F of `LIGHTSHEET_FEATURE_PLAN.md`). Originally developed as part of a
+item F of `docs/plans/LIGHTSHEET_FEATURE_PLAN.md`). Originally developed as part of a
 ClearMap reimplementation; "the reference" is ClearMap 3.1.
 
 ## Run

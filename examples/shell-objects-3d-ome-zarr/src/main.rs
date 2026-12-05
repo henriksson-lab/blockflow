@@ -1,6 +1,6 @@
 //! Find round, thick-walled shells (cysts) in a 3D OME-Zarr image without
 //! learning, planned and out of core, and publish them as an editable label
-//! layer with its object table. See `SHELL_OBJECTS_3D_PLAN.md`.
+//! layer with its object table. See `docs/plans/SHELL_OBJECTS_3D_PLAN.md`.
 //!
 //! 1. block-mean the image to an isotropic coarse grid (one run, kept);
 //! 2. scan it with a radial shell template: NCC at several radii, peaks,

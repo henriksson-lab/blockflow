@@ -2,7 +2,7 @@
 
 The proposed training architecture, including Cellpose-derived targets and
 reuse of Blockflow's cache and prefetcher, is described in
-[`YOLO_TRAINING.md`](../../YOLO_TRAINING.md).
+[`docs/research/YOLO_TRAINING.md`](../../docs/research/YOLO_TRAINING.md).
 
 The implemented Cellpose-to-YOLO transfer workflow, release command, and first
 DAPI experiment are documented in [`DAPI_TRAINING.md`](DAPI_TRAINING.md).
@@ -149,5 +149,5 @@ separately.
 On the Quadro RTX 5000, 32 matched FP32 invocations took 0.758 seconds median
 through Blockflow and 0.838 seconds through the original: Blockflow was **1.11×
 faster**. All 158 detections matched by class and within 0.006 pixels. See
-[`BENCHMARKS.md`](../../BENCHMARKS.md#yolov11-cuda-inference) for the individual
+[`docs/benchmarks/BENCHMARKS.md`](../../docs/benchmarks/BENCHMARKS.md#yolov11-cuda-inference) for the individual
 runs, measured scope, and FP16 probe.

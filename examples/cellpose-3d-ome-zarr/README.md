@@ -34,7 +34,7 @@ flows, and labels do not fit together in host memory.
 ## Direct CUDA benchmark
 
 `scripts/prepare_benchmark_crops.py` extracts the fixed crowded and isolated
-16 x 64 x 64 crops recorded in `BENCHMARKS.md`. Compare normal Python Cellpose
+16 x 64 x 64 crops recorded in `docs/benchmarks/BENCHMARKS.md`. Compare normal Python Cellpose
 with the native Rust inference path using:
 
 ```sh

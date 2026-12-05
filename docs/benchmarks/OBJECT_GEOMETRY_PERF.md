@@ -52,7 +52,7 @@ Keep `/usr/bin/time -v` wall/RSS for end-to-end reporting, but use
 Acceptance:
 
 - `run_benchmark.sh` still compares Blockflow and scikit-image CSVs exactly.
-- `BENCHMARKS.md` reports both end-to-end wall time and measurement-only time,
+- `docs/benchmarks/BENCHMARKS.md` reports both end-to-end wall time and measurement-only time,
   or explicitly states which one is being discussed.
 
 ## Phase 2: Streaming Basic Geometry Resident API
@@ -103,7 +103,7 @@ Acceptance:
 ## Phase 3: Update Object-3D Benchmark To Use Integer Labels
 
 Status: implemented. The benchmark now builds `Array3<u32>` labels and calls
-`object_geometry_basic_measurements_u32`. `BENCHMARKS.md` includes updated
+`object_geometry_basic_measurements_u32`. `docs/benchmarks/BENCHMARKS.md` includes updated
 end-to-end and measurement-only timings.
 
 Change `examples/object-3d-measurement` to build `Array3<u32>` labels and call
@@ -116,7 +116,7 @@ Acceptance:
 
 - 10-image and 50-image benchmark CSVs still match the scikit-image reference.
 - Summary output includes timing split from Phase 1.
-- `BENCHMARKS.md` is updated with the new numbers.
+- `docs/benchmarks/BENCHMARKS.md` is updated with the new numbers.
 
 ## Phase 4: Planned Basic Geometry Without ObjectPointTallyOp
 

@@ -7,7 +7,7 @@
 //! Time is a storage axis and a collection key, never a block-grid axis: a
 //! frame is handed to Blockflow as an ordinary rank-three `[Z, Y, X]` image
 //! (`Z = 1` for 2-D), and the three grid slots stay spatial so that time plus
-//! 3-D needs no change. See `TRACKING_PLAN.md`.
+//! 3-D needs no change. See `docs/plans/TRACKING_PLAN.md`.
 //!
 //! | piece | what it is |
 //! |---|---|

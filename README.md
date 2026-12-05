@@ -52,7 +52,7 @@ distillation optimizer runs separately from the spatial block scheduler.
 
 ## Benchmarks
 
-In the [current example benchmarks](BENCHMARKS.md), Blockflow's planned Zarr
+In the [current example benchmarks](docs/benchmarks/BENCHMARKS.md), Blockflow's planned Zarr
 pipelines were approximately:
 
 * **5× faster than ImgLib2** on 10-image segmentation batches
@@ -67,9 +67,9 @@ pipelines were approximately:
 * **1.24× faster than Python StarDist3D** on the crowded crop and within 8% on the isolated crop, with exact labels
 
 These are ratios for the specified workloads, excluding fixture preparation and
-compilation. See [BENCHMARKS.md](BENCHMARKS.md) for each run's timed region,
+compilation. See [docs/benchmarks/BENCHMARKS.md](docs/benchmarks/BENCHMARKS.md) for each run's timed region,
 counts, measurements, output checks, and reproduction commands. Earlier
-results are archived in [OLD_BENCHMARKS.md](OLD_BENCHMARKS.md).
+results are archived in [docs/benchmarks/OLD_BENCHMARKS.md](docs/benchmarks/OLD_BENCHMARKS.md).
 
 ## Deconvolution
 

@@ -3,7 +3,7 @@
 Segment cells in every frame of a multiwell-plate 2-D time-lapse, measure them
 in a second channel, link them from frame to frame into tracks, and publish
 labels and tables from which each cell's measurements can be plotted over time.
-The design and its reasoning are in [`TRACKING_PLAN.md`](../../TRACKING_PLAN.md).
+The design and its reasoning are in [`docs/plans/TRACKING_PLAN.md`](../../docs/plans/TRACKING_PLAN.md).
 
 **Time is never a Blockflow grid axis.** Each frame is an ordinary rank-three
 `[1, Y, X]` image (`[Z, Y, X]` later), segmented and measured by ordinary plans.

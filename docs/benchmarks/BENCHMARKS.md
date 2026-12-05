@@ -1,7 +1,7 @@
 # Benchmarks
 
 These results were measured on 2026-09-20 on an Intel Xeon Gold 6138 host.
-They replace the results in [OLD_BENCHMARKS.md](OLD_BENCHMARKS.md). Rows are
+They replace the results in [docs/benchmarks/OLD_BENCHMARKS.md](OLD_BENCHMARKS.md). Rows are
 single runs unless a median is stated; small wall-time differences may change
 on another run or machine. Release builds and fixture conversion were completed
 before timing Blockflow. The Blockflow commands read prepared rank-3 Zarr
@@ -13,7 +13,7 @@ NumPy 2.5.3, and SciPy 1.18.1.
 
 ## Drifting dataset distillation
 
-A separate [Rust/LibTorch image-distillation comparison](crates/drifting-distillation/benchmark/README.md)
+A separate [Rust/LibTorch image-distillation comparison](../../crates/drifting-distillation/benchmark/README.md)
 records the pinned upstream eager and compiled baselines, numerical validation,
 ImageNette data hashes and raw measurements. The 2026-11-17 short-run results are
 exploratory; they do not establish full-length convergence or downstream quality
@@ -242,7 +242,7 @@ Setting up this comparison also found and fixed an RGB-to-BGR reversal in the
 Blockflow adapter. Both runners perform three forwards before their timed
 regions. The fixture generator, original runner, agreement checker, release
 commands, and scope are documented in
-[`examples/yolo-ome-zarr`](examples/yolo-ome-zarr/README.md).
+[`examples/yolo-ome-zarr`](../../examples/yolo-ome-zarr/README.md).
 
 ### Zero-shot DAPI baseline
 
@@ -294,7 +294,7 @@ bounding boxes, confidence, class, spatial indexes, and an occupancy pyramid.
 newvolim discovered every row through the current CSV compatibility path and
 returned 893 objects for a representative 1,000 x 1,000 viewport. The exact
 release command and output location are recorded in
-[`examples/yolo-ome-zarr`](examples/yolo-ome-zarr/README.md#trained-dapi-model-over-the-full-image).
+[`examples/yolo-ome-zarr`](../../examples/yolo-ome-zarr/README.md#trained-dapi-model-over-the-full-image).
 
 ## Cellpose CUDA annotation
 

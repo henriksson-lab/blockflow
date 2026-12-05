@@ -83,7 +83,7 @@ On a 2048 × 6144 DAPI subset and an RTX 5000, the normal release example took
 6.57 seconds median end to end. Official Python StarDist 0.9.2 took 34.80
 seconds median on the same pixels, model, normalization, and thresholds. That is
 a **5.30× Blockflow speed advantage**. Both runners reported 15 objects. See
-[`BENCHMARKS.md`](../../BENCHMARKS.md#stardist-cuda-annotation) for the run
+[`docs/benchmarks/BENCHMARKS.md`](../../docs/benchmarks/BENCHMARKS.md#stardist-cuda-annotation) for the run
 values, memory measurements, scope, and Python timing command.
 
 This result gives enough performance margin to proceed without a StarDist
@@ -103,4 +103,4 @@ The current example uses Blockflow's shared planner-driven label-pyramid builder
 derives each level from the preceding level, and can resume at the first missing
 level. The recovery step built the last two levels and published the staged
 result in 12.95 seconds with 412 MiB peak host memory. Full details are recorded
-in [`BENCHMARKS.md`](../../BENCHMARKS.md#full-2079-slide-completion).
+in [`docs/benchmarks/BENCHMARKS.md`](../../docs/benchmarks/BENCHMARKS.md#full-2079-slide-completion).

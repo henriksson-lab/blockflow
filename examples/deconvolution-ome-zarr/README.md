@@ -5,7 +5,7 @@ and scaled heavy-ball (SHB) solver on one selected image channel, time point
 and pyramid level. It writes a new f32 OME-Zarr image and a JSON run report.
 The implementation adds no Deconwolf or GPL dependency. The published
 mathematics and implementation provenance are recorded in
-[DECONVOLUTION_PLAN.md](../../DECONVOLUTION_PLAN.md).
+[docs/plans/DECONVOLUTION_PLAN.md](../../docs/plans/DECONVOLUTION_PLAN.md).
 
 ```bash
 cargo build --release -p blockflow-deconvolution-ome-zarr --bins

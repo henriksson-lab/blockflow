@@ -1,6 +1,6 @@
 # Plan: whole-organ light-sheet analysis at ClearMap's level
 
-Written 2026-10-18. Follows `LIGHTSHEET_MIGRATION_PLAN.md`.
+Written 2026-10-18. Follows `docs/plans/LIGHTSHEET_MIGRATION_PLAN.md`.
 
 ## Goal
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 //! Segment, measure and track cells in multiwell-plate time-lapse OME-Zarr
-//! data. See `README.md` and the repository's `TRACKING_PLAN.md`.
+//! data. See `README.md` and the repository's `docs/plans/TRACKING_PLAN.md`.
 //!
 //! | module | stage |
 //! |---|---|

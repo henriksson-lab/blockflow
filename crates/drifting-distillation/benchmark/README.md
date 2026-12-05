@@ -104,8 +104,8 @@ assessment remain follow-up work before claiming downstream quality parity.
 Use the pinned environment and build/export instructions in the
 [crate README](../README.md). Export the benchmark encoder with
 `--backbone resnet18 --mode cls --no-standardize --native-resnet`.
-[Raw reference records](records/reference/) contain every effective Python
-setting. [Raw Rust records](records/rust/) include full CLI invocations,
+[Raw reference records](records/reference) contain every effective Python
+setting. [Raw Rust records](records/rust) include full CLI invocations,
 arguments, actual thread count, precision, build revision/dirty status, encoder
 hash, dataset identity and timing metadata. The quality table uses the
 `quality-rust-final-*` records; earlier pilot quality records are also retained. [Output hashes](records/output-sha256.json)

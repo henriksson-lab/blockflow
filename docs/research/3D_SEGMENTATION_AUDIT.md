@@ -137,7 +137,7 @@ disabled when Blockflow owns the outer subdivision.
 On the anisotropic PBMC data, the release CUDA Cellpose path reproduced the
 Python object count on both compact validation crops and reached foreground
 Dice 0.9874–0.9876. The release StarDist path reproduced the Python StarDist
-labels exactly. Timings and ratios are in `BENCHMARKS.md`.
+labels exactly. Timings and ratios are in `docs/benchmarks/BENCHMARKS.md`.
 
 The bundled StarDist `3D_demo` model found two objects in the crowded crop,
 while CP-SAM found eight. This does not establish general method quality, but it
@@ -183,5 +183,5 @@ if a future matched release benchmark demonstrates a material regression or a
 new production dataset fails an explicit throughput requirement.
 
 The related method and detector research is in
-[`USEGMENT3D_RESEARCH.md`](USEGMENT3D_RESEARCH.md) and
-[`YOLO3D_RESEARCH.md`](YOLO3D_RESEARCH.md).
+[`docs/research/USEGMENT3D_RESEARCH.md`](USEGMENT3D_RESEARCH.md) and
+[`docs/research/YOLO3D_RESEARCH.md`](YOLO3D_RESEARCH.md).

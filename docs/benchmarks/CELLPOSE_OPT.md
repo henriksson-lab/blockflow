@@ -181,7 +181,7 @@ The plan is complete when:
   and table exactly.
 - The subset is benchmarked with release builds using the measurement rules.
 - The chosen worker count and batch size are documented from measured results.
-- `BENCHMARKS.md` records the final Blockflow/Python ratio and the Blockflow
+- `docs/benchmarks/BENCHMARKS.md` records the final Blockflow/Python ratio and the Blockflow
   worker comparison without presenting the differing cell counts as semantic
   parity.
 - The whole-slide example documentation uses the selected defaults.

@@ -131,7 +131,7 @@ Final release validation (2026-11-13):
 
 Usage, numerical conventions, exact benchmark commands, limitations and raw
 measurements are in
-[`examples/deconvolution-ome-zarr/README.md`](examples/deconvolution-ome-zarr/README.md)
+[`examples/deconvolution-ome-zarr/README.md`](../../examples/deconvolution-ome-zarr/README.md)
 and its `benchmark/` directory. No original C/GPU speed claim or biological
 validation is made. No implementation or validation work remains for this goal.
 

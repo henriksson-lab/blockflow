@@ -7,7 +7,7 @@
 //! Rows in, graph out. Nothing here reads a pixel or knows about blocks: a
 //! time-lapse is segmented one frame at a time by ordinary spatial plans, and
 //! what crosses from one frame to the next is a table of detections. Time is
-//! therefore never a grid axis — see `TRACKING_PLAN.md` for why putting it in
+//! therefore never a grid axis — see `docs/plans/TRACKING_PLAN.md` for why putting it in
 //! slot 0 of the rank-3 block was rejected.
 //!
 //! | piece | what it owns |

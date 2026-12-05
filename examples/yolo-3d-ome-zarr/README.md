@@ -157,7 +157,7 @@ consistent with held-out recall. A threshold of 0.01 did not improve validation
 recall, while 0.005 increased recall to 0.8333 at only 0.2586 precision.
 
 The detailed rationale and literature review are in
-[`YOLO3D_RESEARCH.md`](../../YOLO3D_RESEARCH.md).
+[`docs/research/YOLO3D_RESEARCH.md`](../../docs/research/YOLO3D_RESEARCH.md).
 
 ## YOLO-SliceFuse3D transfer model
 

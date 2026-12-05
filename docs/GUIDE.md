@@ -3,7 +3,7 @@
 A short orientation for people and agents who want to *use* blockflow: write an
 op, assemble a plan, run it over an OME-Zarr image, and publish labels and
 object tables. It points at the code rather than restating it. The long design
-notes in [`design/`](design/) explain *why*; this file says *where* and *how*.
+notes in [`design/`](design) explain *why*; this file says *where* and *how*.
 
 **Status.** Written 2026-10-17 against commit `11d31fc`; §5 and the new ops in
 §4.7–4.8 added 2026-10-18 on branch `shell-objects-3d`. Every function and type
@@ -507,7 +507,7 @@ margin-free figure (resident-set sampling, only near the cap).
 ## 7. Anatomy of an example
 
 Examples are workspace members (root `Cargo.toml`) under `examples/<name>/` and
-follow [`OMEZARR_EXAMPLES.md`](../OMEZARR_EXAMPLES.md): attach the Zarr, run
+follow [`docs/research/OMEZARR_EXAMPLES.md`](research/OMEZARR_EXAMPLES.md): attach the Zarr, run
 planned.
 
 | part | where |

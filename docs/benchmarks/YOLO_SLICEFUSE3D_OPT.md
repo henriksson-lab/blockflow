@@ -384,7 +384,7 @@ downloads remain dominant.
       complexity, or nondeterminism.
 - [x] The selected combination passes the frozen validation/test metric gate.
 - [ ] User visual review of the whole-volume layer.
-- [x] `BENCHMARKS.md` contains release-build wall times and simple ratios against
+- [x] `docs/benchmarks/BENCHMARKS.md` contains release-build wall times and simple ratios against
       the 149.94-second reference.
 - [x] The example README contains a normal user command with the selected
       defaults, without requiring internal Blockflow APIs.
