@@ -11,9 +11,9 @@ is not necessarily an optimization of the same computation.
 
 | Workload | Report |
 | --- | --- |
-| Segmentation pipelines and model-backed examples | [Current benchmark overview](https://github.com/henriksson-lab/blockflow/blob/main/BENCHMARKS.md) |
+| Segmentation pipelines and model-backed examples | [Current benchmark overview](https://github.com/henriksson-lab/blockflow/blob/main/docs/benchmarks/BENCHMARKS.md) |
 | Finite-PSF RL/SHB, including original Deconwolf C | [Deconvolution measurements and raw records](https://github.com/henriksson-lab/blockflow/blob/main/examples/deconvolution-ome-zarr/benchmark/README.md) |
-| Earlier pipeline measurements | [Archived results](https://github.com/henriksson-lab/blockflow/blob/main/OLD_BENCHMARKS.md) |
+| Earlier pipeline measurements | [Archived results](https://github.com/henriksson-lab/blockflow/blob/main/docs/benchmarks/OLD_BENCHMARKS.md) |
 
 Use the reproduction commands and raw records in the report matching your
 workload. The site does not execute benchmarks during rendering or translate a
