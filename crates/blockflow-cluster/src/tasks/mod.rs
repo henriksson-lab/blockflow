@@ -458,8 +458,9 @@ impl State {
                  worker speaks {protocol}; run the same build on both ends"
             ));
         }
-        let info: WorkerInfo = serde_json::from_value(body.get("worker").cloned().unwrap_or_default())
-            .map_err(|err| format!("a join without a usable \"worker\": {err}"))?;
+        let info: WorkerInfo =
+            serde_json::from_value(body.get("worker").cloned().unwrap_or_default())
+                .map_err(|err| format!("a join without a usable \"worker\": {err}"))?;
         if info.id.is_empty() {
             return Err("a worker id may not be empty".to_string());
         }
@@ -491,14 +492,24 @@ impl State {
             .ok_or("a pull without \"worker\"")?
             .to_string();
         // Results first, from anyone: tasks are idempotent and a result is a result.
-        for item in body.get("completed").and_then(Value::as_array).into_iter().flatten() {
+        for item in body
+            .get("completed")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
             let attempt = item.get("attempt").and_then(Value::as_u64).unwrap_or(0) as u32;
             let elapsed = item.get("elapsed_ms").and_then(Value::as_u64).unwrap_or(0);
             let result = item.get("result").cloned().unwrap_or(Value::Null);
             self.complete(&worker, id, attempt, result, elapsed);
         }
-        for item in body.get("failed").and_then(Value::as_array).into_iter().flatten() {
+        for item in body
+            .get("failed")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
             let attempt = item.get("attempt").and_then(Value::as_u64).unwrap_or(0) as u32;
             let error = item
@@ -629,7 +640,9 @@ impl TaskServer {
                                 }
                             }
                         })
-                        .map_err(|err| Error::backend(format!("starting the lease reaper: {err}")))?,
+                        .map_err(|err| {
+                            Error::backend(format!("starting the lease reaper: {err}"))
+                        })?,
                 )
             }
             None => None,
@@ -762,7 +775,9 @@ fn route(state: &Arc<Mutex<State>>, request: &Request) -> Response {
         ("GET", path::STATUS) => {
             serde_json::to_value(state.snapshot()).map_err(|err| err.to_string())
         }
-        (method, other) => return reply(404, json!({"error": format!("no route {method} {other}")})),
+        (method, other) => {
+            return reply(404, json!({"error": format!("no route {method} {other}")}))
+        }
     };
     match answer {
         Ok(value) => reply(200, value),

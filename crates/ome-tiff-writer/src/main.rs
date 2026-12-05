@@ -17,14 +17,26 @@ fn main() {
         usage();
     }
     let (inp, out) = (PathBuf::from(&a[0]), PathBuf::from(&a[1]));
-    let mut opt = Options { tile: 512, split_z: None, compression: Compression::Zstd(3), max_levels: None };
+    let mut opt = Options {
+        tile: 512,
+        split_z: None,
+        compression: Compression::Zstd(3),
+        max_levels: None,
+    };
     let (mut comp, mut level, mut threads) = ("zstd".to_string(), None::<i64>, 24usize);
     let mut i = 2;
     while i < a.len() {
         let v = a.get(i + 1).cloned().unwrap_or_else(|| usage());
         match a[i].as_str() {
             "--tile" => opt.tile = v.parse().expect("tile"),
-            "--split" => opt.split_z = Some(v.strip_prefix("z:").unwrap_or_else(|| usage()).parse().expect("split")),
+            "--split" => {
+                opt.split_z = Some(
+                    v.strip_prefix("z:")
+                        .unwrap_or_else(|| usage())
+                        .parse()
+                        .expect("split"),
+                )
+            }
             "--compression" => comp = v,
             "--level" => level = Some(v.parse().expect("level")),
             "--max-levels" => opt.max_levels = Some(v.parse().expect("levels")),
@@ -42,7 +54,10 @@ fn main() {
         "deflate" => Compression::Deflate(level.unwrap_or(6) as u32),
         _ => usage(),
     };
-    rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().unwrap();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .unwrap();
     if out.exists() {
         eprintln!("{} exists", out.display());
         std::process::exit(1);

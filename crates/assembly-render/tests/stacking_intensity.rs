@@ -17,7 +17,10 @@ use serde_json::json;
 const N: [usize; 3] = [32, 32, 40]; // source x, y, z (10 um voxels)
 
 fn write_npy_zeros(path: &Path, shape: [usize; 3]) {
-    let mut h = format!("{{'descr': '<f4', 'fortran_order': False, 'shape': ({}, {}, {}), }}", shape[0], shape[1], shape[2]);
+    let mut h = format!(
+        "{{'descr': '<f4', 'fortran_order': False, 'shape': ({}, {}, {}), }}",
+        shape[0], shape[1], shape[2]
+    );
     while (10 + h.len() + 1) % 64 != 0 {
         h.push(' ');
     }
@@ -40,13 +43,26 @@ fn write_source(dir: &Path) {
         dtype: Dtype::U16,
         zstd_level: 1,
     };
-    lay.create(&dir.join("0"), &["t", "c", "z", "y", "x"]).unwrap();
+    lay.create(&dir.join("0"), &["t", "c", "z", "y", "x"])
+        .unwrap();
     for (c, v) in [1000u16, 400].into_iter().enumerate() {
-        lay.write_block(&dir.join("0"), &[0, c, 0, 0, 0], &vec![v; N.iter().product()]).unwrap();
+        lay.write_block(
+            &dir.join("0"),
+            &[0, c, 0, 0, 0],
+            &vec![v; N.iter().product()],
+        )
+        .unwrap();
     }
 }
 
-fn piece(id: &str, label: u64, disk: u64, src: &Path, base_um: f64, t_um: f64) -> serde_json::Value {
+fn piece(
+    id: &str,
+    label: u64,
+    disk: u64,
+    src: &Path,
+    base_um: f64,
+    t_um: f64,
+) -> serde_json::Value {
     let ext = [(N[0] as f64 - 1.0) * 10.0, (N[1] as f64 - 1.0) * 10.0];
     json!({
         "id": id, "label": label, "disk": disk,
@@ -83,7 +99,12 @@ fn setup(root: &Path) -> PathBuf {
     p
 }
 
-fn render(man: &Manifest, out: &Path, pitch: f64, intensity: Option<Arc<Intensity>>) -> (Vec<u16>, [usize; 3]) {
+fn render(
+    man: &Manifest,
+    out: &Path,
+    pitch: f64,
+    intensity: Option<Arc<Intensity>>,
+) -> (Vec<u16>, [usize; 3]) {
     let _ = std::fs::remove_dir_all(out);
     let cfg = Config {
         pitch,
@@ -110,7 +131,11 @@ fn render(man: &Manifest, out: &Path, pitch: f64, intensity: Option<Arc<Intensit
     r.run().unwrap();
     let s = r.shapes[0];
     let a = ZArray::open(out.join("0")).unwrap();
-    (a.read_region_u16(&[0, 0, 0, 0, 0], &[1, 3, s[2], s[1], s[0]]).unwrap(), s)
+    (
+        a.read_region_u16(&[0, 0, 0, 0, 0], &[1, 3, s[2], s[1], s[0]])
+            .unwrap(),
+        s,
+    )
 }
 
 #[test]
@@ -125,7 +150,12 @@ fn contiguous_junction_and_intensity() {
     let it = Arc::new(Intensity::from_json(&iv, &ids, &man.channels).unwrap());
     for pitch in [10.0, 7.0, 13.0, 80.0] {
         for corr in [false, true] {
-            let (d, s) = render(&man, &root.join(format!("out_{pitch}_{corr}.ome.zarr")), pitch, corr.then(|| it.clone()));
+            let (d, s) = render(
+                &man,
+                &root.join(format!("out_{pitch}_{corr}.ome.zarr")),
+                pitch,
+                corr.then(|| it.clone()),
+            );
             let plane = s[0] * s[1];
             let vol = plane * s[2];
             // tissue rows: every voxel centre inside the source xy box, z in [0, 350)
@@ -136,7 +166,13 @@ fn contiguous_junction_and_intensity() {
             for z in 0..s[2] {
                 let zc = z as f64 * pitch;
                 // the upper disk's source has 40 z voxels (to 390 um): rows past 157 um of it are outside its gate
-                let want = if z < junction { 1 } else if z < top { 2 } else { 0 };
+                let want = if z < junction {
+                    1
+                } else if z < top {
+                    2
+                } else {
+                    0
+                };
                 for y in 0..ny.min(s[1]) {
                     for x in 0..nx.min(s[0]) {
                         let i = z * plane + y * s[0] + x;
@@ -149,19 +185,30 @@ fn contiguous_junction_and_intensity() {
                             _ => unreachable!(),
                         };
                         // a doubly covered voxel would be the mean of 1000 and 2000 (or 400 and 250)
-                        assert_eq!((c0, c1), (e0, e1), "pitch {pitch} corr {corr}: row {z} x {x} y {y}");
+                        assert_eq!(
+                            (c0, c1),
+                            (e0, e1),
+                            "pitch {pitch} corr {corr}: row {z} x {x} y {y}"
+                        );
                     }
                 }
             }
             // the attrs carry the correction (or say there was none) and the disk rows at this pitch
-            let attrs: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join(format!("out_{pitch}_{corr}.ome.zarr/zarr.json"))).unwrap()).unwrap();
+            let attrs: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(root.join(format!("out_{pitch}_{corr}.ome.zarr/zarr.json")))
+                    .unwrap(),
+            )
+            .unwrap();
             let ia = &attrs["attributes"]["assembly_render"]["intensity"];
             assert_eq!(ia.is_null(), !corr);
             if corr {
                 assert_eq!(ia["applied"]["b"]["C0"]["gain"], 2.0);
                 assert_eq!(ia["identity_pieces"], json!(["a"]));
             }
-            assert_eq!(attrs["attributes"]["whole_organ"]["disk_rows"]["2"], json!([junction, top]));
+            assert_eq!(
+                attrs["attributes"]["whole_organ"]["disk_rows"]["2"],
+                json!([junction, top])
+            );
         }
     }
 }

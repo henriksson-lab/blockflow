@@ -73,8 +73,17 @@ pub fn default_worker_id() -> String {
 }
 
 enum Outcome {
-    Done { id: String, attempt: u32, result: Value, elapsed_ms: u64 },
-    Failed { id: String, attempt: u32, error: String },
+    Done {
+        id: String,
+        attempt: u32,
+        result: Value,
+        elapsed_ms: u64,
+    },
+    Failed {
+        id: String,
+        attempt: u32,
+        error: String,
+    },
 }
 
 /// Run until the coordinator says `finished` (or a configured exit applies).
@@ -120,7 +129,11 @@ where
             }
             Err(error) => {
                 failed += 1;
-                Outcome::Failed { id: task.id.clone(), attempt: task.attempt, error }
+                Outcome::Failed {
+                    id: task.id.clone(),
+                    attempt: task.attempt,
+                    error,
+                }
             }
         };
         if out_tx.send(outcome).is_err() {
@@ -131,7 +144,12 @@ where
     let reason = comms
         .join()
         .map_err(|_| Error::backend("the worker's comms thread panicked"))??;
-    Ok(WorkerSummary { worker: id, completed, failed, reason })
+    Ok(WorkerSummary {
+        worker: id,
+        completed,
+        failed,
+        reason,
+    })
 }
 
 fn join(client: &mut Client, info: &WorkerInfo) -> Result<Option<Duration>> {
@@ -232,9 +250,16 @@ fn communicate(
         match reply.get("state").and_then(Value::as_str).unwrap_or("wait") {
             "tasks" => {
                 idle_since = None;
-                for task in reply.get("tasks").and_then(Value::as_array).into_iter().flatten() {
-                    let task: TaskEnvelope = serde_json::from_value(task.clone())
-                        .map_err(|err| Error::backend(format!("a task that does not parse: {err}")))?;
+                for task in reply
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    let task: TaskEnvelope =
+                        serde_json::from_value(task.clone()).map_err(|err| {
+                            Error::backend(format!("a task that does not parse: {err}"))
+                        })?;
                     held.insert(task.id.clone(), task.attempt);
                     received += 1;
                     if task_tx.send(task).is_err() {
@@ -252,7 +277,10 @@ fn communicate(
                 next_pull = Instant::now() + Duration::from_millis(after);
                 if held.is_empty() {
                     let since = *idle_since.get_or_insert(now);
-                    if config.idle_exit.is_some_and(|idle| now.duration_since(since) >= idle) {
+                    if config
+                        .idle_exit
+                        .is_some_and(|idle| now.duration_since(since) >= idle)
+                    {
                         break "idle";
                     }
                 }
@@ -271,9 +299,16 @@ fn absorb(
     failed: &mut Vec<Value>,
 ) {
     match outcome {
-        Outcome::Done { id, attempt, result, elapsed_ms } => {
+        Outcome::Done {
+            id,
+            attempt,
+            result,
+            elapsed_ms,
+        } => {
             held.remove(&id);
-            completed.push(json!({"id": id, "attempt": attempt, "result": result, "elapsed_ms": elapsed_ms}));
+            completed.push(
+                json!({"id": id, "attempt": attempt, "result": result, "elapsed_ms": elapsed_ms}),
+            );
         }
         Outcome::Failed { id, attempt, error } => {
             held.remove(&id);

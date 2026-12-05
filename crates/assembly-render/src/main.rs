@@ -37,12 +37,18 @@ fn usage() -> ! {
 }
 
 fn triple(s: &str) -> [usize; 3] {
-    let v: Vec<usize> = s.split(',').map(|x| x.trim().parse().expect("integer")).collect();
+    let v: Vec<usize> = s
+        .split(',')
+        .map(|x| x.trim().parse().expect("integer"))
+        .collect();
     [v[0], v[1], v[2]]
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
 }
 
 fn main() {
@@ -76,10 +82,20 @@ fn run() -> Result<()> {
             a.get(*i).cloned().unwrap_or_else(|| usage())
         };
         match a[i].as_str() {
-            "--pitch" => pitch = Some(next(&mut i).trim_end_matches("um").parse::<f64>().expect("pitch")),
+            "--pitch" => {
+                pitch = Some(
+                    next(&mut i)
+                        .trim_end_matches("um")
+                        .parse::<f64>()
+                        .expect("pitch"),
+                )
+            }
             "--out" => out = Some(PathBuf::from(next(&mut i))),
             "--region" => {
-                let v: Vec<f64> = next(&mut i).split(',').map(|x| x.parse().expect("region")).collect();
+                let v: Vec<f64> = next(&mut i)
+                    .split(',')
+                    .map(|x| x.parse().expect("region"))
+                    .collect();
                 assert_eq!(v.len(), 6, "--region x0,y0,z0,x1,y1,z1");
                 region = Some([[v[0], v[3]], [v[1], v[4]], [v[2], v[5]]]);
             }
@@ -107,10 +123,18 @@ fn run() -> Result<()> {
         }
         i += 1;
     }
-    let (Some(pitch), Some(out)) = (pitch, out) else { usage() };
-    rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().map_err(|e| Error(e.to_string()))?;
+    let (Some(pitch), Some(out)) = (pitch, out) else {
+        usage()
+    };
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .map_err(|e| Error(e.to_string()))?;
     if out.exists() && !dry {
-        return Err(Error(format!("{} exists; pick a new name (catalogued volumes are never replaced)", out.display())));
+        return Err(Error(format!(
+            "{} exists; pick a new name (catalogued volumes are never replaced)",
+            out.display()
+        )));
     }
     let name = out.file_name().unwrap().to_string_lossy().to_string();
     let parent = out.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -118,11 +142,20 @@ fn run() -> Result<()> {
     let work = work.unwrap_or_else(|| parent.join(format!(".tmp_{name}.work")));
     let t_load = Instant::now();
     let man = Manifest::load(&man_path)?;
-    eprintln!("manifest: {} pieces, loaded in {:.1}s", man.pieces.len(), t_load.elapsed().as_secs_f64());
+    eprintln!(
+        "manifest: {} pieces, loaded in {:.1}s",
+        man.pieces.len(),
+        t_load.elapsed().as_secs_f64()
+    );
     let intensity = match &intensity_path {
         Some(ip) => {
             let it = Intensity::load(ip, &man)?;
-            eprintln!("intensity: {} ({} pieces corrected, {} identity)", ip.display(), man.pieces.len() - it.identity_pieces.len(), it.identity_pieces.len());
+            eprintln!(
+                "intensity: {} ({} pieces corrected, {} identity)",
+                ip.display(),
+                man.pieces.len() - it.identity_pieces.len(),
+                it.identity_pieces.len()
+            );
             Some(Arc::new(it))
         }
         None => None,
@@ -148,8 +181,11 @@ fn run() -> Result<()> {
     };
     let r = Renderer::new(&man, cfg)?;
     if dry {
-        println!("{}", json!({"shapes_xyz": r.shapes, "leaf_blocks": r.stats.leaves_total.load(Ordering::Relaxed),
-            "leaf_voxels": r.stats.leaves_total.load(Ordering::Relaxed) as f64 * shard.iter().product::<usize>() as f64}));
+        println!(
+            "{}",
+            json!({"shapes_xyz": r.shapes, "leaf_blocks": r.stats.leaves_total.load(Ordering::Relaxed),
+            "leaf_voxels": r.stats.leaves_total.load(Ordering::Relaxed) as f64 * shard.iter().product::<usize>() as f64})
+        );
         return Ok(());
     }
     let params = r.params_json();
@@ -157,7 +193,10 @@ fn run() -> Result<()> {
     if pfile.exists() {
         let old = read_json(&pfile)?;
         if old != params {
-            return Err(Error(format!("{} holds a different run's parameters; resume needs identical arguments", pfile.display())));
+            return Err(Error(format!(
+                "{} holds a different run's parameters; resume needs identical arguments",
+                pfile.display()
+            )));
         }
         eprintln!("resuming: {} journaled nodes", r.resumed());
     } else {
@@ -175,7 +214,9 @@ fn run() -> Result<()> {
     let header = json!({"type": "run_started", "schema": blockflow_progress::SCHEMA, "version": blockflow_progress::VERSION,
         "level": "summary", "run": name, "t_unix_ms": now_ms(), "strategy": "assembly-render octree",
         "volume": r.shapes[0], "tasks": r.stats.leaves_total.load(Ordering::Relaxed), "phases": []});
-    let pw = Arc::new(std::sync::Mutex::new(blockflow_progress::StreamWriter::create(work.join("progress.jsonl"), header)?));
+    let pw = Arc::new(std::sync::Mutex::new(
+        blockflow_progress::StreamWriter::create(work.join("progress.jsonl"), header)?,
+    ));
     let t0 = Instant::now();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let result = std::thread::scope(|s| {
@@ -236,7 +277,10 @@ fn run() -> Result<()> {
                 "tasks": st.leaves_total.load(Ordering::Relaxed), "done": [st.leaves_done.load(Ordering::Relaxed)]}),
         true,
     );
-    write_atomic(&work.join("stats.json"), serde_json::to_string_pretty(&stats)?.as_bytes())?;
+    write_atomic(
+        &work.join("stats.json"),
+        serde_json::to_string_pretty(&stats)?.as_bytes(),
+    )?;
     result?;
     r.write_metadata(json!({"status": "complete", "stats": stats}))?;
     std::fs::rename(&tmp, &out)?;

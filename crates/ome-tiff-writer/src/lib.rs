@@ -56,7 +56,10 @@ impl Source {
         let attrs = g["attributes"].clone();
         let ms = &attrs["ome"]["multiscales"][0];
         let mut levels = vec![];
-        for d in ms["datasets"].as_array().ok_or(Error("no multiscales datasets".into()))? {
+        for d in ms["datasets"]
+            .as_array()
+            .ok_or(Error("no multiscales datasets".into()))?
+        {
             levels.push(ZArray::open(dir.join(d["path"].as_str().unwrap()))?);
         }
         let t0 = &ms["datasets"][0]["coordinateTransformations"];
@@ -65,7 +68,12 @@ impl Source {
         let f = |v: &Value, i: usize| v[i].as_f64().unwrap_or(0.0);
         let nc = levels[0].shape[1];
         let channels = (0..nc)
-            .map(|c| attrs["ome"]["omero"]["channels"][c]["label"].as_str().map(String::from).unwrap_or(format!("C{c}")))
+            .map(|c| {
+                attrs["ome"]["omero"]["channels"][c]["label"]
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or(format!("C{c}"))
+            })
             .collect();
         for l in &levels {
             if l.ndim() != 5 || l.shape[0] != 1 {
@@ -93,11 +101,21 @@ fn uuid() -> String {
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("urn:uuid:{}-{}-{}-{}-{}", h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
+    format!(
+        "urn:uuid:{}-{}-{}-{}-{}",
+        h[0..4].concat(),
+        h[4..6].concat(),
+        h[6..8].concat(),
+        h[8..10].concat(),
+        h[10..16].concat()
+    )
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// One output file: its z range, name and UUID.
@@ -121,7 +139,10 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
         parts[this].uuid,
         env!("CARGO_PKG_VERSION")
     ));
-    o.push_str(&format!("<Image ID=\"Image:0\" Name=\"{}\">", esc(&src.name)));
+    o.push_str(&format!(
+        "<Image ID=\"Image:0\" Name=\"{}\">",
+        esc(&src.name)
+    ));
     o.push_str(&format!(
         "<Pixels ID=\"Pixels:0\" DimensionOrder=\"XYCZT\" Type=\"uint16\" SignificantBits=\"16\" BigEndian=\"false\" Interleaved=\"false\" \
          SizeX=\"{x}\" SizeY=\"{y}\" SizeZ=\"{z}\" SizeC=\"{c}\" SizeT=\"1\" PhysicalSizeX=\"{}\" PhysicalSizeXUnit=\"µm\" \
@@ -129,7 +150,10 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
         src.scale_zyx[2], src.scale_zyx[1], src.scale_zyx[0]
     ));
     for (i, n) in src.channels.iter().enumerate() {
-        o.push_str(&format!("<Channel ID=\"Channel:0:{i}\" Name=\"{}\" SamplesPerPixel=\"1\"/>", esc(n)));
+        o.push_str(&format!(
+            "<Channel ID=\"Channel:0:{i}\" Name=\"{}\" SamplesPerPixel=\"1\"/>",
+            esc(n)
+        ));
     }
     if parts.len() == 1 {
         o.push_str(&format!("<TiffData IFD=\"0\" PlaneCount=\"{}\"/>", z * c));
@@ -151,13 +175,18 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
         o.push_str("<AnnotationRef ID=\"Annotation:1\"/>");
     }
     o.push_str("</Image><StructuredAnnotations>");
-    o.push_str("<MapAnnotation ID=\"Annotation:0\" Namespace=\"ome-tiff-writer/provenance\"><Value>");
+    o.push_str(
+        "<MapAnnotation ID=\"Annotation:0\" Namespace=\"ome-tiff-writer/provenance\"><Value>",
+    );
     let mut kv = vec![
         ("source_zarr".to_string(), src.dir.display().to_string()),
         ("origin_um_x".into(), src.origin_zyx[2].to_string()),
         ("origin_um_y".into(), src.origin_zyx[1].to_string()),
         ("origin_um_z".into(), src.origin_zyx[0].to_string()),
-        ("pyramid".into(), "SubIFD k = zarr level k, plane z >> k (XY sizes of level k)".into()),
+        (
+            "pyramid".into(),
+            "SubIFD k = zarr level k, plane z >> k (XY sizes of level k)".into(),
+        ),
     ];
     if let Some(ar) = src.attrs.get("assembly_render") {
         if let Some(a) = ar["provenance"]["assembly"].as_str() {
@@ -179,7 +208,9 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
     o.push_str("</Value></MapAnnotation>");
     if let Some(si) = src.attrs.get("source_index").and_then(|v| v.as_object()) {
         let ch = src.channels.iter().position(|c| c == "source_piece");
-        o.push_str("<MapAnnotation ID=\"Annotation:1\" Namespace=\"ome-tiff-writer/source_index\"><Value>");
+        o.push_str(
+            "<MapAnnotation ID=\"Annotation:1\" Namespace=\"ome-tiff-writer/source_index\"><Value>",
+        );
         if let Some(ch) = ch {
             o.push_str(&format!("<M K=\"channel\">{ch}</M>"));
         }
@@ -188,7 +219,11 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
         for k in keys {
             let e = &si[k];
             let v = match e["piece"].as_str() {
-                Some(p) => format!("piece={p};disk={};source={}", e["disk"], e["source"].as_str().unwrap_or("")),
+                Some(p) => format!(
+                    "piece={p};disk={};source={}",
+                    e["disk"],
+                    e["source"].as_str().unwrap_or("")
+                ),
                 None => "none".to_string(),
             };
             o.push_str(&format!("<M K=\"{}\">{}</M>", esc(k), esc(&v)));
@@ -230,10 +265,19 @@ pub fn convert(input: &Path, output: &Path, opt: &Options) -> Result<Report> {
     let s0 = src.levels[0].shape.clone();
     let nz = s0[2];
     let name = output.file_name().unwrap().to_string_lossy().to_string();
-    let stem = name.strip_suffix(".ome.tif").or(name.strip_suffix(".ome.tiff")).unwrap_or(&name).to_string();
+    let stem = name
+        .strip_suffix(".ome.tif")
+        .or(name.strip_suffix(".ome.tiff"))
+        .unwrap_or(&name)
+        .to_string();
     let dir = output.parent().unwrap_or(Path::new("."));
     let parts: Vec<Part> = match opt.split_z {
-        None => vec![Part { path: output.to_path_buf(), z0: 0, z1: nz, uuid: uuid() }],
+        None => vec![Part {
+            path: output.to_path_buf(),
+            z0: 0,
+            z1: nz,
+            uuid: uuid(),
+        }],
         Some(n) => (0..nz.div_ceil(n))
             .map(|i| Part {
                 path: dir.join(format!("{stem}_z{:05}.ome.tif", i * n)),
@@ -243,7 +287,12 @@ pub fn convert(input: &Path, output: &Path, opt: &Options) -> Result<Report> {
             })
             .collect(),
     };
-    let mut rep = Report { files: vec![], bytes: 0, tiles: 0, zero_tiles: 0 };
+    let mut rep = Report {
+        files: vec![],
+        bytes: 0,
+        tiles: 0,
+        zero_tiles: 0,
+    };
     for (i, p) in parts.iter().enumerate() {
         let (b, t, zt) = write_part(&src, &parts, i, opt)?;
         rep.files.push(p.path.clone());
@@ -260,7 +309,10 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
     let nl = opt.max_levels.unwrap_or(usize::MAX).min(src.levels.len());
     let nc = src.levels[0].shape[1];
     let t = opt.tile;
-    let tmp = part.path.with_file_name(format!(".{}.part", part.path.file_name().unwrap().to_string_lossy()));
+    let tmp = part.path.with_file_name(format!(
+        ".{}.part",
+        part.path.file_name().unwrap().to_string_lossy()
+    ));
     let mut f = BufWriter::with_capacity(64 << 20, File::create(&tmp)?);
     // header: II, 43, 8, 0, first IFD offset (patched)
     f.write_all(&[b'I', b'I', 43, 0, 8, 0, 0, 0])?;
@@ -291,9 +343,15 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
                         let y0 = tyi * t;
                         let y1 = (y0 + t).min(yk);
                         let res = (|| -> Result<Batch> {
-                            let r = a.read_region_u16(&[0, 0, z0, y0, 0], &[1, nc, z1 - z0, y1 - y0, xk])?;
-                            let jobs: Vec<(usize, usize, usize)> =
-                                (z0..z1).flat_map(|z| (0..nc).flat_map(move |c| (0..txn).map(move |x| (z, c, x)))).collect();
+                            let r = a.read_region_u16(
+                                &[0, 0, z0, y0, 0],
+                                &[1, nc, z1 - z0, y1 - y0, xk],
+                            )?;
+                            let jobs: Vec<(usize, usize, usize)> = (z0..z1)
+                                .flat_map(|z| {
+                                    (0..nc).flat_map(move |c| (0..txn).map(move |x| (z, c, x)))
+                                })
+                                .collect();
                             let enc: Vec<Option<Vec<u8>>> = jobs
                                 .par_iter()
                                 .map(|&(z, c, xi)| {
@@ -312,7 +370,8 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
                                     if !any {
                                         return Ok(None);
                                     }
-                                    let raw: Vec<u8> = tile.iter().flat_map(|v| v.to_le_bytes()).collect();
+                                    let raw: Vec<u8> =
+                                        tile.iter().flat_map(|v| v.to_le_bytes()).collect();
                                     compress(opt.compression, &raw).map(Some)
                                 })
                                 .collect::<Result<_>>()?;
@@ -375,14 +434,35 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
             for k in 1..nl {
                 let a = &src.levels[k];
                 let zk = (z >> k).min(a.shape[2] - 1);
-                let tiles = table.get(&(k, zk, c)).ok_or(Error(format!("missing tiles level {k} z {zk} c {c}")))?;
-                let (off, _) = write_ifd(&mut f, &mut pos, 1, a.shape[4], a.shape[3], t, comp_tag, tiles, None, &[])?;
+                let tiles = table
+                    .get(&(k, zk, c))
+                    .ok_or(Error(format!("missing tiles level {k} z {zk} c {c}")))?;
+                let (off, _) = write_ifd(
+                    &mut f,
+                    &mut pos,
+                    1,
+                    a.shape[4],
+                    a.shape[3],
+                    t,
+                    comp_tag,
+                    tiles,
+                    None,
+                    &[],
+                )?;
                 subs.push(off);
             }
             let a = &src.levels[0];
-            let tiles = table.get(&(0, z, c)).ok_or(Error(format!("missing tiles z {z} c {c}")))?;
-            let d = if z == part.z0 && c == 0 { Some(desc.as_str()) } else { None };
-            let (off, next_ptr) = write_ifd(&mut f, &mut pos, 0, a.shape[4], a.shape[3], t, comp_tag, tiles, d, &subs)?;
+            let tiles = table
+                .get(&(0, z, c))
+                .ok_or(Error(format!("missing tiles z {z} c {c}")))?;
+            let d = if z == part.z0 && c == 0 {
+                Some(desc.as_str())
+            } else {
+                None
+            };
+            let (off, next_ptr) = write_ifd(
+                &mut f, &mut pos, 0, a.shape[4], a.shape[3], t, comp_tag, tiles, d, &subs,
+            )?;
             match prev_next_ptr {
                 None => first_main = off,
                 Some(p) => {
@@ -473,7 +553,11 @@ fn write_ifd(
     }
     if !subifds.is_empty() {
         let b: Vec<u8> = subifds.iter().flat_map(|o| o.to_le_bytes()).collect();
-        let v = if subifds.len() == 1 { b[..8].try_into().unwrap() } else { ext(&b).to_le_bytes() };
+        let v = if subifds.len() == 1 {
+            b[..8].try_into().unwrap()
+        } else {
+            ext(&b).to_le_bytes()
+        };
         e.push((330, 18, subifds.len() as u64, v));
     }
     e.push((339, 3, 1, short(1)));

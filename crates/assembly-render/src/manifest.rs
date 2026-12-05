@@ -27,14 +27,35 @@ pub fn read_npy_f32(path: &Path) -> Result<(Vec<f32>, Vec<usize>)> {
     if b.len() < 10 || &b[..6] != b"\x93NUMPY" {
         return err(format!("{}: not an npy file", path.display()));
     }
-    let (hlen, hstart) = if b[6] == 1 { (u16::from_le_bytes([b[8], b[9]]) as usize, 10) } else { (u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize, 12) };
+    let (hlen, hstart) = if b[6] == 1 {
+        (u16::from_le_bytes([b[8], b[9]]) as usize, 10)
+    } else {
+        (
+            u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize,
+            12,
+        )
+    };
     let h = String::from_utf8_lossy(&b[hstart..hstart + hlen]).to_string();
     if !h.contains("'descr': '<f4'") || h.contains("'fortran_order': True") {
-        return err(format!("{}: need little-endian float32 C order, got {h}", path.display()));
+        return err(format!(
+            "{}: need little-endian float32 C order, got {h}",
+            path.display()
+        ));
     }
-    let s = h.split("'shape': (").nth(1).and_then(|s| s.split(')').next()).ok_or(Error("npy: no shape".into()))?;
-    let shape: Vec<usize> = s.split(',').filter(|x| !x.trim().is_empty()).map(|x| x.trim().parse().unwrap()).collect();
-    let data: Vec<f32> = b[hstart + hlen..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+    let s = h
+        .split("'shape': (")
+        .nth(1)
+        .and_then(|s| s.split(')').next())
+        .ok_or(Error("npy: no shape".into()))?;
+    let shape: Vec<usize> = s
+        .split(',')
+        .filter(|x| !x.trim().is_empty())
+        .map(|x| x.trim().parse().unwrap())
+        .collect();
+    let data: Vec<f32> = b[hstart + hlen..]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
     if data.len() != shape.iter().product::<usize>() {
         return err(format!("{}: size mismatch", path.display()));
     }
@@ -109,11 +130,17 @@ pub struct Manifest {
 }
 
 fn f3(v: &Value) -> Result<[f64; 3]> {
-    let a = v.as_array().ok_or(Error(format!("expected 3-vector, got {v}")))?;
+    let a = v
+        .as_array()
+        .ok_or(Error(format!("expected 3-vector, got {v}")))?;
     if a.len() != 3 {
         return err("expected 3-vector");
     }
-    Ok([a[0].as_f64().unwrap(), a[1].as_f64().unwrap(), a[2].as_f64().unwrap()])
+    Ok([
+        a[0].as_f64().unwrap(),
+        a[1].as_f64().unwrap(),
+        a[2].as_f64().unwrap(),
+    ])
 }
 fn f2(v: &Value) -> [f64; 2] {
     [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()]
@@ -129,64 +156,95 @@ impl Manifest {
         let cv = &json["canvas"];
         let origin_um = f3(&cv["origin_um_xyz"])?;
         let extent_um = f3(&cv["extent_um_xyz"])?;
-        let channels = json["channels"].as_array().unwrap().iter().map(|c| c["label"].as_str().unwrap().to_string()).collect();
+        let channels = json["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["label"].as_str().unwrap().to_string())
+            .collect();
         use rayon::prelude::*;
-        let pieces: Vec<Piece> = json["pieces"].as_array().unwrap().par_iter().map(|p| -> Result<Piece> {
-            let src = &p["source"];
-            let spath = PathBuf::from(src["path"].as_str().unwrap());
-            let mut levels = vec![];
-            let mut arrays = vec![];
-            for l in src["levels"].as_array().unwrap() {
-                let sh = l["shape_tczyx"].as_array().unwrap();
-                let s = f3(&l["scale_zyx_um"])?;
-                let t = f3(&l["translation_zyx_um"])?;
-                let lv = SourceLevel {
-                    path: l["path"].as_str().unwrap().to_string(),
-                    shape_xyz: [sh[4].as_u64().unwrap() as usize, sh[3].as_u64().unwrap() as usize, sh[2].as_u64().unwrap() as usize],
-                    channels: sh[1].as_u64().unwrap() as usize,
-                    scale_um: [s[2], s[1], s[0]],
-                    trans_um: [t[2], t[1], t[0]],
-                };
-                arrays.push(ZArray::open(spath.join(&lv.path))?);
-                levels.push(lv);
-            }
-            let fl = &p["flatten"]["off"];
-            let (data, shape) = read_npy_f32(&dir.join(fl["file"].as_str().unwrap()))?;
-            let off = Grid3 { data, shape: [shape[0], shape[1], shape[2]], origin: f3(&fl["origin_mm_xyz"])?, spacing: f3(&fl["spacing_mm_xyz"])? };
-            let mj = p["out_um_to_q_mm"].as_array().unwrap();
-            let mut m = [[0f64; 4]; 3];
-            for r in 0..3 {
-                for c in 0..4 {
-                    m[r][c] = mj[r][c].as_f64().unwrap();
+        let pieces: Vec<Piece> = json["pieces"]
+            .as_array()
+            .unwrap()
+            .par_iter()
+            .map(|p| -> Result<Piece> {
+                let src = &p["source"];
+                let spath = PathBuf::from(src["path"].as_str().unwrap());
+                let mut levels = vec![];
+                let mut arrays = vec![];
+                for l in src["levels"].as_array().unwrap() {
+                    let sh = l["shape_tczyx"].as_array().unwrap();
+                    let s = f3(&l["scale_zyx_um"])?;
+                    let t = f3(&l["translation_zyx_um"])?;
+                    let lv = SourceLevel {
+                        path: l["path"].as_str().unwrap().to_string(),
+                        shape_xyz: [
+                            sh[4].as_u64().unwrap() as usize,
+                            sh[3].as_u64().unwrap() as usize,
+                            sh[2].as_u64().unwrap() as usize,
+                        ],
+                        channels: sh[1].as_u64().unwrap() as usize,
+                        scale_um: [s[2], s[1], s[0]],
+                        trans_um: [t[2], t[1], t[0]],
+                    };
+                    arrays.push(ZArray::open(spath.join(&lv.path))?);
+                    levels.push(lv);
                 }
-            }
-            let clip = &p["clip_um"];
-            Ok(Piece {
-                id: p["id"].as_str().unwrap().to_string(),
-                label: p["label"].as_u64().unwrap() as u16,
-                disk: p["disk"].as_i64().unwrap_or(0),
-                source_path: spath,
-                levels,
-                arrays,
-                anchor_um: f3(&src["anchor_um_xyz"])?,
-                m,
-                off,
-                z_base_um: p["gate"]["z_base_um"].as_f64().unwrap(),
-                thickness_um: p["gate"]["thickness_um"].as_f64().unwrap(),
-                clip: [f2(&clip["x"]), f2(&clip["y"]), f2(&clip["z"])],
-                src_lo: f3(&p["source_box_mm_xyz"]["lo"])?,
-                src_hi: f3(&p["source_box_mm_xyz"]["hi"])?,
+                let fl = &p["flatten"]["off"];
+                let (data, shape) = read_npy_f32(&dir.join(fl["file"].as_str().unwrap()))?;
+                let off = Grid3 {
+                    data,
+                    shape: [shape[0], shape[1], shape[2]],
+                    origin: f3(&fl["origin_mm_xyz"])?,
+                    spacing: f3(&fl["spacing_mm_xyz"])?,
+                };
+                let mj = p["out_um_to_q_mm"].as_array().unwrap();
+                let mut m = [[0f64; 4]; 3];
+                for r in 0..3 {
+                    for c in 0..4 {
+                        m[r][c] = mj[r][c].as_f64().unwrap();
+                    }
+                }
+                let clip = &p["clip_um"];
+                Ok(Piece {
+                    id: p["id"].as_str().unwrap().to_string(),
+                    label: p["label"].as_u64().unwrap() as u16,
+                    disk: p["disk"].as_i64().unwrap_or(0),
+                    source_path: spath,
+                    levels,
+                    arrays,
+                    anchor_um: f3(&src["anchor_um_xyz"])?,
+                    m,
+                    off,
+                    z_base_um: p["gate"]["z_base_um"].as_f64().unwrap(),
+                    thickness_um: p["gate"]["thickness_um"].as_f64().unwrap(),
+                    clip: [f2(&clip["x"]), f2(&clip["y"]), f2(&clip["z"])],
+                    src_lo: f3(&p["source_box_mm_xyz"]["lo"])?,
+                    src_hi: f3(&p["source_box_mm_xyz"]["hi"])?,
+                })
             })
-        }).collect::<Result<_>>()?;
+            .collect::<Result<_>>()?;
         let sha256 = sha256_file(path)?;
-        Ok(Manifest { path: path.to_path_buf(), json, origin_um, extent_um, channels, pieces, sha256 })
+        Ok(Manifest {
+            path: path.to_path_buf(),
+            json,
+            origin_um,
+            extent_um,
+            channels,
+            pieces,
+            sha256,
+        })
     }
 }
 
 /// sha256 via the system `sha256sum` (avoids a crypto dependency for one digest).
 pub fn sha256_file(path: &Path) -> Result<String> {
     let o = std::process::Command::new("sha256sum").arg(path).output()?;
-    Ok(String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string())
+    Ok(String::from_utf8_lossy(&o.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string())
 }
 
 impl Piece {
@@ -217,7 +275,12 @@ impl Piece {
     }
     /// The output-voxel index box [lo, hi) of this piece at `pitch` (x, y, z), from
     /// the clip box and the disk gate (h in [0, T]).
-    pub fn voxel_box(&self, origin: [f64; 3], pitch: f64, shape: [usize; 3]) -> Option<[[usize; 2]; 3]> {
+    pub fn voxel_box(
+        &self,
+        origin: [f64; 3],
+        pitch: f64,
+        shape: [usize; 3],
+    ) -> Option<[[usize; 2]; 3]> {
         let eps = 1e-6;
         let mut b = [[0usize; 2]; 3];
         for a in 0..3 {

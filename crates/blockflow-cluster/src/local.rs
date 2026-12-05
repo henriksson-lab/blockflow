@@ -66,9 +66,16 @@ pub fn spawn_workers(
             command.stdout(file).stderr(file2);
         }
         let child = command.spawn().map_err(|err| {
-            Error::backend(format!("starting worker {index} ({}): {err}", program.display()))
+            Error::backend(format!(
+                "starting worker {index} ({}): {err}",
+                program.display()
+            ))
         })?;
-        workers.push(LocalWorker { worker, child, exit: None });
+        workers.push(LocalWorker {
+            worker,
+            child,
+            exit: None,
+        });
     }
     Ok(LocalWorkers { workers })
 }
@@ -147,8 +154,8 @@ impl Drop for LocalWorkers {
 /// For a worker binary started by `spawn_workers`: the address and id it was
 /// given, as a ready `WorkerConfig`.
 pub fn worker_config_from_env() -> Result<crate::tasks::WorkerConfig> {
-    let addr = std::env::var(ADDR_ENV)
-        .map_err(|_| Error::invalid(format!("{ADDR_ENV} is not set")))?;
+    let addr =
+        std::env::var(ADDR_ENV).map_err(|_| Error::invalid(format!("{ADDR_ENV} is not set")))?;
     let addr = crate::net::resolve_one(&addr, crate::DEFAULT_COORDINATOR_PORT)?;
     let mut config = crate::tasks::WorkerConfig::new(addr);
     config.id = std::env::var(WORKER_ENV).ok();

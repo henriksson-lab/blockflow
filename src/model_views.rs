@@ -612,6 +612,7 @@ impl CoverageSample {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 /// Descriptor-only validation: payload bytes, hashes, codes and fractions
 /// must be checked by the consumer when reading arrays.
+#[allow(clippy::large_enum_variant)] // one value per view; boxing would only add an indirection
 pub enum Coverage {
     Constant {
         sample: CoverageSample,

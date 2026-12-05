@@ -44,7 +44,10 @@ pub struct Affine {
 }
 
 impl Affine {
-    pub const IDENTITY: Affine = Affine { gain: 1.0, offset: 0.0 };
+    pub const IDENTITY: Affine = Affine {
+        gain: 1.0,
+        offset: 0.0,
+    };
     /// A zero sample (channel not acquired there) stays zero.
     #[inline]
     pub fn apply(self, v: f32) -> f32 {
@@ -85,11 +88,18 @@ impl Intensity {
         if v["schema"] != SCHEMA {
             return err(format!("intensity file schema is not {SCHEMA}"));
         }
-        let model = v["model"].as_str().unwrap_or("affine_about_offset").to_string();
+        let model = v["model"]
+            .as_str()
+            .unwrap_or("affine_about_offset")
+            .to_string();
         if model != "affine_about_offset" {
-            return err(format!("intensity model {model} not supported (affine_about_offset only)"));
+            return err(format!(
+                "intensity model {model} not supported (affine_about_offset only)"
+            ));
         }
-        let pieces = v["pieces"].as_object().ok_or(Error("intensity: 'pieces' must be an object".into()))?;
+        let pieces = v["pieces"]
+            .as_object()
+            .ok_or(Error("intensity: 'pieces' must be an object".into()))?;
         for k in pieces.keys() {
             if !piece_ids.contains(k) {
                 return err(format!("intensity: piece {k} is not in the manifest"));
@@ -102,17 +112,26 @@ impl Intensity {
             match pieces.get(id) {
                 None => identity_pieces.push(id.clone()),
                 Some(e) => {
-                    let e = e.as_object().ok_or(Error(format!("intensity: piece {id} must be an object")))?;
+                    let e = e
+                        .as_object()
+                        .ok_or(Error(format!("intensity: piece {id} must be an object")))?;
                     for (ch, a) in e {
                         let Some(ci) = channels.iter().position(|c| c == ch) else {
                             return err(format!("intensity: piece {id}: channel {ch} is not a manifest channel {channels:?}"));
                         };
-                        let gain = a["gain"].as_f64().ok_or(Error(format!("intensity: {id}/{ch}: no gain")))?;
+                        let gain = a["gain"]
+                            .as_f64()
+                            .ok_or(Error(format!("intensity: {id}/{ch}: no gain")))?;
                         let offset = a["offset"].as_f64().unwrap_or(0.0);
                         if !(gain.is_finite() && gain > 0.0 && offset.is_finite()) {
-                            return err(format!("intensity: {id}/{ch}: gain must be finite and > 0, offset finite"));
+                            return err(format!(
+                                "intensity: {id}/{ch}: gain must be finite and > 0, offset finite"
+                            ));
                         }
-                        row[ci] = Affine { gain: gain as f32, offset: offset as f32 };
+                        row[ci] = Affine {
+                            gain: gain as f32,
+                            offset: offset as f32,
+                        };
                     }
                 }
             }
@@ -123,7 +142,14 @@ impl Intensity {
         if let Some(o) = provenance.as_object_mut() {
             o.remove("links");
         }
-        Ok(Intensity { path: None, sha256: String::new(), per_piece, identity_pieces, model, provenance })
+        Ok(Intensity {
+            path: None,
+            sha256: String::new(),
+            per_piece,
+            identity_pieces,
+            model,
+            provenance,
+        })
     }
 
     /// Correct one sample's image channels of piece `pi` in place.
@@ -144,8 +170,11 @@ impl Intensity {
             .iter()
             .zip(&self.per_piece)
             .map(|(id, row)| {
-                let m: serde_json::Map<String, Value> =
-                    channels.iter().zip(row).map(|(c, a)| (c.clone(), json!({"gain": a.gain, "offset": a.offset}))).collect();
+                let m: serde_json::Map<String, Value> = channels
+                    .iter()
+                    .zip(row)
+                    .map(|(c, a)| (c.clone(), json!({"gain": a.gain, "offset": a.offset})))
+                    .collect();
                 (id.clone(), Value::Object(m))
             })
             .collect();
@@ -164,15 +193,32 @@ mod tests {
 
     #[test]
     fn affine_about_offset() {
-        let a = Affine { gain: 2.0, offset: 100.0 };
+        let a = Affine {
+            gain: 2.0,
+            offset: 100.0,
+        };
         assert_eq!(a.apply(100.0), 100.0);
         assert_eq!(a.apply(150.0), 200.0);
         assert_eq!(a.apply(40.0), 0.0); // 100 + 2 * -60 = -20 -> clamped
         assert_eq!(a.apply(40000.0), 65535.0);
         assert_eq!(Affine::IDENTITY.apply(1234.5), 1234.5);
         // unacquired (0) stays 0 even where the gain would lift it
-        assert_eq!(Affine { gain: 0.5, offset: 100.0 }.apply(0.0), 0.0);
-        assert_eq!(Affine { gain: 0.5, offset: 100.0 }.apply(20.0), 60.0);
+        assert_eq!(
+            Affine {
+                gain: 0.5,
+                offset: 100.0
+            }
+            .apply(0.0),
+            0.0
+        );
+        assert_eq!(
+            Affine {
+                gain: 0.5,
+                offset: 100.0
+            }
+            .apply(20.0),
+            60.0
+        );
     }
 
     #[test]

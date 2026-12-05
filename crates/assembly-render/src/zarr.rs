@@ -43,7 +43,12 @@ pub enum Codec {
     Zstd(i32),
     Gzip(u32),
     Crc32c,
-    Sharding { inner: Vec<usize>, codecs: Vec<Codec>, index_codecs: Vec<Codec>, index_at_end: bool },
+    Sharding {
+        inner: Vec<usize>,
+        codecs: Vec<Codec>,
+        index_codecs: Vec<Codec>,
+        index_at_end: bool,
+    },
 }
 
 fn parse_codecs(v: &Value) -> Result<Vec<Codec>> {
@@ -94,7 +99,11 @@ fn shape_of(v: &Value) -> Result<Vec<usize>> {
     v.as_array()
         .ok_or(Error("shape not a list".into()))?
         .iter()
-        .map(|x| x.as_u64().map(|x| x as usize).ok_or(Error("bad shape".into())))
+        .map(|x| {
+            x.as_u64()
+                .map(|x| x as usize)
+                .ok_or(Error("bad shape".into()))
+        })
         .collect()
 }
 
@@ -103,7 +112,8 @@ fn decode_b2b(mut data: Vec<u8>, codecs: &[Codec]) -> Result<Vec<u8>> {
     for c in codecs.iter().rev() {
         data = match c {
             Codec::Bytes => data,
-            Codec::Zstd(_) => zstd::bulk::decompress(&data, 1 << 31).or_else(|_| zstd::stream::decode_all(&data[..]))?,
+            Codec::Zstd(_) => zstd::bulk::decompress(&data, 1 << 31)
+                .or_else(|_| zstd::stream::decode_all(&data[..]))?,
             Codec::Gzip(_) => {
                 let mut o = Vec::new();
                 flate2::read::GzDecoder::new(&data[..]).read_to_end(&mut o)?;
@@ -209,19 +219,57 @@ impl ZArray {
             let fill = m["fill_value"].as_u64().unwrap_or(0);
             let enc = &m["chunk_key_encoding"];
             let (sep, v2) = match enc["name"].as_str() {
-                Some("v2") => (enc["configuration"]["separator"].as_str().unwrap_or(".").to_string(), true),
-                _ => (enc["configuration"]["separator"].as_str().unwrap_or("/").to_string(), false),
+                Some("v2") => (
+                    enc["configuration"]["separator"]
+                        .as_str()
+                        .unwrap_or(".")
+                        .to_string(),
+                    true,
+                ),
+                _ => (
+                    enc["configuration"]["separator"]
+                        .as_str()
+                        .unwrap_or("/")
+                        .to_string(),
+                    false,
+                ),
             };
             let codecs = parse_codecs(&m["codecs"])?;
-            let (inner, inner_codecs, index_codecs, sharded, index_at_end) = match codecs.as_slice() {
-                [Codec::Sharding { inner, codecs, index_codecs, index_at_end }] => {
-                    (inner.clone(), codecs.clone(), index_codecs.clone(), true, *index_at_end)
-                }
+            let (inner, inner_codecs, index_codecs, sharded, index_at_end) = match codecs.as_slice()
+            {
+                [Codec::Sharding {
+                    inner,
+                    codecs,
+                    index_codecs,
+                    index_at_end,
+                }] => (
+                    inner.clone(),
+                    codecs.clone(),
+                    index_codecs.clone(),
+                    true,
+                    *index_at_end,
+                ),
                 _ => (chunk.clone(), codecs, vec![], false, true),
             };
-            Ok(ZArray { dir, shape, chunk, inner, dtype, fill, sep, v2, inner_codecs, index_codecs, sharded, index_at_end })
+            Ok(ZArray {
+                dir,
+                shape,
+                chunk,
+                inner,
+                dtype,
+                fill,
+                sep,
+                v2,
+                inner_codecs,
+                index_codecs,
+                sharded,
+                index_at_end,
+            })
         } else {
-            err(format!("{}: no zarr.json (zarr v2 is not supported)", dir.display()))
+            err(format!(
+                "{}: no zarr.json (zarr v2 is not supported)",
+                dir.display()
+            ))
         }
     }
 
@@ -234,7 +282,8 @@ impl ZArray {
         if self.v2 {
             self.dir.join(parts.join(&self.sep))
         } else {
-            self.dir.join(format!("c{}{}", self.sep, parts.join(&self.sep)))
+            self.dir
+                .join(format!("c{}{}", self.sep, parts.join(&self.sep)))
         }
     }
 
@@ -244,7 +293,11 @@ impl ZArray {
 
     /// Inner chunks per shard along each axis.
     fn per_shard(&self) -> Vec<usize> {
-        self.chunk.iter().zip(&self.inner).map(|(c, i)| c / i).collect()
+        self.chunk
+            .iter()
+            .zip(&self.inner)
+            .map(|(c, i)| c / i)
+            .collect()
     }
 
     /// The shard index (`n` pairs offset/nbytes) of the shard file, or None if absent.
@@ -265,11 +318,23 @@ impl ZArray {
             return err(format!("{}: shard shorter than its index", path.display()));
         }
         let mut buf = vec![0u8; ilen];
-        f.read_exact_at(&mut buf, if self.index_at_end { size - ilen as u64 } else { 0 })?;
+        f.read_exact_at(
+            &mut buf,
+            if self.index_at_end {
+                size - ilen as u64
+            } else {
+                0
+            },
+        )?;
         let raw = decode_b2b(buf, &self.index_codecs)?;
         let idx = raw
             .chunks_exact(16)
-            .map(|c| (u64::from_le_bytes(c[..8].try_into().unwrap()), u64::from_le_bytes(c[8..].try_into().unwrap())))
+            .map(|c| {
+                (
+                    u64::from_le_bytes(c[..8].try_into().unwrap()),
+                    u64::from_le_bytes(c[8..].try_into().unwrap()),
+                )
+            })
             .collect();
         Ok(Some((f, idx)))
     }
@@ -294,7 +359,12 @@ impl ZArray {
     }
 
     /// Read inner chunk `idx` (global inner-chunk grid indices) from an opened shard.
-    pub fn read_from_shard(&self, f: &File, index: &[(u64, u64)], idx: &[usize]) -> Result<Option<Vec<u8>>> {
+    pub fn read_from_shard(
+        &self,
+        f: &File,
+        index: &[(u64, u64)],
+        idx: &[usize],
+    ) -> Result<Option<Vec<u8>>> {
         let ps = self.per_shard();
         let mut lin = 0usize;
         for (i, p) in idx.iter().zip(&ps) {
@@ -312,7 +382,12 @@ impl ZArray {
     fn decode_inner(&self, data: Vec<u8>) -> Result<Vec<u8>> {
         let raw = decode_b2b(data, &self.inner_codecs)?;
         if raw.len() != self.inner_elems() * self.dtype.size() {
-            return err(format!("{}: decoded chunk has {} bytes, expected {}", self.dir.display(), raw.len(), self.inner_elems() * self.dtype.size()));
+            return err(format!(
+                "{}: decoded chunk has {} bytes, expected {}",
+                self.dir.display(),
+                raw.len(),
+                self.inner_elems() * self.dtype.size()
+            ));
         }
         Ok(raw)
     }
@@ -328,7 +403,9 @@ impl ZArray {
         }
         // inner chunks touching the box
         let lo: Vec<usize> = (0..nd).map(|a| start[a] / self.inner[a]).collect();
-        let hi: Vec<usize> = (0..nd).map(|a| (start[a] + shape[a] - 1) / self.inner[a]).collect();
+        let hi: Vec<usize> = (0..nd)
+            .map(|a| (start[a] + shape[a] - 1) / self.inner[a])
+            .collect();
         let mut chunks = vec![];
         let mut cur = lo.clone();
         loop {
@@ -355,9 +432,14 @@ impl ZArray {
         }
         // group by shard so each shard index is read once
         let ps = self.per_shard();
-        let mut groups: std::collections::BTreeMap<Vec<usize>, Vec<Vec<usize>>> = Default::default();
+        let mut groups: std::collections::BTreeMap<Vec<usize>, Vec<Vec<usize>>> =
+            Default::default();
         for c in chunks {
-            let s: Vec<usize> = if self.sharded { c.iter().zip(&ps).map(|(i, p)| i / p).collect() } else { c.clone() };
+            let s: Vec<usize> = if self.sharded {
+                c.iter().zip(&ps).map(|(i, p)| i / p).collect()
+            } else {
+                c.clone()
+            };
             groups.entry(s).or_default().push(c);
         }
         let groups: Vec<_> = groups.into_iter().collect();
@@ -369,7 +451,11 @@ impl ZArray {
                     if let Some((f, index)) = self.shard_index(s)? {
                         let r: Vec<Result<Option<(Vec<usize>, Vec<u16>)>>> = cs
                             .par_iter()
-                            .map(|c| Ok(self.read_from_shard(&f, &index, c)?.map(|b| (c.clone(), self.widen(&b)))))
+                            .map(|c| {
+                                Ok(self
+                                    .read_from_shard(&f, &index, c)?
+                                    .map(|b| (c.clone(), self.widen(&b))))
+                            })
                             .collect();
                         for x in r {
                             if let Some(x) = x? {
@@ -390,7 +476,8 @@ impl ZArray {
         let ostr = strides(shape);
         let istr = strides(&self.inner);
         let row = shape[nd - 1];
-        let map: std::collections::HashMap<&[usize], &Vec<u16>> = decoded.iter().map(|(k, v)| (k.as_slice(), v)).collect();
+        let map: std::collections::HashMap<&[usize], &Vec<u16>> =
+            decoded.iter().map(|(k, v)| (k.as_slice(), v)).collect();
         out.par_chunks_mut(row).enumerate().for_each(|(r, orow)| {
             // global coordinate of this output row (all axes but last)
             let mut g = vec![0usize; nd];
@@ -424,7 +511,10 @@ impl ZArray {
 
     fn widen(&self, b: &[u8]) -> Vec<u16> {
         match self.dtype {
-            Dtype::U16 => b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+            Dtype::U16 => b
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect(),
             Dtype::U8 => b.iter().map(|&v| v as u16).collect(),
         }
     }
@@ -474,7 +564,10 @@ impl Layout {
 
     pub fn create(&self, dir: &Path, dimension_names: &[&str]) -> Result<()> {
         std::fs::create_dir_all(dir)?;
-        write_atomic(&dir.join("zarr.json"), serde_json::to_string_pretty(&self.array_json(dimension_names))?.as_bytes())
+        write_atomic(
+            &dir.join("zarr.json"),
+            serde_json::to_string_pretty(&self.array_json(dimension_names))?.as_bytes(),
+        )
     }
 
     /// Write one grid chunk (a shard, or the group of unsharded chunks it spans) from a
@@ -520,21 +613,32 @@ impl Layout {
                         any = true;
                     }
                     match self.dtype {
-                        Dtype::U16 => src.iter().for_each(|v| buf.extend_from_slice(&v.to_le_bytes())),
+                        Dtype::U16 => src
+                            .iter()
+                            .for_each(|v| buf.extend_from_slice(&v.to_le_bytes())),
                         Dtype::U8 => src.iter().for_each(|&v| buf.push(v as u8)),
                     }
                 }
                 if !any {
                     return Ok(None);
                 }
-                Ok(Some(encode_b2b(buf, &[Codec::Bytes, Codec::Zstd(self.zstd_level)])?))
+                Ok(Some(encode_b2b(
+                    buf,
+                    &[Codec::Bytes, Codec::Zstd(self.zstd_level)],
+                )?))
             })
             .collect::<Result<_>>()?;
         if enc.iter().all(|e| e.is_none()) {
             return Ok(0);
         }
         if self.sharded {
-            let mut out = Vec::with_capacity(enc.iter().map(|e| e.as_ref().map_or(0, |e| e.len())).sum::<usize>() + 16 * n + 4);
+            let mut out = Vec::with_capacity(
+                enc.iter()
+                    .map(|e| e.as_ref().map_or(0, |e| e.len()))
+                    .sum::<usize>()
+                    + 16 * n
+                    + 4,
+            );
             let mut index = Vec::with_capacity(16 * n);
             for e in &enc {
                 match e {
@@ -564,7 +668,9 @@ impl Layout {
                         ii[a] = rem % per[a];
                         rem /= per[a];
                     }
-                    let parts: Vec<String> = (0..nd).map(|a| (block[a] * per[a] + ii[a]).to_string()).collect();
+                    let parts: Vec<String> = (0..nd)
+                        .map(|a| (block[a] * per[a] + ii[a]).to_string())
+                        .collect();
                     write_atomic(&dir.join("c").join(parts.join("/")), b)?;
                     total += b.len() as u64;
                 }
@@ -579,7 +685,10 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(p) = path.parent() {
         std::fs::create_dir_all(p)?;
     }
-    let tmp = path.with_file_name(format!(".{}.part", path.file_name().unwrap().to_string_lossy()));
+    let tmp = path.with_file_name(format!(
+        ".{}.part",
+        path.file_name().unwrap().to_string_lossy()
+    ));
     {
         let mut f = File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -592,6 +701,9 @@ pub fn write_group(dir: &Path, attributes: Value) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     write_atomic(
         &dir.join("zarr.json"),
-        serde_json::to_string_pretty(&json!({"zarr_format": 3, "node_type": "group", "attributes": attributes}))?.as_bytes(),
+        serde_json::to_string_pretty(
+            &json!({"zarr_format": 3, "node_type": "group", "attributes": attributes}),
+        )?
+        .as_bytes(),
     )
 }

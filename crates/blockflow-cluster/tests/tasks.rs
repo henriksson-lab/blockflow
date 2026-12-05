@@ -44,7 +44,11 @@ fn worker_thread(
 }
 
 /// Collect events until `n` tasks are completed or `timeout`.
-fn collect(server: &TaskServer, n: usize, timeout: Duration) -> (BTreeMap<String, Value>, Vec<TaskEvent>) {
+fn collect(
+    server: &TaskServer,
+    n: usize,
+    timeout: Duration,
+) -> (BTreeMap<String, Value>, Vec<TaskEvent>) {
     let deadline = Instant::now() + timeout;
     let mut done = BTreeMap::new();
     let mut all = Vec::new();
@@ -76,9 +80,15 @@ fn several_workers_drain_an_open_queue() {
         assert_eq!(done[&format!("t{i}")], json!({"y": 2 * i}));
     }
     assert_eq!(summaries.iter().map(|s| s.completed).sum::<usize>(), 40);
-    assert!(summaries.iter().all(|s| s.reason == "finished"), "{summaries:?}");
+    assert!(
+        summaries.iter().all(|s| s.reason == "finished"),
+        "{summaries:?}"
+    );
     let stats = server.stats();
-    assert_eq!((stats.done, stats.pending, stats.leased, stats.reissued), (40, 0, 0, 0));
+    assert_eq!(
+        (stats.done, stats.pending, stats.leased, stats.reissued),
+        (40, 0, 0, 0)
+    );
     assert!((stats.cost_done - 4.0).abs() < 1e-9);
     assert!(server.is_finished());
 }
@@ -92,7 +102,8 @@ fn the_owner_adds_tasks_as_results_arrive() {
     let mut seen = 0;
     let deadline = Instant::now() + Duration::from_secs(30);
     while seen < 10 && Instant::now() < deadline {
-        if let Some(TaskEvent::Completed { id, .. }) = server.next_event(Duration::from_millis(20)) {
+        if let Some(TaskEvent::Completed { id, .. }) = server.next_event(Duration::from_millis(20))
+        {
             seen += 1;
             let next: usize = id[1..].parse::<usize>().unwrap() + 1;
             if next < 10 {
@@ -107,12 +118,21 @@ fn the_owner_adds_tasks_as_results_arrive() {
 #[test]
 fn an_id_is_queued_once_and_done_once() {
     let server = server(Some(5_000));
-    assert_eq!(server.submit(TaskEnvelope::new("a", json!({"x": 1}))), Submitted::Queued);
-    assert_eq!(server.submit(TaskEnvelope::new("a", json!({"x": 1}))), Submitted::AlreadyQueued);
+    assert_eq!(
+        server.submit(TaskEnvelope::new("a", json!({"x": 1}))),
+        Submitted::Queued
+    );
+    assert_eq!(
+        server.submit(TaskEnvelope::new("a", json!({"x": 1}))),
+        Submitted::AlreadyQueued
+    );
     let worker = worker_thread(server.addr(), "w", None, 0);
     let (done, _) = collect(&server, 1, Duration::from_secs(10));
     assert_eq!(done.len(), 1);
-    assert_eq!(server.submit(TaskEnvelope::new("a", json!({"x": 1}))), Submitted::AlreadyDone);
+    assert_eq!(
+        server.submit(TaskEnvelope::new("a", json!({"x": 1}))),
+        Submitted::AlreadyDone
+    );
     server.close();
     worker.join().unwrap();
     assert_eq!(server.stats().submitted, 1);
@@ -125,9 +145,14 @@ fn a_silent_holder_loses_its_lease_and_the_task_is_reissued() {
     // A worker that takes the task and is never heard from again.
     let mut ghost = Client::new(server.addr());
     ghost
-        .post(path::JOIN, &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": "ghost"}}))
+        .post(
+            path::JOIN,
+            &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": "ghost"}}),
+        )
         .unwrap();
-    let reply = ghost.post(path::PULL, &json!({"worker": "ghost", "want": 1})).unwrap();
+    let reply = ghost
+        .post(path::PULL, &json!({"worker": "ghost", "want": 1}))
+        .unwrap();
     assert_eq!(reply["state"], "tasks");
     assert_eq!(reply["tasks"][0]["attempt"], 1);
     let worker = worker_thread(server.addr(), "live", None, 0);
@@ -137,12 +162,17 @@ fn a_silent_holder_loses_its_lease_and_the_task_is_reissued() {
     assert_eq!(done["only"], json!({"y": 42}));
     assert!(events.iter().any(|e| matches!(e,
         TaskEvent::Reissued { id, worker, reason } if id == "only" && worker == "ghost" && reason == "lease expired")));
-    assert!(events.iter().any(|e| matches!(e, TaskEvent::Completed { attempt: 2, worker, .. } if worker == "live")));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, TaskEvent::Completed { attempt: 2, worker, .. } if worker == "live")));
     assert_eq!(server.stats().reissued, 1);
     // The ghost's late result is a counted duplicate, not a second completion.
     ghost
-        .post(path::PULL, &json!({"worker": "ghost", "want": 0,
-            "completed": [{"id": "only", "attempt": 1, "result": {"y": 0}}]}))
+        .post(
+            path::PULL,
+            &json!({"worker": "ghost", "want": 0,
+            "completed": [{"id": "only", "attempt": 1, "result": {"y": 0}}]}),
+        )
         .unwrap();
     assert_eq!(server.stats().duplicates, 1);
     assert_eq!(server.stats().done, 1);
@@ -198,22 +228,43 @@ fn a_worker_joins_late_and_another_leaves_early() {
     server.close();
     assert_eq!(late.join().unwrap().completed, 9);
     let stats = server.stats();
-    assert_eq!((stats.done, stats.workers_joined, stats.workers_left), (12, 2, 2));
+    assert_eq!(
+        (stats.done, stats.workers_joined, stats.workers_left),
+        (12, 2, 2)
+    );
 }
 
 #[test]
 fn priority_first_then_locality_then_submission_order() {
     let server = server(Some(5_000));
     server.submit(TaskEnvelope::new("low", json!({"x": 0})).with_priority(0.0));
-    server.submit(TaskEnvelope::new("hiB", json!({"x": 1})).with_priority(5.0).with_locality("B"));
-    server.submit(TaskEnvelope::new("hiA", json!({"x": 2})).with_priority(5.0).with_locality("A"));
-    server.submit(TaskEnvelope::new("hiB2", json!({"x": 3})).with_priority(5.0).with_locality("B"));
+    server.submit(
+        TaskEnvelope::new("hiB", json!({"x": 1}))
+            .with_priority(5.0)
+            .with_locality("B"),
+    );
+    server.submit(
+        TaskEnvelope::new("hiA", json!({"x": 2}))
+            .with_priority(5.0)
+            .with_locality("A"),
+    );
+    server.submit(
+        TaskEnvelope::new("hiB2", json!({"x": 3}))
+            .with_priority(5.0)
+            .with_locality("B"),
+    );
     let mut c = Client::new(server.addr());
-    c.post(path::JOIN, &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": "c"}})).unwrap();
+    c.post(
+        path::JOIN,
+        &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": "c"}}),
+    )
+    .unwrap();
     let mut order = Vec::new();
     let mut held: Vec<String> = Vec::new();
     for _ in 0..4 {
-        let reply = c.post(path::PULL, &json!({"worker": "c", "want": 1, "held": held})).unwrap();
+        let reply = c
+            .post(path::PULL, &json!({"worker": "c", "want": 1, "held": held}))
+            .unwrap();
         let id = reply["tasks"][0]["id"].as_str().unwrap().to_string();
         held.push(id.clone());
         order.push(id);
@@ -247,7 +298,9 @@ fn failures_are_retried_then_final() {
     let mut completed = HashSet::new();
     while Instant::now() < deadline && finals.len() + completed.len() < 2 {
         match server.next_event(Duration::from_millis(20)) {
-            Some(TaskEvent::Failed { id, final_: true, .. }) => {
+            Some(TaskEvent::Failed {
+                id, final_: true, ..
+            }) => {
                 finals.insert(id);
             }
             Some(TaskEvent::Completed { id, .. }) => {
@@ -268,7 +321,10 @@ fn a_worker_of_another_protocol_is_refused() {
     let server = server(Some(5_000));
     let mut c = Client::new(server.addr());
     let err = c
-        .post(path::JOIN, &json!({"protocol": TASK_PROTOCOL_VERSION + 1, "worker": {"id": "x"}}))
+        .post(
+            path::JOIN,
+            &json!({"protocol": TASK_PROTOCOL_VERSION + 1, "worker": {"id": "x"}}),
+        )
         .unwrap_err();
     assert!(err.to_string().contains("task protocol"), "{err}");
 }
@@ -277,7 +333,10 @@ fn a_worker_of_another_protocol_is_refused() {
 fn worker_processes_survive_one_being_killed() {
     let server = server(Some(2_000));
     for i in 0..12 {
-        server.submit(TaskEnvelope::new(format!("m{i}"), json!({"x": i, "sleep_ms": 150})));
+        server.submit(TaskEnvelope::new(
+            format!("m{i}"),
+            json!({"x": i, "sleep_ms": 150}),
+        ));
     }
     let program = std::path::PathBuf::from(env!("CARGO_BIN_EXE_blockflow-cluster-echo-worker"));
     let mut workers = spawn_workers(&program, &[], 2, server.addr(), &[], None).unwrap();

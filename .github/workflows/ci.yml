@@ -230,6 +230,7 @@ jobs:
         --exclude blockflow-stardist-ome-zarr --exclude blockflow-stardist-3d-ome-zarr
         --exclude blockflow-cellpose-ome-zarr --exclude blockflow-cellpose-3d-ome-zarr
         --exclude blockflow-yolo-ome-zarr --exclude yolo3d --exclude blockflow-yolo-3d-ome-zarr
+        --exclude burn-tch --exclude drifting-distillation
     steps:
       - uses: actions/checkout@v5
       - name: Install the stable toolchain

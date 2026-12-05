@@ -130,8 +130,15 @@ impl<'a> Renderer<'a> {
             shapes.push(last.map(|v| ceil_div(v, 2)));
         }
         let b = [cfg.shard_zyx[2], cfg.shard_zyx[1], cfg.shard_zyx[0]];
-        let grids: Vec<[usize; 3]> = shapes.iter().map(|s| [0, 1, 2].map(|a| ceil_div(s[a], b[a]))).collect();
-        let boxes: Vec<_> = man.pieces.iter().map(|pc| pc.voxel_box(man.origin_um, p, s0)).collect();
+        let grids: Vec<[usize; 3]> = shapes
+            .iter()
+            .map(|s| [0, 1, 2].map(|a| ceil_div(s[a], b[a])))
+            .collect();
+        let boxes: Vec<_> = man
+            .pieces
+            .iter()
+            .map(|pc| pc.voxel_box(man.origin_um, p, s0))
+            .collect();
         // region (um) -> voxel box
         let region = cfg.region_um.map(|r| {
             [0, 1, 2].map(|a| {
@@ -181,16 +188,17 @@ impl<'a> Renderer<'a> {
             .pieces
             .iter()
             .map(|pc| {
-                cfg.source_level.unwrap_or_else(|| {
-                    let mut best = 0;
-                    for (l, lv) in pc.levels.iter().enumerate() {
-                        if lv.scale_um.iter().cloned().fold(0.0, f64::max) <= p * 1.05 {
-                            best = l;
+                cfg.source_level
+                    .unwrap_or_else(|| {
+                        let mut best = 0;
+                        for (l, lv) in pc.levels.iter().enumerate() {
+                            if lv.scale_um.iter().cloned().fold(0.0, f64::max) <= p * 1.05 {
+                                best = l;
+                            }
                         }
-                    }
-                    best
-                })
-                .min(pc.levels.len() - 1)
+                        best
+                    })
+                    .min(pc.levels.len() - 1)
             })
             .collect();
         let nimg = man.channels.len();
@@ -232,7 +240,14 @@ impl<'a> Renderer<'a> {
             for line in s.lines() {
                 let f: Vec<&str> = line.split_whitespace().collect();
                 if f.len() == 5 {
-                    let k = (f[0].parse().unwrap(), [f[1].parse().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap()]);
+                    let k = (
+                        f[0].parse().unwrap(),
+                        [
+                            f[1].parse().unwrap(),
+                            f[2].parse().unwrap(),
+                            f[3].parse().unwrap(),
+                        ],
+                    );
                     if f[4] == "W" {
                         done.insert(k);
                     } else {
@@ -290,15 +305,25 @@ impl<'a> Renderer<'a> {
         self.cfg.dir.join(l.to_string())
     }
     fn label_dir(&self, l: usize) -> PathBuf {
-        self.cfg.dir.join("labels").join("pieces").join(l.to_string())
+        self.cfg
+            .dir
+            .join("labels")
+            .join("pieces")
+            .join(l.to_string())
     }
 
     /// Source-index table (0 = no tissue).
     pub fn source_index(&self) -> Value {
         let mut m = serde_json::Map::new();
-        m.insert("0".into(), json!({"piece": null, "note": "no tissue / not covered"}));
+        m.insert(
+            "0".into(),
+            json!({"piece": null, "note": "no tissue / not covered"}),
+        );
         for p in &self.man.pieces {
-            m.insert(p.label.to_string(), json!({"piece": p.id, "source": p.source_path, "disk": p.disk}));
+            m.insert(
+                p.label.to_string(),
+                json!({"piece": p.id, "source": p.source_path, "disk": p.disk}),
+            );
         }
         Value::Object(m)
     }
@@ -345,8 +370,12 @@ impl<'a> Renderer<'a> {
         let rows: serde_json::Map<String, Value> = if let Some(dz) = wo["disk_z_um"].as_object() {
             dz.iter()
                 .map(|(d, r)| {
-                    let row = |v: f64| ((v - self.man.origin_um[2]) / p - 1e-6).ceil().max(0.0) as i64;
-                    (d.clone(), json!([row(r[0].as_f64().unwrap()), row(r[1].as_f64().unwrap())]))
+                    let row =
+                        |v: f64| ((v - self.man.origin_um[2]) / p - 1e-6).ceil().max(0.0) as i64;
+                    (
+                        d.clone(),
+                        json!([row(r[0].as_f64().unwrap()), row(r[1].as_f64().unwrap())]),
+                    )
                 })
                 .collect()
         } else {
@@ -356,7 +385,13 @@ impl<'a> Renderer<'a> {
                 .iter()
                 .map(|(d, r)| {
                     let f = wo["ref_pitch_um"].as_f64().unwrap() / p;
-                    (d.clone(), json!([(r[0].as_f64().unwrap() * f).round() as i64, (r[1].as_f64().unwrap() * f).round() as i64]))
+                    (
+                        d.clone(),
+                        json!([
+                            (r[0].as_f64().unwrap() * f).round() as i64,
+                            (r[1].as_f64().unwrap() * f).round() as i64
+                        ]),
+                    )
                 })
                 .collect()
         };
@@ -387,7 +422,10 @@ impl<'a> Renderer<'a> {
             lay.create(&self.level_dir(l), &["t", "c", "z", "y", "x"])?;
         }
         if self.cfg.labels {
-            write_group(&self.cfg.dir.join("labels"), json!({"ome": {"version": "0.5", "labels": ["pieces"]}}))?;
+            write_group(
+                &self.cfg.dir.join("labels"),
+                json!({"ome": {"version": "0.5", "labels": ["pieces"]}}),
+            )?;
             let props: Vec<Value> = self
                 .man
                 .pieces
@@ -409,12 +447,19 @@ impl<'a> Renderer<'a> {
 
     fn is_active(&self, l: usize, b: [usize; 3]) -> bool {
         let g = self.grids[l];
-        b[0] < g[0] && b[1] < g[1] && b[2] < g[2] && self.active[l][(b[2] * g[1] + b[1]) * g[0] + b[0]]
+        b[0] < g[0]
+            && b[1] < g[1]
+            && b[2] < g[2]
+            && self.active[l][(b[2] * g[1] + b[1]) * g[0] + b[0]]
     }
 
     fn valid(&self, l: usize, b: [usize; 3]) -> [usize; 3] {
         let s = self.shapes[l];
-        let sh = [self.cfg.shard_zyx[2], self.cfg.shard_zyx[1], self.cfg.shard_zyx[0]];
+        let sh = [
+            self.cfg.shard_zyx[2],
+            self.cfg.shard_zyx[1],
+            self.cfg.shard_zyx[0],
+        ];
         [0, 1, 2].map(|a| sh[a].min(s[a] - b[a] * sh[a]))
     }
 
@@ -428,8 +473,12 @@ impl<'a> Renderer<'a> {
     pub fn run(&self) -> Result<()> {
         let top = self.shapes.len() - 1;
         let g = self.grids[top];
-        let tops: Vec<[usize; 3]> = (0..g[2]).flat_map(|z| (0..g[1]).flat_map(move |y| (0..g[0]).map(move |x| [x, y, z]))).collect();
-        tops.par_iter().map(|&b| self.node(top, b).map(|_| ())).collect::<Result<Vec<_>>>()?;
+        let tops: Vec<[usize; 3]> = (0..g[2])
+            .flat_map(|z| (0..g[1]).flat_map(move |y| (0..g[0]).map(move |x| [x, y, z])))
+            .collect();
+        tops.par_iter()
+            .map(|&b| self.node(top, b).map(|_| ()))
+            .collect::<Result<Vec<_>>>()?;
         Ok(())
     }
 
@@ -460,8 +509,19 @@ impl<'a> Renderer<'a> {
             self.stats.leaves_done.fetch_add(1, Ordering::Relaxed);
             r
         } else {
-            let kids: Vec<[usize; 3]> = (0..8).map(|i| [2 * b[0] + (i & 1), 2 * b[1] + ((i >> 1) & 1), 2 * b[2] + (i >> 2)]).collect();
-            let downs: Vec<Option<Block>> = kids.par_iter().map(|&k| self.node(l - 1, k)).collect::<Result<_>>()?;
+            let kids: Vec<[usize; 3]> = (0..8)
+                .map(|i| {
+                    [
+                        2 * b[0] + (i & 1),
+                        2 * b[1] + ((i >> 1) & 1),
+                        2 * b[2] + (i >> 2),
+                    ]
+                })
+                .collect();
+            let downs: Vec<Option<Block>> = kids
+                .par_iter()
+                .map(|&k| self.node(l - 1, k))
+                .collect::<Result<_>>()?;
             if downs.iter().all(|d| d.is_none()) {
                 None
             } else {
@@ -479,7 +539,9 @@ impl<'a> Renderer<'a> {
         if self.cfg.labels {
             nb += self.lab[l].write_block(&self.label_dir(l), &idx, blk.lab.as_ref().unwrap())?;
         }
-        self.stats.write_ns.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        self.stats
+            .write_ns
+            .fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
         self.stats.stored_bytes.fetch_add(nb, Ordering::Relaxed);
         if n == 0 {
             self.journal(l, b, "E")?;
@@ -490,7 +552,11 @@ impl<'a> Renderer<'a> {
             self.stats.leaves_written.fetch_add(1, Ordering::Relaxed);
         }
         self.journal(l, b, "W")?;
-        Ok(if want_down { Some(self.downsample(&blk, self.valid(l, b))) } else { None })
+        Ok(if want_down {
+            Some(self.downsample(&blk, self.valid(l, b)))
+        } else {
+            None
+        })
     }
 
     fn block_len(&self) -> usize {
@@ -506,7 +572,11 @@ impl<'a> Renderer<'a> {
         let [bz, by, bx] = self.cfg.shard_zyx;
         let n = self.block_len();
         let mut data = vec![0u16; self.nch * n];
-        let mut lab = if self.want_lab() { Some(vec![0u16; n]) } else { None };
+        let mut lab = if self.want_lab() {
+            Some(vec![0u16; n])
+        } else {
+            None
+        };
         let (hz, hy, hx) = (bz / 2, by / 2, bx / 2);
         for (k, d) in kids.iter().zip(downs) {
             let Some(d) = d else { continue };
@@ -543,40 +613,46 @@ impl<'a> Renderer<'a> {
         let nimg = self.man.channels.len();
         let (oz, oy, ox) = (v[2].div_ceil(2), v[1].div_ceil(2), v[0].div_ceil(2));
         let mut data = vec![0u16; self.nch * hz * hy * hx];
-        data.par_chunks_mut(hy * hx).enumerate().for_each(|(cz, out)| {
-            let (c, z) = (cz / hz, cz % hz);
-            if z >= oz {
-                return;
-            }
-            let src = &blk.data[c * bz * by * bx..(c + 1) * bz * by * bx];
-            for y in 0..oy {
-                for x in 0..ox {
-                    let mut vals = [0u16; 8];
-                    let mut k = 0;
-                    for dz in 0..2 {
-                        let zz = 2 * z + dz;
-                        if zz >= v[2] {
-                            continue;
-                        }
-                        for dy in 0..2 {
-                            let yy = 2 * y + dy;
-                            if yy >= v[1] {
+        data.par_chunks_mut(hy * hx)
+            .enumerate()
+            .for_each(|(cz, out)| {
+                let (c, z) = (cz / hz, cz % hz);
+                if z >= oz {
+                    return;
+                }
+                let src = &blk.data[c * bz * by * bx..(c + 1) * bz * by * bx];
+                for y in 0..oy {
+                    for x in 0..ox {
+                        let mut vals = [0u16; 8];
+                        let mut k = 0;
+                        for dz in 0..2 {
+                            let zz = 2 * z + dz;
+                            if zz >= v[2] {
                                 continue;
                             }
-                            for dx in 0..2 {
-                                let xx = 2 * x + dx;
-                                if xx >= v[0] {
+                            for dy in 0..2 {
+                                let yy = 2 * y + dy;
+                                if yy >= v[1] {
                                     continue;
                                 }
-                                vals[k] = src[(zz * by + yy) * bx + xx];
-                                k += 1;
+                                for dx in 0..2 {
+                                    let xx = 2 * x + dx;
+                                    if xx >= v[0] {
+                                        continue;
+                                    }
+                                    vals[k] = src[(zz * by + yy) * bx + xx];
+                                    k += 1;
+                                }
                             }
                         }
+                        out[y * hx + x] = if c < nimg {
+                            mean(&vals[..k])
+                        } else {
+                            mode(&vals[..k])
+                        };
                     }
-                    out[y * hx + x] = if c < nimg { mean(&vals[..k]) } else { mode(&vals[..k]) };
                 }
-            }
-        });
+            });
         let lab = blk.lab.as_ref().map(|l| {
             let mut o = vec![0u16; hz * hy * hx];
             o.par_chunks_mut(hy * hx).enumerate().for_each(|(z, out)| {
@@ -588,7 +664,8 @@ impl<'a> Renderer<'a> {
                         let mut vals = [0u16; 8];
                         let mut k = 0;
                         for d in 0..8 {
-                            let (zz, yy, xx) = (2 * z + (d >> 2), 2 * y + ((d >> 1) & 1), 2 * x + (d & 1));
+                            let (zz, yy, xx) =
+                                (2 * z + (d >> 2), 2 * y + ((d >> 1) & 1), 2 * x + (d & 1));
                             if zz < v[2] && yy < v[1] && xx < v[0] {
                                 vals[k] = l[(zz * by + yy) * bx + xx];
                                 k += 1;
@@ -608,7 +685,10 @@ impl<'a> Renderer<'a> {
         let [bz, by, bx] = self.cfg.shard_zyx;
         let v = self.valid(l, b);
         let arr = ZArray::open(self.level_dir(l))?;
-        let r = arr.read_region_u16(&[0, 0, b[2] * bz, b[1] * by, b[0] * bx], &[1, self.nch, v[2], v[1], v[0]])?;
+        let r = arr.read_region_u16(
+            &[0, 0, b[2] * bz, b[1] * by, b[0] * bx],
+            &[1, self.nch, v[2], v[1], v[0]],
+        )?;
         let n = self.block_len();
         let mut data = vec![0u16; self.nch * n];
         for c in 0..self.nch {
@@ -628,7 +708,10 @@ impl<'a> Renderer<'a> {
         } else {
             let mut lb = vec![0u16; n];
             let la = ZArray::open(self.label_dir(l))?;
-            let rr = la.read_region_u16(&[0, 0, b[2] * bz, b[1] * by, b[0] * bx], &[1, 1, v[2], v[1], v[0]])?;
+            let rr = la.read_region_u16(
+                &[0, 0, b[2] * bz, b[1] * by, b[0] * bx],
+                &[1, 1, v[2], v[1], v[0]],
+            )?;
             for z in 0..v[2] {
                 for y in 0..v[1] {
                     let s = (z * v[1] + y) * v[0];
@@ -661,7 +744,8 @@ impl<'a> Renderer<'a> {
         let o = self.man.origin_um;
         for (pi, pc) in self.man.pieces.iter().enumerate() {
             let Some(bx_) = self.boxes[pi] else { continue };
-            let r: [[usize; 2]; 3] = [0, 1, 2].map(|a| [bx_[a][0].max(lo[a]), bx_[a][1].min(hi[a])]);
+            let r: [[usize; 2]; 3] =
+                [0, 1, 2].map(|a| [bx_[a][0].max(lo[a]), bx_[a][1].min(hi[a])]);
             if (0..3).any(|a| r[a][0] >= r[a][1]) {
                 continue;
             }
@@ -673,8 +757,14 @@ impl<'a> Renderer<'a> {
             for iz in 0..5 {
                 for iy in 0..5 {
                     for ix in 0..5 {
-                        let f = |a: usize, i: usize| r[a][0] as f64 + (r[a][1] - 1 - r[a][0]) as f64 * i as f64 / 4.0;
-                        let (x, y, z) = (o[0] + f(0, ix) * p, o[1] + f(1, iy) * p, o[2] + f(2, iz) * p);
+                        let f = |a: usize, i: usize| {
+                            r[a][0] as f64 + (r[a][1] - 1 - r[a][0]) as f64 * i as f64 / 4.0
+                        };
+                        let (x, y, z) = (
+                            o[0] + f(0, ix) * p,
+                            o[1] + f(1, iy) * p,
+                            o[2] + f(2, iz) * p,
+                        );
                         let idx = pc.index(sl, pc.p(pc.q(x, y, z)));
                         for a in 0..3 {
                             fmin[a] = fmin[a].min(idx[a]);
@@ -692,14 +782,25 @@ impl<'a> Renderer<'a> {
             let ghi = [0, 1, 2].map(|a| ((fmax[a] + margin).ceil() as usize).min(ns[a] - 1));
             let tg = Instant::now();
             let g = gather(&self.cache, pc, pi as u16, sl, glo, ghi)?;
-            self.stats.gather_ns.fetch_add(tg.elapsed().as_nanos() as u64, Ordering::Relaxed);
+            self.stats
+                .gather_ns
+                .fetch_add(tg.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let feather = self.cfg.blend == Blend::Feather;
             let label = pc.label;
             let corr = self.cfg.intensity.as_deref().filter(|i| !i.is_identity(pi));
             let weight = |x: f64, y: f64, pp: [f64; 3]| -> f32 {
                 if feather {
-                    let dc = (x - pc.clip[0][0]).min(pc.clip[0][1] - x).min(y - pc.clip[1][0]).min(pc.clip[1][1] - y) / p;
-                    let ds = (pp[0] - pc.src_lo[0]).min(pc.src_hi[0] - pp[0]).min(pp[1] - pc.src_lo[1]).min(pc.src_hi[1] - pp[1]) * 1000.0 / p;
+                    let dc = (x - pc.clip[0][0])
+                        .min(pc.clip[0][1] - x)
+                        .min(y - pc.clip[1][0])
+                        .min(pc.clip[1][1] - y)
+                        / p;
+                    let ds = (pp[0] - pc.src_lo[0])
+                        .min(pc.src_hi[0] - pp[0])
+                        .min(pp[1] - pc.src_lo[1])
+                        .min(pc.src_hi[1] - pp[1])
+                        * 1000.0
+                        / p;
                     1.0 + dc.min(ds).max(0.0) as f32
                 } else {
                     1.0
@@ -734,7 +835,14 @@ impl<'a> Renderer<'a> {
                                     }
                                     let w = weight(x, y, pp);
                                     let vi = (gy - lo[1]) * v[0] + (gx - lo[0]);
-                                    accumulate(&mut acc[vi * stride..(vi + 1) * stride], &vals[..nimg], w, &mut best[vi], &mut lab[vi], label);
+                                    accumulate(
+                                        &mut acc[vi * stride..(vi + 1) * stride],
+                                        &vals[..nimg],
+                                        w,
+                                        &mut best[vi],
+                                        &mut lab[vi],
+                                        label,
+                                    );
                                     cnt += 1;
                                 }
                             }
@@ -748,13 +856,19 @@ impl<'a> Renderer<'a> {
             drop(g);
             if !misses.is_empty() {
                 // the lattice under-bounded the (nonlinear) footprint: gather the misses' own box and sample them
-                self.stats.footprint_miss.fetch_add(misses.len() as u64, Ordering::Relaxed);
+                self.stats
+                    .footprint_miss
+                    .fetch_add(misses.len() as u64, Ordering::Relaxed);
                 let mut mlo = [usize::MAX; 3];
                 let mut mhi = [0usize; 3];
                 let idxs: Vec<([usize; 3], [f64; 3], [f64; 3])> = misses
                     .iter()
                     .map(|&[gx, gy, gz]| {
-                        let (x, y, z) = (o[0] + gx as f64 * p, o[1] + gy as f64 * p, o[2] + gz as f64 * p);
+                        let (x, y, z) = (
+                            o[0] + gx as f64 * p,
+                            o[1] + gy as f64 * p,
+                            o[2] + gz as f64 * p,
+                        );
                         let pp = pc.p(pc.q(x, y, z));
                         ([gx, gy, gz], pp, pc.index(sl, pp))
                     })
@@ -775,10 +889,19 @@ impl<'a> Renderer<'a> {
                         let (x, y) = (o[0] + gx as f64 * p, o[1] + gy as f64 * p);
                         let w = weight(x, y, pp);
                         let vi = ((gz - lo[2]) * v[1] + (gy - lo[1])) * v[0] + (gx - lo[0]);
-                        accumulate(&mut acc[vi * stride..(vi + 1) * stride], &vals[..nimg], w, &mut best[vi], &mut lab[vi], label);
+                        accumulate(
+                            &mut acc[vi * stride..(vi + 1) * stride],
+                            &vals[..nimg],
+                            w,
+                            &mut best[vi],
+                            &mut lab[vi],
+                            label,
+                        );
                         c += 1;
                     } else {
-                        self.stats.footprint_unresolved.fetch_add(1, Ordering::Relaxed);
+                        self.stats
+                            .footprint_unresolved
+                            .fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
@@ -787,7 +910,9 @@ impl<'a> Renderer<'a> {
             }
             self.stats.samples.fetch_add(c, Ordering::Relaxed);
         }
-        self.stats.render_ns.fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        self.stats
+            .render_ns
+            .fetch_add(t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         if !any {
             return Ok(None);
         }
@@ -822,7 +947,8 @@ impl<'a> Renderer<'a> {
         let mut lb = if want_lab { Some(vec![0u16; n]) } else { None };
         for (z, (d, l)) in planes.drain(..).enumerate() {
             for c in 0..nimg {
-                data[c * n + z * plane..c * n + (z + 1) * plane].copy_from_slice(&d[c * plane..(c + 1) * plane]);
+                data[c * n + z * plane..c * n + (z + 1) * plane]
+                    .copy_from_slice(&d[c * plane..(c + 1) * plane]);
             }
             if src_ch {
                 data[nimg * n + z * plane..nimg * n + (z + 1) * plane].copy_from_slice(&l);
@@ -867,7 +993,11 @@ fn sample(g: &Gathered, idx: [f64; 3], ns: [usize; 3], nimg: usize, vals: &mut [
     let step = [
         if rel[0] + 1 < g.n[0] { 1 } else { 0 },
         if rel[1] + 1 < g.n[1] { g.n[0] } else { 0 },
-        if rel[2] + 1 < g.n[2] { g.n[0] * g.n[1] } else { 0 },
+        if rel[2] + 1 < g.n[2] {
+            g.n[0] * g.n[1]
+        } else {
+            0
+        },
     ];
     let cvol = g.n[0] * g.n[1] * g.n[2];
     let base = (rel[2] * g.n[1] + rel[1]) * g.n[0] + rel[0];
@@ -878,7 +1008,8 @@ fn sample(g: &Gathered, idx: [f64; 3], ns: [usize; 3], nimg: usize, vals: &mut [
         let x00 = s(0) + (s(step[0]) - s(0)) * t[0];
         let x10 = s(step[1]) + (s(step[1] + step[0]) - s(step[1])) * t[0];
         let x01 = s(step[2]) + (s(step[2] + step[0]) - s(step[2])) * t[0];
-        let x11 = s(step[2] + step[1]) + (s(step[2] + step[1] + step[0]) - s(step[2] + step[1])) * t[0];
+        let x11 =
+            s(step[2] + step[1]) + (s(step[2] + step[1] + step[0]) - s(step[2] + step[1])) * t[0];
         let y0 = x00 + (x10 - x00) * t[1];
         let y1 = x01 + (x11 - x01) * t[1];
         let val = y0 + (y1 - y0) * t[2];
@@ -929,4 +1060,3 @@ fn mode(v: &[u16]) -> u16 {
     }
     best
 }
-
