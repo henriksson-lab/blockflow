@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/blockflow-logo.svg" alt="Blockflow logo" width="144"></p>
+
 # blockflow
 
 **Ready to be used by early adopters. Have your code depend on a particular git commit as API is not yet frozen**

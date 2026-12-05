@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Blockflow logo draft: 4x4 chunk grid, a flow path through processed chunks -->
+  <g stroke-width="8">
+    <!-- row 0 -->
+    <rect x="28"  y="28"  width="96" height="96" rx="16" fill="#0f766e"/>
+    <rect x="148" y="28"  width="96" height="96" rx="16" fill="#0f766e"/>
+    <rect x="268" y="28"  width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="388" y="28"  width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <!-- row 1 -->
+    <rect x="28"  y="148" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="148" y="148" width="96" height="96" rx="16" fill="#0f766e"/>
+    <rect x="268" y="148" width="96" height="96" rx="16" fill="#0f766e"/>
+    <rect x="388" y="148" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <!-- row 2 -->
+    <rect x="28"  y="268" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="148" y="268" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="268" y="268" width="96" height="96" rx="16" fill="#0f766e"/>
+    <rect x="388" y="268" width="96" height="96" rx="16" fill="#5eead4"/>
+    <!-- row 3 -->
+    <rect x="28"  y="388" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="148" y="388" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="268" y="388" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+    <rect x="388" y="388" width="96" height="96" rx="16" fill="none" stroke="#c7cdd4"/>
+  </g>
+  <!-- flow path: teal band bridges the gaps, white core on top -->
+  <path d="M76,76 L136,76 Q196,76 196,136 Q196,196 256,196 Q316,196 316,256 Q316,316 376,316 L400,316" fill="none" stroke="#0f766e" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M76,76 L136,76 Q196,76 196,136 Q196,196 256,196 Q316,196 316,256 Q316,316 376,316 L400,316" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- arrowhead in the active chunk -->
+  <path d="M402,286 L458,316 L402,346 Z" fill="#0f766e" stroke="#0f766e" stroke-width="8" stroke-linejoin="round"/>
+</svg>

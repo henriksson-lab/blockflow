@@ -16,6 +16,7 @@ website:
   title: Blockflow
   description: Large-image processing, operations and execution design
   site-url: https://henriksson-lab.github.io/blockflow/
+  favicon: images/blockflow-logo.svg
   repo-url: https://github.com/henriksson-lab/blockflow
   repo-branch: main
   repo-subdir: website
@@ -24,6 +25,8 @@ website:
   page-navigation: true
   search: true
   navbar:
+    logo: images/blockflow-logo.svg
+    logo-alt: Blockflow logo
     right:
       - text: GitHub
         href: https://github.com/henriksson-lab/blockflow
