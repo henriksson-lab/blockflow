@@ -38,9 +38,29 @@
 // reissued and counted. A worker reported lost by its launcher (`/lost`, or
 // `TaskServer::worker_lost`) has its leases reissued at once.
 //
-// Tasks must be idempotent. A result that arrives for a task already reissued
-// is accepted if the task is not done yet (first result wins) and counted as a
-// duplicate otherwise.
+// Tasks must be idempotent. A result is accepted only from the worker that
+// holds the task's lease *now*: a late result from a worker whose lease expired
+// (the task was reissued) is refused and counted in `rejected`, and a result
+// for a task already done is counted as a duplicate. One result per task, from
+// someone the coordinator handed it to.
+//
+// Pulls are idempotent
+// --------------------
+// Every pull carries the worker's sequence number (`seq`, increasing per
+// worker). The coordinator keeps its last reply per worker; a pull that repeats
+// the last `seq` is answered from that cache and changes nothing — no second
+// batch, no second application of the completions it carried. A worker whose
+// reply was lost therefore resends the *same* pull (same `seq`, same body) and
+// gets the batch it was already given. An older `seq` is refused.
+//
+// Authentication
+// --------------
+// Every server has a job token (random unless the owner supplies one) and
+// refuses, with 401, any request that does not carry it as `Authorization:
+// Bearer <token>`; the comparison takes the same time wherever the token
+// differs. Workers get it from the rendezvous record (`TaskServer::publish`
+// writes it; the file backend writes the record 0600) or from
+// `BLOCKFLOW_CLUSTER_TOKEN` (`local::spawn_workers` sets it).
 //
 // Membership
 // ----------
@@ -70,7 +90,10 @@ use crate::rendezvous::{Record, Rendezvous};
 
 /// Bumped when a message changes shape. A worker of another version is refused
 /// at join with both numbers in the message.
-pub const TASK_PROTOCOL_VERSION: u64 = 1;
+///
+/// 2: pulls carry `seq` and are answered from a per-worker cache when repeated;
+/// every request carries the job token; results only from the lease holder.
+pub const TASK_PROTOCOL_VERSION: u64 = 2;
 
 pub mod path {
     pub const JOIN: &str = "/tasks/join";
@@ -185,6 +208,16 @@ pub struct TaskStats {
     pub retried: usize,
     pub reissued: usize,
     pub duplicates: usize,
+    /// Results refused because the reporting worker did not hold the task's
+    /// lease (expired and reissued, or never handed to it).
+    #[serde(default)]
+    pub rejected: usize,
+    /// Pulls answered from the per-worker reply cache (a repeated `seq`).
+    #[serde(default)]
+    pub replayed: usize,
+    /// Requests refused for a missing or wrong token.
+    #[serde(default)]
+    pub unauthorized: usize,
     pub workers_live: usize,
     pub workers_joined: usize,
     pub workers_left: usize,
@@ -220,6 +253,9 @@ pub struct ServerConfig {
     pub max_attempts: u32,
     /// What an idle worker is told to wait before pulling again.
     pub wait: Duration,
+    /// The job token every request must carry. `None`: a random one is made
+    /// at start ([`TaskServer::token`]). There is no way to switch it off.
+    pub token: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -231,6 +267,7 @@ impl Default for ServerConfig {
             lease: Some(Duration::from_secs(30)),
             max_attempts: 3,
             wait: Duration::from_millis(50),
+            token: None,
         }
     }
 }
@@ -256,6 +293,8 @@ struct State {
     done: HashSet<String>,
     attempts: HashMap<String, u32>,
     workers: HashMap<String, WorkerRec>,
+    /// The last pull reply per worker, by its `seq`, for replay.
+    replies: HashMap<String, (u64, Value)>,
     stats: TaskStats,
     events: Sender<TaskEvent>,
 }
@@ -345,19 +384,18 @@ impl State {
             self.stats.duplicates += 1;
             return;
         }
-        let task = if let Some(lease) = self.leased.remove(id) {
-            Some(lease.task)
-        } else if let Some(pos) = self.pending.iter().position(|(_, t)| t.id == id) {
-            // Reissued and not yet handed out again: the late result still counts.
-            Some(self.pending.swap_remove(pos).1)
-        } else {
-            None
-        };
-        let Some(task) = task else {
-            // Never submitted, or cancelled.
-            self.stats.duplicates += 1;
+        // Only the current lease holder's result counts. A worker whose lease
+        // expired (the task was reissued, maybe to someone else), a worker it
+        // was never handed to, or a task that was never submitted: refused.
+        if !self
+            .leased
+            .get(id)
+            .is_some_and(|lease| lease.worker == worker)
+        {
+            self.stats.rejected += 1;
             return;
-        };
+        }
+        let task = self.leased.remove(id).expect("checked above").task;
         self.done.insert(id.to_string());
         self.stats.done += 1;
         self.stats.cost_done += task.cost_estimate;
@@ -425,6 +463,7 @@ impl State {
 
     fn remove_worker(&mut self, worker: &str, reason: &str) {
         let known = self.workers.remove(worker).is_some();
+        self.replies.remove(worker);
         let reissued = self.reissue_where(|lease| lease.worker == worker, reason);
         if known {
             self.stats.workers_left += 1;
@@ -464,6 +503,8 @@ impl State {
         if info.id.is_empty() {
             return Err("a worker id may not be empty".to_string());
         }
+        // A fresh membership starts a fresh sequence.
+        self.replies.remove(&info.id);
         if self.workers.contains_key(&info.id) {
             // A rejoin after a restart under the same id: whatever it held is gone.
             self.reissue_where(|lease| lease.worker == info.id, "worker rejoined");
@@ -491,7 +532,34 @@ impl State {
             .and_then(Value::as_str)
             .ok_or("a pull without \"worker\"")?
             .to_string();
-        // Results first, from anyone: tasks are idempotent and a result is a result.
+        let seq = body
+            .get("seq")
+            .and_then(Value::as_u64)
+            .ok_or("a pull without \"seq\" (task protocol 2)")?;
+        if let Some((last, reply)) = self.replies.get(&worker) {
+            if seq == *last {
+                // The same pull again: its reply was lost. Same answer, and
+                // nothing in it is applied a second time.
+                let reply = reply.clone();
+                self.stats.replayed += 1;
+                return Ok(reply);
+            }
+            if seq < *last {
+                return Err(format!(
+                    "pull {seq} from {worker} is older than its last ({last}); ignored"
+                ));
+            }
+        }
+        let reply = self.pull_fresh(&worker, body);
+        if self.workers.contains_key(&worker) {
+            self.replies.insert(worker, (seq, reply.clone()));
+        }
+        Ok(reply)
+    }
+
+    fn pull_fresh(&mut self, worker: &str, body: &Value) -> Value {
+        let worker = worker.to_string();
+        // Results first; `complete` accepts only the lease holder's.
         for item in body
             .get("completed")
             .and_then(Value::as_array)
@@ -520,7 +588,7 @@ impl State {
             self.fail(&worker, id, attempt, error);
         }
         if !self.workers.contains_key(&worker) {
-            return Ok(json!({"state": "rejoin"}));
+            return json!({"state": "rejoin"});
         }
         let held: Vec<String> = body
             .get("held")
@@ -540,12 +608,12 @@ impl State {
             }
         }
         if !tasks.is_empty() {
-            return Ok(json!({"state": "tasks", "tasks": tasks}));
+            return json!({"state": "tasks", "tasks": tasks});
         }
         if self.finished() {
-            return Ok(json!({"state": "finished"}));
+            return json!({"state": "finished"});
         }
-        Ok(json!({"state": "wait", "after_ms": self.config.wait.as_millis() as u64}))
+        json!({"state": "wait", "after_ms": self.config.wait.as_millis() as u64})
     }
 
     fn on_leave(&mut self, body: &Value, reason: &str) -> std::result::Result<Value, String> {
@@ -581,6 +649,7 @@ fn better(a: &(u64, TaskEnvelope), b: &(u64, TaskEnvelope), last: Option<&str>) 
 /// reference across the owner's threads; every method takes `&self`.
 pub struct TaskServer {
     state: Arc<Mutex<State>>,
+    token: String,
     events: Mutex<Receiver<TaskEvent>>,
     addr: SocketAddr,
     http: Option<crate::http::Server>,
@@ -599,6 +668,13 @@ impl TaskServer {
         let addr = advertised_addr(bound, config.advertise.as_deref())?;
         let (sender, receiver) = channel();
         let lease = config.lease;
+        let token = match config.token.clone() {
+            Some(token) if token.is_empty() => {
+                return Err(Error::invalid("an empty job token would accept anyone"))
+            }
+            Some(token) => token,
+            None => random_token()?,
+        };
         let state = Arc::new(Mutex::new(State {
             config,
             pending: Vec::new(),
@@ -607,12 +683,14 @@ impl TaskServer {
             done: HashSet::new(),
             attempts: HashMap::new(),
             workers: HashMap::new(),
+            replies: HashMap::new(),
             stats: TaskStats::default(),
             events: sender,
         }));
         let http = {
             let state = state.clone();
-            crate::http::serve(listener, move |request| route(&state, request))?
+            let token = token.clone();
+            crate::http::serve(listener, move |request| route(&state, &token, request))?
         };
         let stop = Arc::new(AtomicBool::new(false));
         // Expiry is also checked on every pull; the reaper covers a cohort that
@@ -635,9 +713,7 @@ impl TaskServer {
                                     continue;
                                 }
                                 last = Instant::now();
-                                if let Ok(mut state) = state.lock() {
-                                    state.expire(last);
-                                }
+                                lock_state(&state).expire(last);
                             }
                         })
                         .map_err(|err| {
@@ -649,6 +725,7 @@ impl TaskServer {
         };
         Ok(Self {
             state,
+            token,
             events: Mutex::new(receiver),
             addr,
             http: Some(http),
@@ -662,9 +739,16 @@ impl TaskServer {
         self.addr
     }
 
-    /// Publish this server's address under `job`.
+    /// The job token every request must carry. A secret: hand it to workers
+    /// through a private channel (the rendezvous record, written 0600, or the
+    /// environment of a child process).
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// Publish this server's address and token under `job`.
     pub fn publish(&self, rendezvous: &dyn Rendezvous, job: &str) -> Result<()> {
-        rendezvous.publish(&Record::new(job, self.addr))
+        rendezvous.publish(&Record::new(job, self.addr).with_token(self.token.clone()))
     }
 
     pub fn submit(&self, task: TaskEnvelope) -> Submitted {
@@ -718,7 +802,7 @@ impl TaskServer {
     }
 
     pub fn next_event(&self, timeout: Duration) -> Option<TaskEvent> {
-        let receiver = self.events.lock().expect("event receiver");
+        let receiver = self.events.lock().unwrap_or_else(|p| p.into_inner());
         match receiver.recv_timeout(timeout) {
             Ok(event) => Some(event),
             Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => None,
@@ -726,7 +810,7 @@ impl TaskServer {
     }
 
     pub fn drain_events(&self) -> Vec<TaskEvent> {
-        let receiver = self.events.lock().expect("event receiver");
+        let receiver = self.events.lock().unwrap_or_else(|p| p.into_inner());
         receiver.try_iter().collect()
     }
 
@@ -745,8 +829,90 @@ impl TaskServer {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state.lock().expect("task state poisoned")
+        lock_state(&self.state)
     }
+
+    /// Test support: panic on a thread while it holds the state lock, which
+    /// is what a request handler that panics does to the mutex. The server
+    /// must go on serving afterwards.
+    #[doc(hidden)]
+    pub fn panic_while_holding_state(&self) {
+        let state = self.state.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = state.lock();
+            panic!("deliberate panic while holding the task state (test)");
+        })
+        .join();
+    }
+}
+
+/// The state, even after a panic poisoned its lock.
+///
+/// A handler that panics (the HTTP layer catches it and answers 500) poisons
+/// the mutex; with `lock().expect(..)` or a 500 on `Err`, every request after
+/// it would fail and the job would stall with all its workers alive. Every
+/// mutation here is a few map operations that leave the state usable even if
+/// interrupted, so the lock is taken back and the poison cleared, once, loudly.
+fn lock_state(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    match state.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            eprintln!(
+                "blockflow-cluster: the task state lock was poisoned by a panic; \
+                 recovering and serving on"
+            );
+            let guard = poisoned.into_inner();
+            state.clear_poison();
+            guard
+        }
+    }
+}
+
+/// 32 random bytes as hex, from the operating system.
+fn random_token() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut bytes))
+            .map_err(|err| Error::backend(format!("reading /dev/urandom for a token: {err}")))?;
+    }
+    #[cfg(not(unix))]
+    {
+        // std's hasher keys are seeded from the OS random source per process;
+        // each RandomState also differs. Good enough where /dev/urandom is not.
+        use std::hash::{BuildHasher, Hasher};
+        for chunk in bytes.chunks_mut(8) {
+            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+            hasher.write_u128(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0),
+            );
+            chunk.copy_from_slice(&hasher.finish().to_le_bytes()[..chunk.len()]);
+        }
+    }
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Equal, in time that does not depend on where the two first differ.
+fn same_secret(given: &[u8], expected: &[u8]) -> bool {
+    let mut diff = given.len() ^ expected.len();
+    for (i, e) in expected.iter().enumerate() {
+        diff |= (given.get(i).copied().unwrap_or(0) ^ e) as usize;
+    }
+    diff == 0
+}
+
+fn authorized(request: &Request, token: &str) -> bool {
+    let given = request
+        .header("authorization")
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .unwrap_or("");
+    same_secret(given.as_bytes(), token.as_bytes())
 }
 
 impl Drop for TaskServer {
@@ -755,7 +921,19 @@ impl Drop for TaskServer {
     }
 }
 
-fn route(state: &Arc<Mutex<State>>, request: &Request) -> Response {
+fn route(state: &Arc<Mutex<State>>, token: &str, request: &Request) -> Response {
+    if !authorized(request, token) {
+        lock_state(state).stats.unauthorized += 1;
+        return reply(
+            401,
+            json!({"error": format!(
+                "missing or wrong job token (task protocol {TASK_PROTOCOL_VERSION} requires \
+                 `Authorization: Bearer <token>` from the rendezvous record or \
+                 BLOCKFLOW_CLUSTER_TOKEN); a worker of protocol 1 has no token: run the \
+                 same build on both ends"
+            )}),
+        );
+    }
     let body: Value = if request.body().is_empty() {
         Value::Null
     } else {
@@ -764,9 +942,7 @@ fn route(state: &Arc<Mutex<State>>, request: &Request) -> Response {
             Err(err) => return reply(400, json!({"error": format!("not JSON: {err}")})),
         }
     };
-    let Ok(mut state) = state.lock() else {
-        return reply(500, json!({"error": "coordinator state poisoned"}));
-    };
+    let mut state = lock_state(state);
     let answer = match (request.method(), request.path()) {
         ("POST", path::JOIN) => state.on_join(&body),
         ("POST", path::PULL) => state.on_pull(&body),

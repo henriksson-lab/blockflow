@@ -8,6 +8,12 @@
 // interpreter, an open store). The **communication thread** owns the HTTP
 // client: it keeps `ahead + 1` tasks in hand, sends completions as they
 // happen, and renews the leases of every held task at least every `lease / 3`.
+//
+// A pull that got no reply is sent again **unchanged** — same `seq`, same
+// completions, same `want` — until it is answered: the coordinator answers a
+// repeated `seq` from its cache, so a lost reply costs a round trip and never a
+// second batch. Completions that finish meanwhile wait for the next pull. A
+// reply that refuses (4xx) ends the worker; it is not resent.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -37,6 +43,9 @@ pub struct WorkerConfig {
     pub idle_exit: Option<Duration>,
     /// Give up when the coordinator has been unreachable this long.
     pub unreachable_exit: Duration,
+    /// The coordinator's job token (`TaskServer::token`). Filled from the
+    /// rendezvous record or `BLOCKFLOW_CLUSTER_TOKEN`.
+    pub token: Option<String>,
 }
 
 impl WorkerConfig {
@@ -49,13 +58,26 @@ impl WorkerConfig {
             max_tasks: None,
             idle_exit: None,
             unreachable_exit: Duration::from_secs(60),
+            token: std::env::var(crate::local::TOKEN_ENV)
+                .ok()
+                .filter(|t| !t.is_empty()),
         }
     }
 
     /// Resolve the coordinator through a rendezvous spec (`file:PATH`, ...).
+    /// The token comes from the record, else from `BLOCKFLOW_CLUSTER_TOKEN`.
     pub fn from_rendezvous(spec: &str, timeout: Duration) -> Result<Self> {
         let record = crate::rendezvous::parse(spec)?.resolve(timeout)?;
-        Ok(Self::new(record.addr))
+        let mut config = Self::new(record.addr);
+        if record.token.is_some() {
+            config.token = record.token;
+        }
+        Ok(config)
+    }
+
+    /// A client for this coordinator, carrying the token.
+    pub fn client(&self) -> Client {
+        Client::new(self.addr).with_token(self.token.clone())
     }
 }
 
@@ -101,8 +123,8 @@ where
         pid: std::process::id(),
         resources: config.resources.clone(),
     };
-    let mut client = Client::new(config.addr);
-    let lease = join(&mut client, &info)?;
+    let mut client = config.client();
+    let lease = join(&mut client, &info, config.unreachable_exit)?;
     let (task_tx, task_rx) = channel::<TaskEnvelope>();
     let (out_tx, out_rx) = channel::<Outcome>();
     let comms = {
@@ -152,11 +174,24 @@ where
     })
 }
 
-fn join(client: &mut Client, info: &WorkerInfo) -> Result<Option<Duration>> {
-    let reply = client.post(
-        path::JOIN,
-        &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": info}),
-    )?;
+/// Join, resending while nobody answers (a join is idempotent: a repeat under
+/// the same id only hands back what this worker held, which is nothing yet).
+/// A refusal (wrong protocol, wrong token) is final.
+fn join(client: &mut Client, info: &WorkerInfo, give_up: Duration) -> Result<Option<Duration>> {
+    let started = Instant::now();
+    let reply = loop {
+        match client.post(
+            path::JOIN,
+            &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": info}),
+        ) {
+            Ok(reply) => break reply,
+            Err(err) if client.last_status().is_none() && started.elapsed() < give_up => {
+                let _ = err;
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(err) => return Err(err),
+        }
+    };
     Ok(reply
         .get("lease_ms")
         .and_then(Value::as_u64)
@@ -180,6 +215,9 @@ fn communicate(
     let mut last_contact = Instant::now();
     let mut idle_since: Option<Instant> = None;
     let mut unreachable_since: Option<Instant> = None;
+    // The pull in flight: sent, not yet answered. Resent verbatim.
+    let mut outstanding: Option<Value> = None;
+    let mut seq = 0u64;
     let mut executor_gone = false;
     let mut finished = false;
     let reason = loop {
@@ -200,7 +238,12 @@ fn communicate(
             // A handler panic: leave, so the coordinator reissues what was held.
             break "executor ended";
         }
-        if stopping && held.is_empty() && completed.is_empty() && failed.is_empty() {
+        if stopping
+            && held.is_empty()
+            && completed.is_empty()
+            && failed.is_empty()
+            && outstanding.is_none()
+        {
             break if capped { "max_tasks" } else { "finished" };
         }
         let mut want = if stopping {
@@ -214,27 +257,42 @@ fn communicate(
         let now = Instant::now();
         let heartbeat_due = !held.is_empty()
             && lease.is_some_and(|lease| now.duration_since(last_contact) >= lease / 3);
-        let send = !completed.is_empty()
-            || !failed.is_empty()
-            || heartbeat_due
-            || (want > 0 && now >= next_pull);
+        let send = match outstanding {
+            // Resending a pull that got no reply, at the retry pace.
+            Some(_) => now >= next_pull,
+            None => {
+                !completed.is_empty()
+                    || !failed.is_empty()
+                    || heartbeat_due
+                    || (want > 0 && now >= next_pull)
+            }
+        };
         if !send {
             continue;
         }
-        let body = json!({
-            "worker": info.id,
-            "held": held.keys().collect::<Vec<_>>(),
-            "completed": completed,
-            "failed": failed,
-            "want": want,
+        let body = outstanding.get_or_insert_with(|| {
+            seq += 1;
+            json!({
+                "worker": info.id,
+                "seq": seq,
+                "held": held.keys().collect::<Vec<_>>(),
+                "completed": std::mem::take(&mut completed),
+                "failed": std::mem::take(&mut failed),
+                "want": want,
+            })
         });
-        let reply = match client.post(path::PULL, &body) {
+        let reply = match client.post(path::PULL, body) {
             Ok(reply) => {
                 unreachable_since = None;
                 last_contact = Instant::now();
-                completed.clear();
-                failed.clear();
+                outstanding = None;
                 reply
+            }
+            Err(err) if client.last_status().is_some_and(|code| code < 500) => {
+                // Refused: wrong token, a protocol mismatch, a stale `seq`.
+                // Saying it again cannot help.
+                drop(task_tx);
+                return Err(err);
             }
             Err(err) => {
                 let since = *unreachable_since.get_or_insert(now);
@@ -270,7 +328,7 @@ fn communicate(
             "finished" => finished = true,
             "rejoin" => {
                 held.clear();
-                lease = join(&mut client, &info)?;
+                lease = join(&mut client, &info, config.unreachable_exit)?;
             }
             _ => {
                 let after = reply.get("after_ms").and_then(Value::as_u64).unwrap_or(50);

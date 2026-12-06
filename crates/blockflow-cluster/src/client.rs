@@ -29,14 +29,15 @@
 // connect per event would put a TCP handshake in front of each one. Reusing one
 // connection per caller thread keeps the message shape the design asks for while
 // making the per-event cost a write and a read. A connection that has gone away
-// is reopened once, silently, because "the peer closed an idle keep-alive" is
-// not an error worth telling anybody about.
+// is reopened once, silently, when the request could not be *sent* on it; once
+// a request has gone out, a missing reply is the caller's to handle, because
+// the coordinator may already have acted on it (see `Client::request`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::error::{Error, Result};
 
@@ -104,6 +105,31 @@ pub struct Client {
     /// difference is either the connection being accepted or the request being
     /// read, and only this separates them.
     connected_in: Duration,
+    /// Sent as `Authorization: Bearer <token>` on every request when set.
+    token: Option<String>,
+    /// The status of the last reply read, `None` when the last request got no
+    /// reply at all (see [`Client::last_status`]).
+    last_status: Option<u16>,
+}
+
+/// How an attempt failed, which decides whether it may be sent again.
+enum Failure {
+    /// The request did not leave this process whole: the connect or the write
+    /// failed. The coordinator cannot have acted on it.
+    NotSent(Error),
+    /// Anything after the request went out: no reply (closed, reset, timed
+    /// out), a partial one, or one that refused. The coordinator may have
+    /// acted on the request — even a connection closed before the first reply
+    /// byte can be a reply lost after the work was done.
+    Answered(Error),
+}
+
+impl Failure {
+    fn into_error(self) -> Error {
+        match self {
+            Self::NotSent(e) | Self::Answered(e) => e,
+        }
+    }
 }
 
 impl Client {
@@ -113,11 +139,20 @@ impl Client {
             stream: None,
             timeout: Duration::from_secs(30),
             connected_in: Duration::ZERO,
+            token: None,
+            last_status: None,
         }
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Authenticate every request with this token (the coordinator's job
+    /// token, from the rendezvous record or the launcher's environment).
+    pub fn with_token(mut self, token: Option<String>) -> Self {
+        self.token = token.filter(|t| !t.is_empty());
         self
     }
 
@@ -130,6 +165,14 @@ impl Client {
         self.connected_in
     }
 
+    /// The HTTP status of the last reply, or `None` when the last request
+    /// failed without one (unreachable, timed out, connection lost). A caller
+    /// that retries uses this to tell "the coordinator said no" (do not resend)
+    /// from "nobody answered" (resend, with whatever makes that safe).
+    pub fn last_status(&self) -> Option<u16> {
+        self.last_status
+    }
+
     pub fn get(&mut self, path: &str) -> Result<Value> {
         self.request("GET", path, None)
     }
@@ -138,33 +181,50 @@ impl Client {
         self.request("POST", path, Some(body))
     }
 
-    /// One request, with exactly one silent retry on a failed one.
+    /// One request, resent at most once and only when it provably did not
+    /// reach the coordinator.
     ///
-    /// One, not a loop: a first failure is a connect or a write that did not
-    /// take, and reopening is bookkeeping. A *second* failure is the
-    /// coordinator being gone, which is a real condition the caller has to see
-    /// rather than have retried under it. A retry can deliver a POST twice —
-    /// the coordinator is where that is dealt with, behind the `TaskState::Done`
-    /// early return that makes a duplicate completion count once.
+    /// Resent: a connect or a write that failed (on a kept connection the
+    /// peer has dropped, that is reopening, which is bookkeeping). **Never
+    /// resent: a reply that is not
+    /// 2xx** (the coordinator read the request and said no; saying it again
+    /// changes nothing and may repeat a side effect), **nor a reply that was
+    /// lost after the request went out** — the coordinator may have acted on
+    /// it, and a silent resend of a task pull is a second batch handed out
+    /// while the first sits leased to nobody. Those reach the caller, whose
+    /// protocol decides what a repeat means (the task worker repeats a pull
+    /// with the same sequence number, which the coordinator answers from its
+    /// cache).
     fn request(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
         match self.attempt(method, path, body) {
             Ok(value) => Ok(value),
-            Err(_) => {
+            Err(Failure::NotSent(_)) => {
                 self.stream = None;
                 self.attempt(method, path, body)
+                    .map_err(Failure::into_error)
+            }
+            Err(failure) => {
+                self.stream = None;
+                Err(failure.into_error())
             }
         }
     }
 
-    fn attempt(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+    fn attempt(
+        &mut self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> std::result::Result<Value, Failure> {
+        self.last_status = None;
         if self.stream.is_none() {
             let dialling = std::time::Instant::now();
             let stream = TcpStream::connect_timeout(&self.addr, self.timeout).map_err(|err| {
-                Error::backend(format!(
+                Failure::NotSent(Error::backend(format!(
                     "cannot reach the coordinator at {}: {err}. Check that it is running \
                      and that the rendezvous names the address this node can route to.",
                     self.addr
-                ))
+                )))
             })?;
             stream.set_read_timeout(Some(self.timeout)).ok();
             stream.set_write_timeout(Some(self.timeout)).ok();
@@ -178,24 +238,45 @@ impl Client {
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: keep-alive\r\n",
             self.addr
         );
+        if let Some(token) = &self.token {
+            request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
         if body.is_some() {
             request.push_str("Content-Type: application/json\r\n");
         }
         request.push_str(&format!("Content-Length: {}\r\n\r\n", encoded.len()));
         request.push_str(&encoded);
-        reader
+        let sent = reader
             .get_mut()
             .write_all(request.as_bytes())
-            .map_err(|err| Error::backend(format!("sending {method} {path}: {err}")))?;
-        reader
-            .get_mut()
-            .flush()
-            .map_err(|err| Error::backend(format!("sending {method} {path}: {err}")))?;
-        read_response(reader, path)
+            .and_then(|()| reader.get_mut().flush());
+        if let Err(err) = sent {
+            return Err(Failure::NotSent(Error::backend(format!(
+                "sending {method} {path}: {err}"
+            ))));
+        }
+        match read_response(reader, path) {
+            Ok((code, value)) => {
+                self.last_status = Some(code);
+                if (200..300).contains(&code) {
+                    Ok(value)
+                } else {
+                    let message = value
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| value.to_string());
+                    Err(Failure::Answered(Error::backend(format!(
+                        "the coordinator refused {path} with {code}: {message}"
+                    ))))
+                }
+            }
+            Err(error) => Err(Failure::Answered(error)),
+        }
     }
 }
 
-fn read_response(reader: &mut BufReader<TcpStream>, path: &str) -> Result<Value> {
+fn read_response(reader: &mut BufReader<TcpStream>, path: &str) -> Result<(u16, Value)> {
     let mut status = String::new();
     reader
         .read_line(&mut status)
@@ -240,16 +321,16 @@ fn read_response(reader: &mut BufReader<TcpStream>, path: &str) -> Result<Value>
         .read_exact(&mut body)
         .map_err(|err| Error::backend(format!("reading the body of {path}: {err}")))?;
     let text = String::from_utf8_lossy(&body).to_string();
-    let value: Value = serde_json::from_str(&text)
-        .map_err(|err| Error::backend(format!("the reply to {path} is not JSON: {err}")))?;
-    if !(200..300).contains(&code) {
-        let message = value
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or(text.as_str());
-        return Err(Error::backend(format!(
-            "the coordinator refused {path} with {code}: {message}"
-        )));
-    }
-    Ok(value)
+    let value: Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        // A refusal from something that is not JSON-speaking (the HTTP layer's
+        // own panic answer is plain text) still carries its status.
+        Err(_) if !(200..300).contains(&code) => json!({ "error": text }),
+        Err(err) => {
+            return Err(Error::backend(format!(
+                "the reply to {path} is not JSON: {err}"
+            )))
+        }
+    };
+    Ok((code, value))
 }

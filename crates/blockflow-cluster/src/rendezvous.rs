@@ -37,13 +37,21 @@
 // job id is the other half of that: a record from *another* job is never even
 // looked at.
 //
-// What is deliberately not here
-// -----------------------------
-// Authentication. A rendezvous says where the coordinator is; it does not say
-// who may talk to it, and pretending otherwise by adding a token to the record
-// would be security theatre — the record is readable by anyone who can read the
-// filesystem or the bucket it is in. The real control is the bind policy
-// (`net::check_bind`) and the network the job runs on.
+// Authentication, and what the record does for it
+// ------------------------------------------------
+// A rendezvous says where the coordinator is. It can also carry the job's
+// **token** (`Record::token`), which the task coordinator (`tasks`) requires on
+// every request: whoever can read the record can talk to the coordinator, and
+// nobody else can. That is only worth something when the record is private,
+// so the file and directory backends write it **user-readable only** (0600 on
+// Unix): on a shared filesystem every node of the job can read it, as the same
+// user, and other users of the cluster cannot. A record that has to travel
+// through a store with its own access control (a bucket) is exactly as private
+// as that store. The env and direct backends carry no token; a worker found
+// through them takes it from `BLOCKFLOW_CLUSTER_TOKEN`.
+//
+// The bind policy (`net::check_bind`) stays the first control: a coordinator
+// binds loopback unless told otherwise.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -64,6 +72,9 @@ pub struct Record {
     /// knowing about the other.
     pub epoch: u64,
     pub pid: u32,
+    /// The job token workers must present, when the coordinator has one. A
+    /// secret: the file and directory backends write the record 0600.
+    pub token: Option<String>,
 }
 
 impl Record {
@@ -76,16 +87,26 @@ impl Record {
                 .map(|since| since.as_secs())
                 .unwrap_or(0),
             pid: std::process::id(),
+            token: None,
         }
     }
 
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "job": self.job,
             "address": addr_to_string(&self.addr),
             "epoch": self.epoch,
             "pid": self.pid,
-        })
+        });
+        if let Some(token) = &self.token {
+            value["token"] = json!(token);
+        }
+        value
     }
 
     pub fn from_json(value: &Value) -> Result<Self> {
@@ -102,6 +123,10 @@ impl Record {
             addr: resolve_one(address, 0)?,
             epoch: value.get("epoch").and_then(Value::as_u64).unwrap_or(0),
             pid: value.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32,
+            token: value
+                .get("token")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -196,8 +221,7 @@ impl Rendezvous for FileRendezvous {
         let temporary = self
             .path
             .with_extension(format!("tmp{}", std::process::id()));
-        std::fs::write(&temporary, record.to_json().to_string())
-            .map_err(|err| Error::backend(format!("writing {}: {err}", temporary.display())))?;
+        write_private(&temporary, record.to_json().to_string().as_bytes())?;
         std::fs::rename(&temporary, &self.path).map_err(|err| {
             Error::backend(format!(
                 "publishing {} as {}: {err}",
@@ -218,6 +242,27 @@ impl Rendezvous for FileRendezvous {
     fn describe(&self) -> String {
         format!("the rendezvous file {}", self.path.display())
     }
+}
+
+/// Write `bytes` to a new file readable by this user only (0600 on Unix), so a
+/// record carrying a token is not world-readable for even an instant. The
+/// mode is set at creation and survives the rename into place.
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|err| Error::backend(format!("writing {}: {err}", path.display())))?;
+    file.write_all(bytes)
+        .and_then(|()| file.flush())
+        .map_err(|err| Error::backend(format!("writing {}: {err}", path.display())))
 }
 
 // ----------------------------------------------------------------- env --
@@ -266,6 +311,7 @@ impl Rendezvous for EnvRendezvous {
                 addr,
                 epoch: 0,
                 pid: 0,
+                token: None,
             })
         })
     }
@@ -302,6 +348,7 @@ impl Rendezvous for DirectRendezvous {
             addr: self.addr,
             epoch: 0,
             pid: 0,
+            token: None,
         })
     }
 
@@ -353,8 +400,7 @@ impl ObjectStore for DirectoryObjects {
             .map_err(|err| Error::backend(format!("creating {}: {err}", self.root.display())))?;
         let path = self.root.join(key);
         let temporary = path.with_extension(format!("tmp{}", std::process::id()));
-        std::fs::write(&temporary, bytes)
-            .map_err(|err| Error::backend(format!("writing {}: {err}", temporary.display())))?;
+        write_private(&temporary, bytes)?;
         std::fs::rename(&temporary, &path)
             .map_err(|err| Error::backend(format!("publishing {}: {err}", path.display())))
     }

@@ -120,6 +120,8 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 pub struct Request {
     method: String,
     url: String,
+    /// Names lower-cased, values trimmed, in arrival order.
+    headers: Vec<(String, String)>,
     body: Vec<u8>,
     keep_alive: bool,
 }
@@ -150,6 +152,14 @@ impl Request {
 
     pub fn body(&self) -> &[u8] {
         &self.body
+    }
+
+    /// The first header called `name` (any case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
     }
 }
 
@@ -489,8 +499,10 @@ impl Connection {
         let version = parts.next().unwrap_or("HTTP/1.1").to_string();
         let mut length = 0usize;
         let mut connection_header: Option<String> = None;
+        let mut headers = Vec::new();
         for line in lines {
             if let Some((name, value)) = line.split_once(':') {
+                headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
                 if name.eq_ignore_ascii_case("content-length") {
                     length = value.trim().parse().unwrap_or(0);
                 } else if name.eq_ignore_ascii_case("connection") {
@@ -513,6 +525,7 @@ impl Connection {
         Ok(Some(Request {
             method,
             url,
+            headers,
             body,
             keep_alive: keeps_alive(&version, connection_header.as_deref()),
         }))

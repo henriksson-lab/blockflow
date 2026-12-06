@@ -24,15 +24,22 @@ fn server(lease_ms: Option<u64>) -> TaskServer {
     .unwrap()
 }
 
+/// A raw client that carries the server's token, for hand-made messages.
+fn client(server: &TaskServer) -> Client {
+    Client::new(server.addr()).with_token(Some(server.token().to_string()))
+}
+
 fn worker_thread(
-    addr: std::net::SocketAddr,
+    server: &TaskServer,
     id: &str,
     max_tasks: Option<usize>,
     sleep_ms: u64,
 ) -> std::thread::JoinHandle<blockflow_cluster::WorkerSummary> {
+    let (addr, token) = (server.addr(), server.token());
     let mut config = WorkerConfig::new(addr);
     config.id = Some(id.to_string());
     config.max_tasks = max_tasks;
+    config.token = Some(token.to_string());
     std::thread::spawn(move || {
         run_worker(config, |task| {
             std::thread::sleep(Duration::from_millis(sleep_ms));
@@ -70,7 +77,7 @@ fn several_workers_drain_an_open_queue() {
         server.submit(TaskEnvelope::new(format!("t{i}"), json!({"x": i})).with_cost(0.1));
     }
     let workers: Vec<_> = (0..3)
-        .map(|w| worker_thread(server.addr(), &format!("w{w}"), None, 2))
+        .map(|w| worker_thread(&server, &format!("w{w}"), None, 2))
         .collect();
     let (done, _) = collect(&server, 40, Duration::from_secs(30));
     server.close();
@@ -98,7 +105,7 @@ fn the_owner_adds_tasks_as_results_arrive() {
     // A chain: each result spawns the next task, which is what a search does.
     let server = server(Some(5_000));
     server.submit(TaskEnvelope::new("n0", json!({"x": 0})));
-    let worker = worker_thread(server.addr(), "w", None, 0);
+    let worker = worker_thread(&server, "w", None, 0);
     let mut seen = 0;
     let deadline = Instant::now() + Duration::from_secs(30);
     while seen < 10 && Instant::now() < deadline {
@@ -126,7 +133,7 @@ fn an_id_is_queued_once_and_done_once() {
         server.submit(TaskEnvelope::new("a", json!({"x": 1}))),
         Submitted::AlreadyQueued
     );
-    let worker = worker_thread(server.addr(), "w", None, 0);
+    let worker = worker_thread(&server, "w", None, 0);
     let (done, _) = collect(&server, 1, Duration::from_secs(10));
     assert_eq!(done.len(), 1);
     assert_eq!(
@@ -143,7 +150,7 @@ fn a_silent_holder_loses_its_lease_and_the_task_is_reissued() {
     let server = server(Some(300));
     server.submit(TaskEnvelope::new("only", json!({"x": 21})));
     // A worker that takes the task and is never heard from again.
-    let mut ghost = Client::new(server.addr());
+    let mut ghost = client(&server);
     ghost
         .post(
             path::JOIN,
@@ -151,11 +158,11 @@ fn a_silent_holder_loses_its_lease_and_the_task_is_reissued() {
         )
         .unwrap();
     let reply = ghost
-        .post(path::PULL, &json!({"worker": "ghost", "want": 1}))
+        .post(path::PULL, &json!({"worker": "ghost", "seq": 1, "want": 1}))
         .unwrap();
     assert_eq!(reply["state"], "tasks");
     assert_eq!(reply["tasks"][0]["attempt"], 1);
-    let worker = worker_thread(server.addr(), "live", None, 0);
+    let worker = worker_thread(&server, "live", None, 0);
     let (done, events) = collect(&server, 1, Duration::from_secs(10));
     server.close();
     worker.join().unwrap();
@@ -170,7 +177,7 @@ fn a_silent_holder_loses_its_lease_and_the_task_is_reissued() {
     ghost
         .post(
             path::PULL,
-            &json!({"worker": "ghost", "want": 0,
+            &json!({"worker": "ghost", "seq": 2, "want": 0,
             "completed": [{"id": "only", "attempt": 1, "result": {"y": 0}}]}),
         )
         .unwrap();
@@ -186,7 +193,7 @@ fn a_slow_task_on_a_live_worker_keeps_its_lease() {
     for i in 0..3 {
         server.submit(TaskEnvelope::new(format!("s{i}"), json!({"x": i})));
     }
-    let worker = worker_thread(server.addr(), "slow", None, 700);
+    let worker = worker_thread(&server, "slow", None, 700);
     let (done, _) = collect(&server, 3, Duration::from_secs(20));
     server.close();
     worker.join().unwrap();
@@ -200,7 +207,7 @@ fn a_worker_holds_one_task_ahead() {
     for i in 0..4 {
         server.submit(TaskEnvelope::new(format!("p{i}"), json!({"x": i})));
     }
-    let worker = worker_thread(server.addr(), "ahead", None, 400);
+    let worker = worker_thread(&server, "ahead", None, 400);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut max_leased = 0;
     while Instant::now() < deadline && server.stats().done < 4 {
@@ -219,11 +226,11 @@ fn a_worker_joins_late_and_another_leaves_early() {
     for i in 0..12 {
         server.submit(TaskEnvelope::new(format!("l{i}"), json!({"x": i})));
     }
-    let early = worker_thread(server.addr(), "early", Some(3), 5);
+    let early = worker_thread(&server, "early", Some(3), 5);
     let early = early.join().unwrap();
     assert_eq!((early.completed, early.reason.as_str()), (3, "max_tasks"));
     assert_eq!(server.stats().workers_live, 0);
-    let late = worker_thread(server.addr(), "late", None, 1);
+    let late = worker_thread(&server, "late", None, 1);
     let (_, _) = collect(&server, 9, Duration::from_secs(20));
     server.close();
     assert_eq!(late.join().unwrap().completed, 9);
@@ -253,7 +260,7 @@ fn priority_first_then_locality_then_submission_order() {
             .with_priority(5.0)
             .with_locality("B"),
     );
-    let mut c = Client::new(server.addr());
+    let mut c = client(&server);
     c.post(
         path::JOIN,
         &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": "c"}}),
@@ -261,9 +268,12 @@ fn priority_first_then_locality_then_submission_order() {
     .unwrap();
     let mut order = Vec::new();
     let mut held: Vec<String> = Vec::new();
-    for _ in 0..4 {
+    for seq in 1..=4 {
         let reply = c
-            .post(path::PULL, &json!({"worker": "c", "want": 1, "held": held}))
+            .post(
+                path::PULL,
+                &json!({"worker": "c", "seq": seq, "want": 1, "held": held}),
+            )
             .unwrap();
         let id = reply["tasks"][0]["id"].as_str().unwrap().to_string();
         held.push(id.clone());
@@ -285,6 +295,7 @@ fn failures_are_retried_then_final() {
     server.submit(TaskEnvelope::new("bad", json!({"x": 2})));
     let mut config = WorkerConfig::new(server.addr());
     config.id = Some("f".to_string());
+    config.token = Some(server.token().to_string());
     let worker = std::thread::spawn(move || {
         run_worker(config, |task| match (task.id.as_str(), task.attempt) {
             ("flaky", 1) => Err("transient".to_string()),
@@ -319,7 +330,7 @@ fn failures_are_retried_then_final() {
 #[test]
 fn a_worker_of_another_protocol_is_refused() {
     let server = server(Some(5_000));
-    let mut c = Client::new(server.addr());
+    let mut c = client(&server);
     let err = c
         .post(
             path::JOIN,
@@ -339,7 +350,8 @@ fn worker_processes_survive_one_being_killed() {
         ));
     }
     let program = std::path::PathBuf::from(env!("CARGO_BIN_EXE_blockflow-cluster-echo-worker"));
-    let mut workers = spawn_workers(&program, &[], 2, server.addr(), &[], None).unwrap();
+    let mut workers =
+        spawn_workers(&program, &[], 2, server.addr(), server.token(), &[], None).unwrap();
     // Kill worker 0 once it has done something; the harness relays the exit.
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut killed = false;
@@ -371,4 +383,407 @@ fn worker_processes_survive_one_being_killed() {
     // The killed worker held its running task and one prefetched one.
     assert!(lost_reissue >= 1, "lost_reissue {lost_reissue}");
     assert!(server.stats().reissued >= 1);
+}
+
+// ------------------------------------------------- protocol 2: idempotence --
+
+fn join(c: &mut Client, id: &str) {
+    c.post(
+        path::JOIN,
+        &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": id}}),
+    )
+    .unwrap();
+}
+
+fn ids(reply: &Value) -> Vec<String> {
+    reply["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| t["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_duplicated_pull_gets_the_same_batch() {
+    let server = server(Some(5_000));
+    for i in 0..6 {
+        server.submit(TaskEnvelope::new(format!("d{i}"), json!({"x": i})));
+    }
+    let mut c = client(&server);
+    join(&mut c, "dup");
+    let pull = json!({"worker": "dup", "seq": 1, "want": 2});
+    let first = c.post(path::PULL, &pull).unwrap();
+    let again = c.post(path::PULL, &pull).unwrap();
+    assert_eq!(first, again);
+    assert_eq!(ids(&first).len(), 2);
+    let stats = server.stats();
+    assert_eq!(
+        (
+            stats.handed_out,
+            stats.leased,
+            stats.pending,
+            stats.replayed
+        ),
+        (2, 2, 4, 1)
+    );
+
+    // A pull carrying a completion, delivered twice: applied once.
+    let done_id = ids(&first)[0].clone();
+    let report = json!({"worker": "dup", "seq": 2, "want": 1, "held": [ids(&first)[1]],
+        "completed": [{"id": done_id, "attempt": 1, "result": {"ok": true}}]});
+    let second = c.post(path::PULL, &report).unwrap();
+    assert_eq!(c.post(path::PULL, &report).unwrap(), second);
+    let stats = server.stats();
+    assert_eq!(
+        (
+            stats.done,
+            stats.duplicates,
+            stats.handed_out,
+            stats.replayed
+        ),
+        (1, 0, 3, 2)
+    );
+    let completions = server
+        .drain_events()
+        .into_iter()
+        .filter(|e| matches!(e, TaskEvent::Completed { .. }))
+        .count();
+    assert_eq!(completions, 1);
+
+    // An older sequence number is refused, and not resent by the client.
+    let err = c.post(path::PULL, &pull).unwrap_err();
+    assert_eq!(c.last_status(), Some(409), "{err}");
+    assert_eq!(server.stats().handed_out, 3);
+}
+
+#[test]
+fn a_lost_reply_and_its_retry_hand_out_one_batch() {
+    use std::io::Write;
+    let server = server(None); // no leases: a stranded batch would stay stranded
+    for i in 0..5 {
+        server.submit(TaskEnvelope::new(format!("r{i}"), json!({"x": i})));
+    }
+    let mut c = client(&server);
+    join(&mut c, "lossy");
+    // The pull goes out on its own connection, which is closed before the
+    // reply is read: the coordinator acts on it and the answer is lost.
+    let body = json!({"worker": "lossy", "seq": 1, "want": 2}).to_string();
+    let mut raw = std::net::TcpStream::connect(server.addr()).unwrap();
+    write!(
+        raw,
+        "POST {} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {}\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+        path::PULL,
+        server.token(),
+        body.len(),
+        body
+    )
+    .unwrap();
+    raw.flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while server.stats().handed_out < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(raw);
+    assert_eq!(server.stats().handed_out, 2);
+    // The worker resends the same pull, and gets the batch it was given.
+    let retry = c
+        .post(path::PULL, &json!({"worker": "lossy", "seq": 1, "want": 2}))
+        .unwrap();
+    assert_eq!(ids(&retry).len(), 2);
+    let stats = server.stats();
+    assert_eq!(
+        (
+            stats.handed_out,
+            stats.leased,
+            stats.pending,
+            stats.replayed
+        ),
+        (2, 2, 3, 1)
+    );
+    // Everything still completes, through the leases the replayed batch names.
+    let completed: Vec<Value> = ids(&retry)
+        .iter()
+        .map(|id| json!({"id": id, "attempt": 1, "result": null}))
+        .collect();
+    c.post(
+        path::PULL,
+        &json!({"worker": "lossy", "seq": 2, "want": 0, "completed": completed}),
+    )
+    .unwrap();
+    assert_eq!((server.stats().done, server.stats().leased), (2, 0));
+}
+
+#[test]
+fn a_worker_whose_replies_are_lost_runs_every_task_once() {
+    // A proxy in front of the server that drops the reply to every third
+    // request on the floor (and closes that connection). The worker must
+    // resend those pulls with their sequence number, and the coordinator must
+    // never hand out a batch that nobody received.
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    let server = server(None);
+    for i in 0..20 {
+        server.submit(TaskEnvelope::new(format!("p{i}"), json!({"x": i})));
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    let upstream = server.addr();
+    std::thread::spawn(move || {
+        let mut n = 0usize;
+        for downstream in listener.incoming() {
+            let Ok(mut downstream) = downstream else {
+                break;
+            };
+            let mut up = TcpStream::connect(upstream).unwrap();
+            let mut up_reader = std::io::BufReader::new(up.try_clone().unwrap());
+            // One request at a time: read a head + body, forward, read the
+            // reply, forward or drop it.
+            let mut down_reader = std::io::BufReader::new(downstream.try_clone().unwrap());
+            while let Some(request) = read_message(&mut down_reader) {
+                if up.write_all(&request).is_err() {
+                    break;
+                }
+                let Some(reply) = read_message(&mut up_reader) else {
+                    break;
+                };
+                n += 1;
+                let is_pull = String::from_utf8_lossy(&request).contains(path::PULL);
+                if is_pull && n.is_multiple_of(3) {
+                    break; // the reply is lost with the connection
+                }
+                if downstream.write_all(&reply).is_err() {
+                    break;
+                }
+            }
+            let _ = downstream.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    fn read_message(reader: &mut impl std::io::BufRead) -> Option<Vec<u8>> {
+        let mut head = Vec::new();
+        let mut length = 0usize;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).ok()? == 0 {
+                return None;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().ok()?;
+                }
+            }
+            head.extend_from_slice(line.as_bytes());
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut body = vec![0u8; length];
+        std::io::Read::read_exact(reader, &mut body).ok()?;
+        head.extend_from_slice(&body);
+        Some(head)
+    }
+    let mut config = WorkerConfig::new(proxy_addr);
+    config.id = Some("unlucky".to_string());
+    config.token = Some(server.token().to_string());
+    let runs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let worker = {
+        let runs = runs.clone();
+        std::thread::spawn(move || {
+            run_worker(config, |task| {
+                runs.lock().unwrap().push(task.id.clone());
+                Ok(json!({"y": task.payload["x"]}))
+            })
+            .unwrap()
+        })
+    };
+    let (done, _) = collect(&server, 20, Duration::from_secs(30));
+    server.close();
+    let summary = worker.join().unwrap();
+    assert_eq!(done.len(), 20);
+    let stats = server.stats();
+    assert!(stats.replayed > 0, "{stats:?}");
+    // Every task handed out once, run once, completed once.
+    assert_eq!(
+        (
+            stats.handed_out,
+            stats.reissued,
+            stats.duplicates,
+            stats.rejected
+        ),
+        (20, 0, 0, 0),
+        "{stats:?}"
+    );
+    let mut runs = runs.lock().unwrap().clone();
+    runs.sort();
+    runs.dedup();
+    assert_eq!((runs.len(), summary.completed), (20, 20));
+}
+
+// ------------------------------------------------ protocol 2: authentication --
+
+#[test]
+fn a_wrong_or_missing_token_is_refused() {
+    let server = server(Some(5_000));
+    server.submit(TaskEnvelope::new("secret", json!({"x": 1})));
+    let join_body = json!({"protocol": TASK_PROTOCOL_VERSION, "worker": {"id": "intruder"}});
+    for token in [
+        None,
+        Some("0".repeat(64)),
+        Some(format!("{}x", server.token())),
+    ] {
+        let mut c = Client::new(server.addr()).with_token(token);
+        let err = c.post(path::JOIN, &join_body).unwrap_err();
+        assert_eq!(c.last_status(), Some(401), "{err}");
+        assert!(err.to_string().contains("token"), "{err}");
+        c.post(
+            path::PULL,
+            &json!({"worker": "intruder", "seq": 1, "want": 1}),
+        )
+        .unwrap_err();
+        c.get(path::STATUS).unwrap_err();
+    }
+    let stats = server.stats();
+    // Nine refusals, each sent once (a refusal is not retried).
+    assert_eq!(
+        (stats.unauthorized, stats.workers_joined, stats.handed_out),
+        (9, 0, 0)
+    );
+
+    // A worker with the wrong token stops at once with the refusal.
+    let mut config = WorkerConfig::new(server.addr());
+    config.id = Some("wrong".to_string());
+    config.token = Some("nope".to_string());
+    let started = Instant::now();
+    let err = run_worker(config, |_| Ok(Value::Null)).unwrap_err();
+    assert!(err.to_string().contains("401"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    // The right token works.
+    let mut c = client(&server);
+    join(&mut c, "member");
+    let reply = c
+        .post(
+            path::PULL,
+            &json!({"worker": "member", "seq": 1, "want": 1}),
+        )
+        .unwrap();
+    assert_eq!(ids(&reply), ["secret"]);
+}
+
+#[test]
+fn a_completion_from_a_worker_without_the_lease_is_refused() {
+    let server = server(Some(300));
+    server.submit(TaskEnvelope::new("t", json!({"x": 1})));
+    let mut holder = client(&server);
+    let mut other = client(&server);
+    join(&mut holder, "holder");
+    join(&mut other, "other");
+    let reply = holder
+        .post(
+            path::PULL,
+            &json!({"worker": "holder", "seq": 1, "want": 1}),
+        )
+        .unwrap();
+    assert_eq!(ids(&reply), ["t"]);
+    let forged = json!({"id": "t", "attempt": 1, "result": {"forged": true}});
+    other
+        .post(
+            path::PULL,
+            &json!({"worker": "other", "seq": 1, "want": 0, "completed": [forged]}),
+        )
+        .unwrap();
+    let stats = server.stats();
+    assert_eq!((stats.done, stats.rejected, stats.leased), (0, 1, 1));
+
+    // The holder goes silent; its lease expires and the task goes to `other`.
+    std::thread::sleep(Duration::from_millis(500));
+    let reply = other
+        .post(path::PULL, &json!({"worker": "other", "seq": 2, "want": 1}))
+        .unwrap();
+    assert_eq!(reply["tasks"][0]["attempt"], 2);
+    // The former holder's late result is refused; the task is still `other`'s.
+    holder
+        .post(
+            path::PULL,
+            &json!({"worker": "holder", "seq": 2, "want": 0,
+                "completed": [{"id": "t", "attempt": 1, "result": {"late": true}}]}),
+        )
+        .unwrap();
+    let stats = server.stats();
+    assert_eq!((stats.done, stats.rejected, stats.leased), (0, 2, 1));
+    other
+        .post(
+            path::PULL,
+            &json!({"worker": "other", "seq": 3, "want": 0, "held": ["t"],
+                "completed": [{"id": "t", "attempt": 2, "result": {"real": true}}]}),
+        )
+        .unwrap();
+    let completed: Vec<Value> = server
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            TaskEvent::Completed { result, worker, .. } => {
+                assert_eq!(worker, "other");
+                Some(result)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completed, [json!({"real": true})]);
+    assert_eq!(server.stats().done, 1);
+}
+
+#[test]
+fn the_server_serves_on_after_a_handler_panic() {
+    let server = server(Some(5_000));
+    for i in 0..8 {
+        server.submit(TaskEnvelope::new(format!("h{i}"), json!({"x": i})));
+    }
+    server.panic_while_holding_state();
+    // The owner's own calls, and the workers' requests, still work.
+    assert_eq!(server.stats().pending, 8);
+    let mut c = client(&server);
+    assert_eq!(c.get(path::STATUS).unwrap()["pending"], 8);
+    let worker = worker_thread(&server, "after", None, 0);
+    let (done, _) = collect(&server, 8, Duration::from_secs(20));
+    server.close();
+    assert_eq!(worker.join().unwrap().completed, 8);
+    assert_eq!(done.len(), 8);
+    // And again, mid-run state intact.
+    server.panic_while_holding_state();
+    assert_eq!(server.stats().done, 8);
+    assert!(server.is_finished());
+}
+
+#[test]
+fn the_rendezvous_record_carries_the_token_privately() {
+    let dir = std::env::temp_dir().join(format!(
+        "blockflow-cluster-token-{}-{}",
+        std::process::id(),
+        Instant::now().elapsed().as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("job.json");
+    let server = server(Some(5_000));
+    server
+        .publish(&blockflow_cluster::FileRendezvous::new(file.clone()), "job")
+        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let spec = format!("file:{}", file.display());
+    let config = WorkerConfig::from_rendezvous(&spec, Duration::from_secs(1)).unwrap();
+    assert_eq!(config.token.as_deref(), Some(server.token()));
+    assert_eq!(server.token().len(), 64);
+    server.submit(TaskEnvelope::new("rv", json!({"x": 1})));
+    server.close();
+    let mut config = config;
+    config.id = Some("rv".to_string());
+    let summary = run_worker(config, |_| Ok(Value::Null)).unwrap();
+    assert_eq!(summary.completed, 1);
+    let _ = std::fs::remove_dir_all(&dir);
 }

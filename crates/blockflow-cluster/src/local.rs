@@ -3,8 +3,9 @@
 // N worker processes on this machine, for a coordinator running in the
 // caller's process. The single-node form of "the same binaries under `srun`".
 //
-// Each child gets the coordinator's address in `BLOCKFLOW_CLUSTER_ADDR` and
-// its expected worker id in `BLOCKFLOW_CLUSTER_WORKER`. The harness is the
+// Each child gets the coordinator's address in `BLOCKFLOW_CLUSTER_ADDR`, its
+// job token in `BLOCKFLOW_CLUSTER_TOKEN` and its expected worker id in
+// `BLOCKFLOW_CLUSTER_WORKER`. The harness is the
 // launcher, so it has the real signal of a worker's death — the process exit —
 // and relays it with `TaskServer::worker_lost`, which reissues that worker's
 // leases at once rather than at expiry (blockflow's `local` does the same).
@@ -20,6 +21,8 @@ use crate::tasks::TaskServer;
 pub const ADDR_ENV: &str = "BLOCKFLOW_CLUSTER_ADDR";
 /// The worker id the harness will report as lost when this child exits.
 pub const WORKER_ENV: &str = "BLOCKFLOW_CLUSTER_WORKER";
+/// The coordinator's job token (`TaskServer::token`).
+pub const TOKEN_ENV: &str = "BLOCKFLOW_CLUSTER_TOKEN";
 
 pub struct LocalWorker {
     pub worker: String,
@@ -33,11 +36,13 @@ pub struct LocalWorkers {
 
 /// Start `count` copies of `program args...`. `log_dir`: each child's stdout and
 /// stderr go to `<log_dir>/worker-<i>.log`; `None` inherits the caller's.
+/// `token`: the coordinator's job token, passed in the child's environment.
 pub fn spawn_workers(
     program: &Path,
     args: &[String],
     count: usize,
     addr: SocketAddr,
+    token: &str,
     env: &[(String, String)],
     log_dir: Option<&Path>,
 ) -> Result<LocalWorkers> {
@@ -50,6 +55,7 @@ pub fn spawn_workers(
             .args(args)
             .env(ADDR_ENV, crate::net::addr_to_string(&addr))
             .env(WORKER_ENV, &worker)
+            .env(TOKEN_ENV, token)
             .stdin(Stdio::null());
         for (key, value) in env {
             command.env(key, value);
@@ -157,6 +163,7 @@ pub fn worker_config_from_env() -> Result<crate::tasks::WorkerConfig> {
     let addr =
         std::env::var(ADDR_ENV).map_err(|_| Error::invalid(format!("{ADDR_ENV} is not set")))?;
     let addr = crate::net::resolve_one(&addr, crate::DEFAULT_COORDINATOR_PORT)?;
+    // `WorkerConfig::new` reads the token from `TOKEN_ENV`.
     let mut config = crate::tasks::WorkerConfig::new(addr);
     config.id = std::env::var(WORKER_ENV).ok();
     Ok(config)
