@@ -1,0 +1,29 @@
+[package]
+name = "blockflow-em-neuron-segmentation-ome-zarr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+default-run = "emseg-full"
+
+[lib]
+name = "emseg"
+
+[[bin]]
+name = "emseg-full"
+path = "src/main.rs"
+
+[dependencies]
+blockflow = { path = "../..", features = ["zarr"] }
+ngff-label-map = { path = "../../crates/ngff-label-map" }
+ndarray = "0.17"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+clap = { version = "4.5", features = ["derive"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+flate2 = "1"
+
+[features]
+gpu = ["blockflow/gpu-cuda"]

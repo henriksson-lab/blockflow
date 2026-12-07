@@ -138,6 +138,12 @@ Volumetric fluorescence uses the axis-aware variants:
 [`yolo-3d-ome-zarr`](examples/yolo-3d-ome-zarr) distillation, training, and
 inference workflow. All commands in those examples use `cargo run --release`.
 
+## Volume-EM neuron segmentation example
+
+The [EM neuron segmentation example](examples/em-neuron-segmentation-ome-zarr/README.md)
+builds watershed supervoxels, merges them with a region-graph multicut, and
+publishes multiscale OME-Zarr labels with proofreading artifacts.
+
 ## Design notes
 
 Details about the design are located in [`docs/design/`](docs/design) ; docs need cleaning
