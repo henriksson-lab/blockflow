@@ -115,20 +115,22 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 
 ## Group labels: label publishing and pyramids
 
-- [ ] **A2. Label edit writes through hard links into the live label.**
+- [x] **A2. Label edit writes through hard links into the live label.** (9fa5af8)
   `src/label_publish.rs:198-212, 270-298, 300-352, 420-467`. Confirmed (live
   inode modified). Fix: copy-on-write any chunk before it is written
   (including whole-level sweeps when bounds are unknown), or compute bounds
   first; a test that the live label is untouched until commit.
-- [ ] **A11. Label pyramid sampling drifts from declared transforms on odd
-  extents.** `src/label_pyramid.rs:78` (`Resample::to_extent`). Reading. Fix:
+- [x] **A11. Label pyramid sampling drifts from declared transforms on odd
+  extents.** (105f103) `src/label_pyramid.rs:78` (`Resample::to_extent`). Reading. Fix:
   sample at the ×factor mapping the metadata declares
   (`out[o] = in[o·f + (f-1)/2]` style), matching the image pyramid.
-- [ ] **B10c. A failed `publish_label_to` strands its input** in
+- [x] **B10c. A failed `publish_label_to` strands its input** (9fa5af8) in
   `labels/.<name>-publish/layer/0` (`src/ome_zarr.rs:418`). Fix: move it back
   on failure (or copy instead of move).
-- [ ] **B10d. Sidecar `put` renames without fsync** (`src/sidecar.rs:866`).
+- [x] **B10d. Sidecar `put` renames without fsync** (66a5a1a) (`src/sidecar.rs:866`).
   Fix: fsync the file before the rename.
+- [ ] **A11b. Sparse-mask writers place coarse voxels by shape ratio.** `label_publish.rs` `write_level`, `edit_level`. Found while fixing A11. Fix: place by the level transforms.
+- [ ] **B10e. `publish_label_to` table swap failing after the label is installed leaves it half-published.** Found while fixing B10c. Fix: all-or-nothing.
 
 ## Group cluster: distributed execution
 
