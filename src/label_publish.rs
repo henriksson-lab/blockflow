@@ -17,7 +17,7 @@ use ngff_object_table::{
     TableWriter,
 };
 
-use crate::label_pyramid::refresh_label_registry;
+use crate::label_pyramid::{level_zero_sources, refresh_label_registry};
 use crate::ome_zarr::{write_label_metadata, OmeVolumePyramid};
 use crate::{Error, Result};
 
@@ -200,9 +200,8 @@ fn edit_sparse_plane_label_inner(
     clone_tree_copy_on_write(&destination, &staging)?;
     let outcome = (|| {
         let mut changed = 0u64;
+        let sources = level_zero_sources(source.levels())?;
         for (level_index, level) in source.levels().iter().enumerate() {
-            let scale = source.levels()[0].shape[0] as f64 / level.shape[0] as f64;
-            let level_z = ((z as f64 + 0.5) / scale).floor() as usize;
             // Every chunk below `staging/<level>/c` is still a hard link to the
             // published label. The writers below give a chunk its own inode
             // right before they store into it (`store_private`), whatever
@@ -210,7 +209,7 @@ fn edit_sparse_plane_label_inner(
             // written through.
             if mode == LabelEditMode::Replace {
                 if let Some(bounds) = old_bounds {
-                    let bounds = scale_zyx_bounds(bounds, source.levels()[0].shape, level.shape);
+                    let bounds = coarse_bounds(&sources[level_index], bounds);
                     clear_label_id(&staging, level_index, level.shape, label_id, Some(bounds))?;
                 } else {
                     clear_label_id(&staging, level_index, level.shape, label_id, None)?;
@@ -220,7 +219,8 @@ fn edit_sparse_plane_label_inner(
                 &staging,
                 source,
                 level_index,
-                level_z,
+                &sources[level_index],
+                z,
                 &mask,
                 label_id,
                 mode,
@@ -393,16 +393,77 @@ fn union_zyx_bounds(left: [u64; 6], right: [u64; 6]) -> [u64; 6] {
     ]
 }
 
-fn scale_zyx_bounds(bounds: [u64; 6], from: [usize; 3], to: [usize; 3]) -> [usize; 6] {
-    let mut scaled = [0usize; 6];
+/// The voxels of one axis of a level whose level-0 source lies in `lo..hi`,
+/// half-open. `sources` (from [`level_zero_sources`]) is non-decreasing.
+fn coarse_range(sources: &[usize], lo: usize, hi: usize) -> (usize, usize) {
+    (
+        sources.partition_point(|&source| source < lo),
+        sources.partition_point(|&source| source < hi),
+    )
+}
+
+/// Level-0 `[z0, y0, x0, z1, y1, x1]` bounds as the voxels of a level that
+/// sample inside them.
+fn coarse_bounds(sources: &[Vec<usize>; 3], bounds: [u64; 6]) -> [usize; 6] {
+    let mut out = [0usize; 6];
     for axis in 0..3 {
-        let ratio = to[axis] as f64 / from[axis].max(1) as f64;
-        scaled[axis] = (bounds[axis] as f64 * ratio).floor() as usize;
-        scaled[axis + 3] = (bounds[axis + 3] as f64 * ratio)
-            .ceil()
-            .clamp(0.0, to[axis] as f64) as usize;
+        let clamp = |value: u64| usize::try_from(value).unwrap_or(usize::MAX);
+        (out[axis], out[axis + 3]) =
+            coarse_range(&sources[axis], clamp(bounds[axis]), clamp(bounds[axis + 3]));
     }
-    scaled
+    out
+}
+
+/// The patch of a level a mask on level-0 plane `z` can reach, as `(planes,
+/// [y0, y1, x0, x1])` of that level, and for each of its voxels whether the
+/// level-0 voxel it holds (per `sources`) is inside the mask.
+///
+/// A level voxel takes the label of the level-0 voxel that
+/// [`crate::label_pyramid::build_label_pyramid_for_levels`] would sample for
+/// it, so painting a mask straight into coarse levels agrees voxel for voxel
+/// with rebuilding the pyramid from level 0, at any factor and on odd
+/// extents.
+#[allow(clippy::type_complexity)]
+fn mask_patch(
+    level0: [usize; 3],
+    sources: &[Vec<usize>; 3],
+    z: usize,
+    mask: &SparseBinaryMask<'_>,
+    decoded: &[bool],
+) -> Option<((usize, usize), [usize; 4], Vec<bool>)> {
+    let x0 = mask.origin_xy[0].floor().max(0.0) as usize;
+    let y0 = mask.origin_xy[1].floor().max(0.0) as usize;
+    let x1 = (mask.origin_xy[0] + mask.extent_xy[0])
+        .ceil()
+        .clamp(0.0, level0[2] as f64) as usize;
+    let y1 = (mask.origin_xy[1] + mask.extent_xy[1])
+        .ceil()
+        .clamp(0.0, level0[1] as f64) as usize;
+    let planes = coarse_range(&sources[0], z, z + 1);
+    let (ly0, ly1) = coarse_range(&sources[1], y0, y1);
+    let (lx0, lx1) = coarse_range(&sources[2], x0, x1);
+    if planes.0 >= planes.1 || ly0 >= ly1 || lx0 >= lx1 {
+        return None;
+    }
+    let mut covered = Vec::with_capacity((ly1 - ly0) * (lx1 - lx0));
+    for &sy in &sources[1][ly0..ly1] {
+        for &sx in &sources[2][lx0..lx1] {
+            covered.push(mask_covers(mask, decoded, sx, sy));
+        }
+    }
+    Some((planes, [ly0, ly1, lx0, lx1], covered))
+}
+
+/// Whether level-0 voxel `(x, y)`, sampled at its centre, is in the mask.
+fn mask_covers(mask: &SparseBinaryMask<'_>, decoded: &[bool], x: usize, y: usize) -> bool {
+    let mx = ((x as f64 + 0.5 - mask.origin_xy[0]) * mask.width as f64 / mask.extent_xy[0]).floor();
+    let my =
+        ((y as f64 + 0.5 - mask.origin_xy[1]) * mask.height as f64 / mask.extent_xy[1]).floor();
+    mx >= 0.0
+        && my >= 0.0
+        && mx < mask.width as f64
+        && my < mask.height as f64
+        && decoded[my as usize * mask.width + mx as usize]
 }
 
 /// Give every chunk file that a write of `subset` will touch its own inode.
@@ -508,82 +569,53 @@ fn before_edit_commit(_staging: &Path, _destination: &Path) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn edit_level(
     root: &Path,
     source: &OmeVolumePyramid,
     level_index: usize,
+    sources: &[Vec<usize>; 3],
     z: usize,
     mask: &SparseBinaryMask<'_>,
     label_id: u64,
     mode: LabelEditMode,
 ) -> Result<u64> {
-    let level0 = &source.levels()[0];
-    let level = &source.levels()[level_index];
-    if z >= level.shape[0] {
-        return Ok(0);
-    }
-    let scale = [
-        level0.shape[1] as f64 / level.shape[1] as f64,
-        level0.shape[2] as f64 / level.shape[2] as f64,
-    ];
-    let x0 = (mask.origin_xy[0] / scale[1]).floor().max(0.0) as usize;
-    let y0 = (mask.origin_xy[1] / scale[0]).floor().max(0.0) as usize;
-    let x1 = ((mask.origin_xy[0] + mask.extent_xy[0]) / scale[1])
-        .ceil()
-        .clamp(0.0, level.shape[2] as f64) as usize;
-    let y1 = ((mask.origin_xy[1] + mask.extent_xy[1]) / scale[0])
-        .ceil()
-        .clamp(0.0, level.shape[1] as f64) as usize;
-    if x0 >= x1 || y0 >= y1 {
-        return Ok(0);
-    }
-    let shape = [1, y1 - y0, x1 - x0];
     let decoded = decode_mask(mask)?;
+    let Some(((z0, z1), [y0, y1, x0, x1], covered)) =
+        mask_patch(source.levels()[0].shape, sources, z, mask, &decoded)
+    else {
+        return Ok(0);
+    };
     let store = std::sync::Arc::new(FilesystemStore::new(root).map_err(Error::backend)?);
     let array =
         zarrs::array::Array::open(store, &format!("/{level_index}")).map_err(Error::backend)?;
-    let subset = ArraySubset::new_with_start_shape(
-        vec![z as u64, y0 as u64, x0 as u64],
-        shape.map(|v| v as u64).to_vec(),
-    )
-    .map_err(Error::backend)?;
-    let changed = if *array.data_type() == data_type::uint64() {
-        let mut values: Vec<u64> = array
-            .retrieve_array_subset(&subset)
-            .map_err(Error::backend)?;
-        let changed = apply_label_edit(
-            &mut values,
-            shape,
-            [x0, y0, x1, y1],
-            scale,
-            mask,
-            &decoded,
-            label_id,
-            mode,
-        );
-        store_private(root, &array, &subset, &values)?;
-        changed
-    } else if *array.data_type() == data_type::uint32() {
-        let label_id = u32::try_from(label_id)
-            .map_err(|_| Error::invalid("label ID does not fit this legacy uint32 result"))?;
-        let mut values: Vec<u32> = array
-            .retrieve_array_subset(&subset)
-            .map_err(Error::backend)?;
-        let changed = apply_label_edit(
-            &mut values,
-            shape,
-            [x0, y0, x1, y1],
-            scale,
-            mask,
-            &decoded,
-            label_id,
-            mode,
-        );
-        store_private(root, &array, &subset, &values)?;
-        changed
-    } else {
-        return Err(Error::invalid("label array is not uint32 or uint64"));
-    };
+    let mut changed = 0;
+    for plane in z0..z1 {
+        let subset = ArraySubset::new_with_start_shape(
+            vec![plane as u64, y0 as u64, x0 as u64],
+            vec![1, (y1 - y0) as u64, (x1 - x0) as u64],
+        )
+        .map_err(Error::backend)?;
+        changed += if *array.data_type() == data_type::uint64() {
+            let mut values: Vec<u64> = array
+                .retrieve_array_subset(&subset)
+                .map_err(Error::backend)?;
+            let changed = apply_label_edit(&mut values, &covered, label_id, mode);
+            store_private(root, &array, &subset, &values)?;
+            changed
+        } else if *array.data_type() == data_type::uint32() {
+            let label_id = u32::try_from(label_id)
+                .map_err(|_| Error::invalid("label ID does not fit this legacy uint32 result"))?;
+            let mut values: Vec<u32> = array
+                .retrieve_array_subset(&subset)
+                .map_err(Error::backend)?;
+            let changed = apply_label_edit(&mut values, &covered, label_id, mode);
+            store_private(root, &array, &subset, &values)?;
+            changed
+        } else {
+            return Err(Error::invalid("label array is not uint32 or uint64"));
+        };
+    }
     Ok(changed)
 }
 
@@ -598,43 +630,23 @@ fn clear_values<T: Copy + Eq + From<u8>>(values: &mut [T], wanted: T) -> bool {
     dirty
 }
 
+/// Apply one edit to the voxels `covered` marks; returns how many changed.
 fn apply_label_edit<T: Copy + Eq + From<u8>>(
     values: &mut [T],
-    shape: [usize; 3],
-    bounds: [usize; 4],
-    scale: [f64; 2],
-    mask: &SparseBinaryMask<'_>,
-    decoded: &[bool],
+    covered: &[bool],
     label_id: T,
     mode: LabelEditMode,
 ) -> u64 {
-    let [x0, y0, x1, y1] = bounds;
     let mut changed = 0;
-    for yy in y0..y1 {
-        for xx in x0..x1 {
-            let lx = (xx as f64 + 0.5) * scale[1];
-            let ly = (yy as f64 + 0.5) * scale[0];
-            let mx = ((lx - mask.origin_xy[0]) * mask.width as f64 / mask.extent_xy[0]).floor();
-            let my = ((ly - mask.origin_xy[1]) * mask.height as f64 / mask.extent_xy[1]).floor();
-            if mx >= 0.0
-                && my >= 0.0
-                && mx < mask.width as f64
-                && my < mask.height as f64
-                && decoded[my as usize * mask.width + mx as usize]
-            {
-                let value = &mut values[(yy - y0) * shape[2] + xx - x0];
-                let next = if mode == LabelEditMode::Subtract && *value == label_id {
-                    T::from(0)
-                } else if mode != LabelEditMode::Subtract {
-                    label_id
-                } else {
-                    *value
-                };
-                if next != *value {
-                    *value = next;
-                    changed += 1;
-                }
-            }
+    for (value, _) in values.iter_mut().zip(covered).filter(|(_, &inside)| inside) {
+        let next = match mode {
+            LabelEditMode::Subtract if *value == label_id => T::from(0),
+            LabelEditMode::Subtract => *value,
+            LabelEditMode::Add | LabelEditMode::Replace => label_id,
+        };
+        if next != *value {
+            *value = next;
+            changed += 1;
         }
     }
     changed
@@ -1063,8 +1075,17 @@ fn publish_sparse_plane_label_inner(
     fs::create_dir_all(&staging).map_err(Error::backend)?;
     let outcome = (|| {
         let mut foreground_voxels = 0;
+        let sources = level_zero_sources(source.levels())?;
         for (level_index, level) in source.levels().iter().enumerate() {
-            let written = write_level(source, &staging, level_index, z, &mask, label_id)?;
+            let written = write_level(
+                source,
+                &staging,
+                level_index,
+                &sources[level_index],
+                z,
+                &mask,
+                label_id,
+            )?;
             if level_index == 0 {
                 foreground_voxels = written;
             }
@@ -1907,27 +1928,12 @@ fn write_level(
     source: &OmeVolumePyramid,
     staging: &Path,
     level_index: usize,
+    sources: &[Vec<usize>; 3],
     z_level_zero: usize,
     mask: &SparseBinaryMask<'_>,
     label_id: u64,
 ) -> Result<u64> {
-    let level0 = &source.levels()[0];
     let level = &source.levels()[level_index];
-    let scale = [
-        level0.shape[0] as f64 / level.shape[0] as f64,
-        level0.shape[1] as f64 / level.shape[1] as f64,
-        level0.shape[2] as f64 / level.shape[2] as f64,
-    ];
-    let z = ((z_level_zero as f64 + 0.5) / scale[0]).floor() as usize;
-    let x0 = (mask.origin_xy[0] / scale[2]).floor().max(0.0) as usize;
-    let y0 = (mask.origin_xy[1] / scale[1]).floor().max(0.0) as usize;
-    let x1 = ((mask.origin_xy[0] + mask.extent_xy[0]) / scale[2])
-        .ceil()
-        .clamp(0.0, level.shape[2] as f64) as usize;
-    let y1 = ((mask.origin_xy[1] + mask.extent_xy[1]) / scale[1])
-        .ceil()
-        .clamp(0.0, level.shape[1] as f64) as usize;
-    let shape = [1usize, y1.saturating_sub(y0), x1.saturating_sub(x0)];
     let store = std::sync::Arc::new(FilesystemStore::new(staging).map_err(Error::backend)?);
     let chunk = [
         1u64,
@@ -1943,39 +1949,32 @@ fn write_level(
     .build(store, &format!("/{level_index}"))
     .map_err(Error::backend)?;
     array.store_metadata().map_err(Error::backend)?;
-    if shape[1] == 0 || shape[2] == 0 || z >= level.shape[0] {
-        return Ok(0);
-    }
     let decoded = decode_mask(mask)?;
-    let mut values = vec![0u64; shape[1] * shape[2]];
-    for out_y in y0..y1 {
-        for out_x in x0..x1 {
-            let level0_x = (out_x as f64 + 0.5) * scale[2];
-            let level0_y = (out_y as f64 + 0.5) * scale[1];
-            let mask_x =
-                ((level0_x - mask.origin_xy[0]) * mask.width as f64 / mask.extent_xy[0]).floor();
-            let mask_y =
-                ((level0_y - mask.origin_xy[1]) * mask.height as f64 / mask.extent_xy[1]).floor();
-            if mask_x >= 0.0
-                && mask_y >= 0.0
-                && mask_x < mask.width as f64
-                && mask_y < mask.height as f64
-                && decoded[mask_y as usize * mask.width + mask_x as usize]
-            {
-                values[(out_y - y0) * shape[2] + out_x - x0] = label_id;
-            }
-        }
-    }
-    let subset = ArraySubset::new_with_start_shape(
-        vec![z as u64, y0 as u64, x0 as u64],
-        shape.map(|v| v as u64).to_vec(),
-    )
-    .map_err(Error::backend)?;
-    let foreground = values.iter().filter(|&&value| value != 0).count() as u64;
-    array
-        .store_array_subset(&subset, &values)
+    let Some(((z0, z1), [y0, y1, x0, x1], covered)) = mask_patch(
+        source.levels()[0].shape,
+        sources,
+        z_level_zero,
+        mask,
+        &decoded,
+    ) else {
+        return Ok(0);
+    };
+    let values = covered
+        .iter()
+        .map(|&inside| if inside { label_id } else { 0 })
+        .collect::<Vec<_>>();
+    let foreground = covered.iter().filter(|&&inside| inside).count() as u64;
+    for plane in z0..z1 {
+        let subset = ArraySubset::new_with_start_shape(
+            vec![plane as u64, y0 as u64, x0 as u64],
+            vec![1, (y1 - y0) as u64, (x1 - x0) as u64],
+        )
         .map_err(Error::backend)?;
-    Ok(foreground)
+        array
+            .store_array_subset(&subset, &values)
+            .map_err(Error::backend)?;
+    }
+    Ok(foreground * (z1 - z0) as u64)
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -2275,14 +2274,10 @@ mod tests {
         assert_eq!(plane(1).iter().filter(|&&value| value == 5).count(), 4);
     }
 
-    #[test]
-    fn failed_publish_label_hands_its_inputs_back() {
-        use crate::ome_zarr::{publish_label, LabelPublication};
-        let (_root, pyramid) = source_pyramid();
-        let work = pyramid.image_root().join("work");
-        let level0 = work.join("level1");
-        fs::create_dir_all(&level0).unwrap();
-        let store = std::sync::Arc::new(FilesystemStore::new(&level0).unwrap());
+    /// A finished `[2, 8, 8]` uint64 level 0 at `path`, plane 1 all `value`.
+    fn planned_level0(path: &Path, value: u64) {
+        fs::create_dir_all(path).unwrap();
+        let store = std::sync::Arc::new(FilesystemStore::new(path).unwrap());
         let array = ArrayBuilder::new(
             vec![2, 8, 8],
             vec![1, 8, 8],
@@ -2295,9 +2290,205 @@ mod tests {
         array
             .store_array_subset(
                 &ArraySubset::new_with_start_shape(vec![1, 0, 0], vec![1, 8, 8]).unwrap(),
-                vec![7_u64; 64],
+                vec![value; 64],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn failed_table_swap_rolls_the_label_install_back() {
+        use crate::ome_zarr::{publish_label, LabelPublication};
+        let (_root, pyramid) = source_pyramid();
+        let work = pyramid.image_root().join("work");
+        let first = work.join("first");
+        planned_level0(&first, 7);
+        publish_label(
+            &pyramid,
+            LabelPublication {
+                name: "nuclei",
+                level0: &first,
+                image_label: None,
+                table: None,
+                replace: false,
+                pyramid_blocks: Vec::new(),
+            },
+            1,
+        )
+        .unwrap();
+        let labels = pyramid.image_root().join("labels");
+        let published = snapshot(&labels.join("nuclei"));
+        let registry = fs::read(labels.join("zarr.json")).unwrap();
+
+        // The replacement installs its label, then fails on the table: a
+        // plain file where the tables group belongs.
+        let second = work.join("second");
+        planned_level0(&second, 9);
+        let table = work.join("table");
+        fs::create_dir_all(&table).unwrap();
+        fs::write(table.join("zarr.json"), b"{}").unwrap();
+        let second_before = snapshot(&second);
+        let table_before = snapshot(&table);
+        let tables = pyramid.image_root().join("tables");
+        fs::write(&tables, b"not a group").unwrap();
+        assert!(publish_label(
+            &pyramid,
+            LabelPublication {
+                name: "nuclei",
+                level0: &second,
+                image_label: None,
+                table: Some(&table),
+                replace: true,
+                pyramid_blocks: Vec::new(),
+            },
+            1,
+        )
+        .is_err());
+
+        // Nothing of the replacement is published, and its inputs are back.
+        assert_eq!(snapshot(&labels.join("nuclei")), published);
+        assert_eq!(fs::read(labels.join("zarr.json")).unwrap(), registry);
+        assert_eq!(fs::read(&tables).unwrap(), b"not a group");
+        assert_eq!(snapshot(&second), second_before);
+        assert_eq!(snapshot(&table), table_before);
+        let hidden = fs::read_dir(&labels)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with('.'))
+            .collect::<Vec<_>>();
+        assert!(hidden.is_empty(), "left behind: {hidden:?}");
+    }
+
+    /// Level 1 at factor 3 on every axis, odd extents, window-centre
+    /// translation, as the intensity pyramid writes it.
+    fn factor_three_pyramid() -> (TestRoot, OmeVolumePyramid) {
+        let root = std::env::temp_dir().join(format!(
+            "blockflow-label-factor3-{}-{}",
+            std::process::id(),
+            STAGING_SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("zarr.json"),
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "zarr_format":3,"node_type":"group","attributes":{"ome":{
+                    "version":"0.5","multiscales":[{"version":"0.5",
+                    "axes":[{"name":"z","type":"space"},{"name":"y","type":"space"},
+                            {"name":"x","type":"space"}],
+                    "datasets":[
+                        {"path":"0","coordinateTransformations":[
+                            {"type":"scale","scale":[1.0,1.0,1.0]}]},
+                        {"path":"1","coordinateTransformations":[
+                            {"type":"scale","scale":[3.0,3.0,3.0]},
+                            {"type":"translation","translation":[1.0,1.0,1.0]}]}]}]}}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let store = std::sync::Arc::new(FilesystemStore::new(&root).unwrap());
+        for (path, shape) in [("/0", vec![5, 7, 7]), ("/1", vec![2, 3, 3])] {
+            ArrayBuilder::new(
+                shape.clone(),
+                shape,
+                data_type::uint8(),
+                FillValue::from(0_u8),
+            )
+            .build(store.clone(), path)
+            .unwrap()
+            .store_metadata()
+            .unwrap();
+        }
+        let pyramid = OmeVolumePyramid::open(&root, 0, 0).unwrap();
+        (TestRoot(root), pyramid)
+    }
+
+    /// A one-voxel-wide column of level-0 plane `z` at `x`.
+    fn column(x: f64, runs: &[u32]) -> SparseBinaryMask<'_> {
+        SparseBinaryMask {
+            width: 1,
+            height: 1,
+            origin_xy: [x, 0.0],
+            extent_xy: [1.0, 7.0],
+            runs,
+        }
+    }
+
+    fn read_all(root: &Path, level: usize, shape: [u64; 3]) -> Vec<u64> {
+        let store = std::sync::Arc::new(FilesystemStore::new(root).unwrap());
+        zarrs::array::Array::open(store, &format!("/{level}"))
+            .unwrap()
+            .retrieve_array_subset(
+                &ArraySubset::new_with_start_shape(vec![0, 0, 0], shape.to_vec()).unwrap(),
+            )
+            .unwrap()
+    }
+
+    /// Coarse levels painted by the sparse writers equal the pyramid
+    /// `build_label_pyramid_for_levels` rebuilds from their level 0. Level 1
+    /// voxel `o` samples level-0 voxel `3 o + 1` (clamped to 6), so: column
+    /// x = 4 on z = 4 shows at coarse x = 1, z = 1; column x = 6 on z = 1 at
+    /// coarse x = 2, z = 0; and column x = 1 on z = 2, which no coarse plane
+    /// samples, does not show at all. The shape-ratio placement used before
+    /// painted neither of the first two, and painted the third into coarse
+    /// plane 1 at x = 0.
+    #[test]
+    fn sparse_writers_agree_with_a_rebuilt_pyramid_at_factor_three() {
+        let (_root, pyramid) = factor_three_pyramid();
+        let runs = [0, 1];
+        publish_sparse_plane_label(&pyramid, "cells", 4, column(4.0, &runs), 3, None).unwrap();
+        edit_sparse_plane_label(
+            &pyramid,
+            "cells",
+            1,
+            column(6.0, &runs),
+            9,
+            LabelEditMode::Add,
+            None,
+        )
+        .unwrap();
+        edit_sparse_plane_label(
+            &pyramid,
+            "cells",
+            2,
+            column(1.0, &runs),
+            9,
+            LabelEditMode::Add,
+            None,
+        )
+        .unwrap();
+        let live = pyramid.image_root().join("labels/cells");
+        let coarse = read_all(&live, 1, [2, 3, 3]);
+        let at = |z: usize, y: usize, x: usize| coarse[(z * 3 + y) * 3 + x];
+        for y in 0..3 {
+            assert_eq!(at(1, y, 1), 3);
+            assert_eq!(at(0, y, 2), 9);
+            assert_eq!(at(0, y, 0), 0);
+            assert_eq!(at(1, y, 0), 0);
+        }
+
+        let reference = pyramid.image_root().join("reference");
+        for (relative, bytes) in snapshot(&live.join("0")) {
+            let path = reference.join("0").join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        crate::label_pyramid::build_label_pyramid_for_levels(
+            &reference,
+            &pyramid.image_root().join("reference-work"),
+            pyramid.levels(),
+            &[[1, 4, 4]],
+            1,
+        )
+        .unwrap();
+        assert_eq!(read_all(&reference, 1, [2, 3, 3]), coarse);
+    }
+
+    #[test]
+    fn failed_publish_label_hands_its_inputs_back() {
+        use crate::ome_zarr::{publish_label, LabelPublication};
+        let (_root, pyramid) = source_pyramid();
+        let work = pyramid.image_root().join("work");
+        let level0 = work.join("level1");
+        planned_level0(&level0, 7);
         let table = work.join("table");
         fs::create_dir_all(&table).unwrap();
         fs::write(table.join("zarr.json"), b"{}").unwrap();

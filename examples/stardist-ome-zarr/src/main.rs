@@ -8,9 +8,10 @@ use blockflow::assemble::PlanBuilder;
 use blockflow::decomposition::{Constraints, Decomposition};
 use blockflow::fragment::{fragment_phase, FragmentOp, PhaseWork};
 use blockflow::geometry::BlockGrid;
-use blockflow::label_pyramid::{build_nearest_label_pyramid, refresh_label_registry};
+use blockflow::label_pyramid::{build_label_pyramid_for_levels, refresh_label_registry};
 use blockflow::model_segment::{finalize_instances, stardist::StardistBackend, InstanceSegment};
 use blockflow::ome_zarr::ensure_zarr_group;
+use blockflow::ome_zarr::OmeVolumeLevel;
 use blockflow::op::Chain;
 use blockflow::progress::{ProgressMeta, StreamingLog};
 use blockflow::sidecar::Lifecycle;
@@ -254,15 +255,26 @@ fn run() -> Result<()> {
         )?;
     }
     drop(env);
-    let label_shapes = levels
+    // Each label level sits where the image level's transforms (written
+    // below as the label metadata) place it; one z plane per level.
+    let label_levels = levels
         .iter()
-        .map(|level| [1, level.shape[1], level.shape[2]])
+        .map(|level| OmeVolumeLevel {
+            path: level.path.clone(),
+            shape: [1, level.shape[1], level.shape[2]],
+            coordinate_transformations: level.transform.clone(),
+        })
         .collect::<Vec<_>>();
-    build_nearest_label_pyramid(
+    let label_blocks = config
+        .blocks
+        .iter()
+        .map(|&edge| [edge, edge, edge])
+        .collect::<Vec<_>>();
+    build_label_pyramid_for_levels(
         &staged_layer,
         &work,
-        &label_shapes,
-        &config.blocks,
+        &label_levels,
+        &label_blocks,
         config.workers,
     )?;
     let rows_env = ZarrEnvironment::attach(&work, &[source])?;

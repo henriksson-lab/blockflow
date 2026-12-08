@@ -426,7 +426,17 @@ pub fn publish_label_to(
     let staged_level0 = layer.join("0");
     move_path(publication.level0, &staged_level0)?;
     let staged_table = staging.join("table");
+    let label_destination = labels_dir.join(name);
+    let table_destination = tables_dir.join(name);
+    let label_previous = labels_dir.join(format!(".{name}-replaced"));
+    let table_previous = tables_dir.join(format!(".{name}-replaced"));
+    // What the swap has done so far, so a failure anywhere in it can be
+    // undone in reverse: the label and its table are installed together or
+    // not at all.
+    let mut label_aside = false;
     let mut label_installed = false;
+    let mut table_aside = false;
+    let mut table_installed = false;
     let outcome = (|| {
         crate::label_pyramid::build_label_pyramid_for_levels(
             &layer,
@@ -456,20 +466,43 @@ pub fn publish_label_to(
             move_path(table, &staged_table)?;
         }
         refuse_existing()?;
-        replace_path(&layer, &labels_dir.join(name))?;
+        for previous in [&label_previous, &table_previous] {
+            if previous.exists() {
+                fs::remove_dir_all(previous).map_err(Error::backend)?;
+            }
+        }
+        if label_destination.exists() {
+            fs::rename(&label_destination, &label_previous).map_err(Error::backend)?;
+            label_aside = true;
+        }
+        fs::rename(&layer, &label_destination).map_err(Error::backend)?;
         label_installed = true;
         if publication.table.is_some() {
             ensure_zarr_group(&tables_dir)?;
-            replace_path(&staged_table, &tables_dir.join(name))?;
+            if table_destination.exists() {
+                fs::rename(&table_destination, &table_previous).map_err(Error::backend)?;
+                table_aside = true;
+            }
+            fs::rename(&staged_table, &table_destination).map_err(Error::backend)?;
+            table_installed = true;
         }
         crate::label_pyramid::refresh_label_registry(&labels_dir)
     })();
     if let Err(error) = outcome {
-        // Hand the caller's inputs back rather than strand them in the hidden
-        // staging directory, which the next attempt deletes. Once the label
-        // is installed its level 0 is published, not stranded.
+        // Undo the swap in reverse, putting back what was published before.
         let mut restored = true;
-        if !label_installed && staged_level0.exists() && !publication.level0.exists() {
+        let mut undo = |done: bool, from: &Path, to: &Path| {
+            if done {
+                restored &= fs::rename(from, to).is_ok();
+            }
+        };
+        undo(table_installed, &table_destination, &staged_table);
+        undo(table_aside, &table_previous, &table_destination);
+        undo(label_installed, &label_destination, &layer);
+        undo(label_aside, &label_previous, &label_destination);
+        // Hand the caller's inputs back rather than strand them in the hidden
+        // staging directory, which the next attempt deletes.
+        if staged_level0.exists() && !publication.level0.exists() {
             restored &= move_path(&staged_level0, publication.level0).is_ok();
         }
         if let Some(table) = publication.table {
@@ -479,12 +512,19 @@ pub fn publish_label_to(
         }
         if !restored {
             return Err(Error::backend(format!(
-                "{error}; the inputs could not be moved back and remain in {}",
+                "{error}; rolling back failed: check {} and {}, and the inputs in {}",
+                label_destination.display(),
+                table_destination.display(),
                 staging.display()
             )));
         }
         let _ = fs::remove_dir_all(&staging);
         return Err(error);
+    }
+    for previous in [&label_previous, &table_previous] {
+        if previous.exists() {
+            let _ = fs::remove_dir_all(previous);
+        }
     }
     fs::remove_dir_all(&staging).map_err(Error::backend)
 }
@@ -519,28 +559,6 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             ))
         })
     }
-}
-
-/// Swap `staged` into `destination`, removing what was there.
-fn replace_path(staged: &Path, destination: &Path) -> Result<()> {
-    let old = destination.with_file_name(format!(
-        ".{}-replaced",
-        destination
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("old")
-    ));
-    if old.exists() {
-        fs::remove_dir_all(&old).map_err(Error::backend)?;
-    }
-    if destination.exists() {
-        fs::rename(destination, &old).map_err(Error::backend)?;
-    }
-    fs::rename(staged, destination).map_err(Error::backend)?;
-    if old.exists() {
-        fs::remove_dir_all(&old).map_err(Error::backend)?;
-    }
-    Ok(())
 }
 
 fn multiscale(metadata: &Value) -> Option<&Value> {
