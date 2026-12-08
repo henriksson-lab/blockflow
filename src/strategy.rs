@@ -1135,6 +1135,10 @@ pub fn execute_phases(
     let (sender, receiver) = std::sync::mpsc::channel::<Finished>();
     let mut finished_here: std::collections::VecDeque<Finished> = Default::default();
     let mut in_flight = 0usize;
+    // Threads the tasks in flight run beyond their own one: `slabs - 1` each,
+    // by task. See the note at the slab allotment below.
+    let mut slab_extra = 0usize;
+    let mut slab_extra_of: std::collections::HashMap<usize, usize> = Default::default();
     let limits = max_in_flight_per_phase(&workflow.chain, decomposition);
     let mut phase_in_flight = vec![0usize; n_phases];
     let mut admitted_so_far = 0usize;
@@ -1278,7 +1282,7 @@ pub fn execute_phases(
                             }
                             ready.extend(candidates);
                         }
-                        while in_flight + admitted.len() < concurrency {
+                        while in_flight + admitted.len() + slab_extra < concurrency {
                             let Some(&Reverse((_, id))) = ready.peek() else {
                                 break;
                             };
@@ -1403,6 +1407,10 @@ pub fn execute_phases(
                         }
                     }
 
+                    // Admitted tasks not yet started, this one included: each
+                    // will need its own thread, so none of them may be spent as
+                    // another's slab.
+                    let mut admitted_left = admitted.len();
                     for id in admitted {
                         let phase = graph.tasks[id].phase;
                         // **The planner's rule, evaluated per phase and nowhere
@@ -1414,21 +1422,33 @@ pub fn execute_phases(
                         // On a plan with work for every worker this is `1` and the
                         // block runs exactly as it did before slabs existed.
                         //
-                        // **One budget, not two, and the arithmetic is why.** The
-                        // design note's §10 flags that threads spawned inside a task
-                        // are not the pool's, so `n_blocks x slabs` could exceed the
-                        // machine with nothing noticing. It cannot here: at most
-                        // `concurrency` tasks are in flight, a phase of `n` blocks
-                        // contributes at most `n` of them, and each is allotted
-                        // `floor(concurrency / n)` slabs — so one phase's blocks
-                        // spend at most `concurrency` threads. Two phases cannot
-                        // both be one-block and both in flight, because a one-block
-                        // phase's task depends on the whole of the phase below it.
-                        // The bound is the plan's shape rather than a clamp, which
-                        // is why there is no clamp.
-                        let slabs = hints
+                        // **One budget, not two, and it is a clamp.** The design
+                        // note's §10 flags that threads spawned inside a task are
+                        // not the pool's, so `n_blocks x slabs` could exceed the
+                        // machine with nothing noticing. One phase's blocks spend
+                        // at most `concurrency` threads (`floor(concurrency / n)`
+                        // slabs for each of at most `n`), but pipelined phases do
+                        // not add up that way: the tail of a four-block phase at
+                        // two slabs each and the head of a two-block phase at four
+                        // run together and ask for more than the pool. So the
+                        // threads in flight — one per task plus `slab_extra` — are
+                        // held to `concurrency`: a task gets the slabs it is
+                        // offered only as far as they fit beside every task
+                        // already running and every one admitted with it, and
+                        // admission above counts the extra threads too. Slicing is
+                        // bit-identical, so this changes speed and never values.
+                        let offered = hints
                             .slab_policy
                             .slabs_for(concurrency, decomposition.phases[phase].blocks.len());
+                        let slabs = slab_allotment(
+                            offered,
+                            concurrency,
+                            in_flight + admitted_left,
+                            slab_extra,
+                        );
+                        slab_extra += slabs - 1;
+                        slab_extra_of.insert(id, slabs - 1);
+                        admitted_left -= 1;
                         let prepared = prepared_tasks.remove(&id);
                         let reduced_here = Arc::clone(&reduced[phase]);
                         let order = admitted_so_far;
@@ -1474,6 +1494,7 @@ pub fn execute_phases(
                         }
                         for (id, order, outcome) in finished {
                             in_flight -= 1;
+                            slab_extra -= slab_extra_of.remove(&id).unwrap_or(0);
                             phase_in_flight[graph.tasks[id].phase] -= 1;
                             if let Some(admission) = admission.as_mut() {
                                 admission.done(id);
@@ -1876,6 +1897,14 @@ pub fn reduce_phase(
         }
     }
     Ok(answer)
+}
+
+/// The slabs a task is given: what it is `offered`, as far as they fit in
+/// `concurrency` threads beside `tasks` tasks that each hold one (this one
+/// included) and `extra` threads other tasks' slabs already hold. Never zero.
+fn slab_allotment(offered: usize, concurrency: usize, tasks: usize, extra: usize) -> usize {
+    let room = concurrency.saturating_sub(tasks + extra);
+    offered.clamp(1, 1 + room)
 }
 
 /// A task whose dependencies are all done joins the ready heap — unless its
@@ -6595,6 +6624,24 @@ mod tests {
     use super::*;
     use crate::decomposition::CostModel;
     use crate::probes::{DecimateOp, IdentityOp};
+
+    /// Slabs are held to the pool across pipelined phases: the tail of a
+    /// four-block phase at two slabs a block and the head of a two-block phase
+    /// offered four do not add up past `concurrency`.
+    #[test]
+    fn slab_threads_never_exceed_the_pool() {
+        // Eight workers; three tasks of a four-block phase already hold two
+        // threads each (three extra), and a two-block task is offered four.
+        assert_eq!(slab_allotment(4, 8, 4, 3), 2);
+        // Nothing left beside them: the task runs uncut, never with zero.
+        assert_eq!(slab_allotment(4, 8, 5, 3), 1);
+        assert_eq!(slab_allotment(4, 8, 9, 3), 1);
+        // An idle pool grants the whole offer and no more.
+        assert_eq!(slab_allotment(4, 8, 1, 0), 4);
+        assert_eq!(slab_allotment(1, 8, 1, 0), 1);
+        // Every task admitted with it keeps its own thread.
+        assert_eq!(slab_allotment(4, 4, 2, 0), 3);
+    }
 
     fn workflow(chain: Chain, shape: [usize; 3]) -> Workflow {
         Workflow::new(chain, shape, Dtype::F64)
