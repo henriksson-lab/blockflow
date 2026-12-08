@@ -46,32 +46,32 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 
 ## Group ops: filtering, cleanup, measurement, tracking
 
-- [ ] **A3. Reflect boundary with an asymmetric kernel under-declares reach.**
+- [x] **A3. Reflect boundary with an asymmetric kernel under-declares reach.** (be98c01)
   `src/ops/convolve.rs:414` (`Kernel::reach_spec`), `ConvolveOp::reach_spec`
   (:735), side computation in `TransformConvolveOp::new` (~:1180). Confirmed
   (blocked 1.21 vs whole −5.08). Fix: under Reflect declare `max(lo, hi)`
   both sides (or `lo' = max(lo, hi-1)`, `hi' = max(hi, lo-1)`); correct the
   "reflection changes no reach" claims in `ridge::Boundary` docs and the
   `smooth.rs` preamble; add a blocked-vs-whole test.
-- [ ] **A5. Hole fill gives a nested label's hole to the enclosing label.**
+- [x] **A5. Hole fill gives a nested label's hole to the enclosing label.** (cae12b1)
   `src/ops/cleanup.rs:114-195`. Confirmed (result depends on id order).
   Fix: a hole of label L is a background (0) region enclosed by L itself;
   never overwrite non-zero output.
-- [ ] **A12. Border faces omitted from boundary measurements.**
+- [x] **A12. Border faces omitted from boundary measurements.** (9110f09)
   `src/ops/measure.rs:37300-37340` (`boundary_faces_at`); inconsistent with
   `object_boundary_points` (:20731). Reading. Decision: count image-border
   faces (the closed surface of the visible part, as `object_boundary_points`
   and skimage do); document the convention.
-- [ ] **B8. Two cleanup ops read the whole volume in every block.**
+- [x] **B8. Two cleanup ops read the whole volume in every block.** (cae12b1)
   `FilterLabelsTouchingBorderOnAxesOp` (`cleanup.rs` ~709),
   `FillLabelHoles2dByLabelOp` (~806). Reading. Fix: a barrier reduce computing
   the global answer once (as `ApplyLabelSizeFilterOp` does), then a per-block
   apply.
-- [ ] **B9. CTC export writes gap-closed tracks as one continuous track.**
+- [x] **B9. CTC export writes gap-closed tracks as one continuous track.** (93f9218)
   `src/track/export.rs:25-50` with `graph.rs` `tracks()`. Reading. Fix: per the
   CTC format, split at links with dt ≥ 2 and give the later segment the
   earlier one as parent; same in the returned label map.
-- [ ] **B10b. FFT tile spreads a NaN over the whole tile**, so tile size
+- [x] **B10b. FFT tile spreads a NaN over the whole tile** (be98c01), so tile size
   changes results on non-finite input (`TransformConvolveOp`). Fix: document,
   or mask non-finite voxels so the result matches the spatial op.
 

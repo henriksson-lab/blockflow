@@ -182,7 +182,7 @@ refused together with drift correction.
 | `tracking/<layer>/tracking-summary.json` | counts, events, every parameter and hash, linker name and capabilities, code tables |
 | `tracking/<layer>/detections.csv` | the detection table as CSV, for quick plotting |
 | `tracking/<layer>/tracks.csv`, `graph.json` | napari `Tracks` layer data and parent graph |
-| `tracking/<layer>/ctc/res_track.txt` | Cell Tracking Challenge track file, plus `labels.csv` mapping CTC labels to track ids |
+| `tracking/<layer>/ctc/res_track.txt` | Cell Tracking Challenge track file, plus `labels.csv` mapping CTC labels to track ids (a gap-closed track is split into one CTC track per gap-free piece, each piece the parent of the next) |
 
 At the collection root, `tracking/<layer>-index.{json,csv}` has one row per
 series: its key, result path, counts, parameter hash and status.

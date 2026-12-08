@@ -546,12 +546,18 @@ pub fn finalize(
         serde_json::to_vec_pretty(&identity_state).map_err(Error::backend)?,
     )
     .map_err(Error::backend)?;
-    match export::ctc_tracks(&tracks) {
-        Ok((text, labels)) => {
-            fs::write(tracking.join("ctc").join("res_track.txt"), text).map_err(Error::backend)?;
-            let mut map = String::from("ctc_label,track_id\n");
-            for (track, label) in &labels {
-                map.push_str(&format!("{label},{track}\n"));
+    // Gap-closed tracks are split into CTC tracks linked by parent, as the
+    // CTC format needs every label present in each frame of its `B..=E`.
+    match export::ctc_tracks_split(&set, &tracks) {
+        Ok(ctc) => {
+            fs::write(tracking.join("ctc").join("res_track.txt"), &ctc.text)
+                .map_err(Error::backend)?;
+            let mut map = String::from("ctc_label,track_id,t_start,t_end,parent\n");
+            for s in &ctc.segments {
+                map.push_str(&format!(
+                    "{},{},{},{},{}\n",
+                    s.label, s.track_id, s.t_start, s.t_end, s.parent
+                ));
             }
             fs::write(tracking.join("ctc").join("labels.csv"), map).map_err(Error::backend)?;
         }
