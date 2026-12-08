@@ -500,7 +500,10 @@ margin-free figure (resident-set sampling, only near the cap).
   A phase's output is stored under `work/level{p+1}`; examples move that
   directory into place rather than copying it.
 - Labels: write level 0 as **uint64** (the label pyramid builder requires it),
-  then `label_pyramid::build_nearest_label_pyramid_with_blocks`,
+  then `label_pyramid::build_label_pyramid_for_levels` (pass the image's
+  `OmeVolumePyramid::levels()`, so each coarse label sits where the transforms
+  written for it say; the shape-only `build_nearest_label_pyramid_with_blocks`
+  has to guess the factor),
   `ome_zarr::write_label_metadata`, and `label_pyramid::refresh_label_registry`
   on the `labels` group. Extra NGFF `image-label` keys (`colors`, `properties`)
   can be added to the written `zarr.json`; newvolim reads both.
