@@ -14,6 +14,12 @@
 // repeated `seq` from its cache, so a lost reply costs a round trip and never a
 // second batch. Completions that finish meanwhile wait for the next pull. A
 // reply that refuses (4xx) ends the worker; it is not resent.
+//
+// How long "no reply" takes to decide is tied to the lease: the client's
+// timeout is a quarter of it (at most the client's default), so a pull whose
+// reply was lost is resent — and, being a replay, renews the leases — well
+// before they could expire. A timeout equal to the lease, which it used to be,
+// let one lost reply cost every lease the worker held.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -125,6 +131,7 @@ where
     };
     let mut client = config.client();
     let lease = join(&mut client, &info, config.unreachable_exit)?;
+    client.set_timeout(reply_timeout(lease, client.timeout()));
     let (task_tx, task_rx) = channel::<TaskEnvelope>();
     let (out_tx, out_rx) = channel::<Outcome>();
     let comms = {
@@ -196,6 +203,27 @@ fn join(client: &mut Client, info: &WorkerInfo, give_up: Duration) -> Result<Opt
         .get("lease_ms")
         .and_then(Value::as_u64)
         .map(Duration::from_millis))
+}
+
+/// How long to wait for a reply before resending: a quarter of the lease, so a
+/// lost reply is noticed and the pull resent (renewing every lease, see the
+/// module header) long before a lease could run out. Never longer than the
+/// client's own default, never shorter than a loopback round trip on a busy
+/// machine.
+fn reply_timeout(lease: Option<Duration>, default: Duration) -> Duration {
+    match lease {
+        Some(lease) => (lease / 4).clamp(Duration::from_millis(50), default),
+        None => default,
+    }
+}
+
+/// How long to wait before resending a pull nobody answered.
+fn retry_pause(lease: Option<Duration>) -> Duration {
+    let pause = Duration::from_millis(200);
+    match lease {
+        Some(lease) => pause.min(lease / 8).max(Duration::from_millis(5)),
+        None => pause,
+    }
 }
 
 fn communicate(
@@ -300,8 +328,9 @@ fn communicate(
                     eprintln!("blockflow-cluster worker {}: giving up: {err}", info.id);
                     break "unreachable";
                 }
-                next_pull = now + Duration::from_millis(200);
-                std::thread::sleep(Duration::from_millis(200));
+                let pause = retry_pause(lease);
+                next_pull = now + pause;
+                std::thread::sleep(pause);
                 continue;
             }
         };
@@ -329,6 +358,7 @@ fn communicate(
             "rejoin" => {
                 held.clear();
                 lease = join(&mut client, &info, config.unreachable_exit)?;
+                client.set_timeout(reply_timeout(lease, Duration::from_secs(30)));
             }
             _ => {
                 let after = reply.get("after_ms").and_then(Value::as_u64).unwrap_or(50);

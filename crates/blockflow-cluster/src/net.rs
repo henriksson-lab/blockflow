@@ -16,11 +16,12 @@
 // finds out never. So a non-loopback bind is refused unless it was asked for by
 // name.
 //
-// There is no authentication in either server. That is a consequence of the
-// loopback default rather than an oversight, and it is also why the public bind
-// is gated rather than merely discouraged: on a cluster the honest answer is a
-// private network plus a deliberate flag, not a token that would have to be
-// distributed by the same rendezvous that has not authenticated anybody either.
+// The progress server has no authentication; that is a consequence of the
+// loopback default. The coordinators do: off loopback, both require a job token
+// on every request (`crate::auth`), handed to workers through a private
+// rendezvous record or the launcher's environment. The gate here stays the
+// first control all the same — a public bind is a deliberate flag, and a token
+// does not make an exposed coordinator a good idea, only a less dangerous one.
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 

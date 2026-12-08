@@ -38,6 +38,14 @@
 // reissued and counted. A worker reported lost by its launcher (`/lost`, or
 // `TaskServer::worker_lost`) has its leases reissued at once.
 //
+// Attempts
+// --------
+// Every handout is an attempt, whatever ends it: a reported failure, an expired
+// lease, a worker that left or was lost holding it. A task whose handouts have
+// reached `max_attempts` is not handed out again; it fails, finally, with the
+// reason the last attempt ended. (A task that kills every worker it runs on
+// would otherwise be reissued forever.)
+//
 // Tasks must be idempotent. A result is accepted only from the worker that
 // holds the task's lease *now*: a late result from a worker whose lease expired
 // (the task was reissued) is refused and counted in `rejected`, and a result
@@ -53,12 +61,19 @@
 // reply was lost therefore resends the *same* pull (same `seq`, same body) and
 // gets the batch it was already given. An older `seq` is refused.
 //
+// A replayed pull still counts as contact: it renews the leases the worker
+// holds, those it lists and those the cached reply handed it, exactly as a
+// fresh pull would. A task in the cached reply that has meanwhile been taken
+// back (its lease expired before the resend arrived) is left out of the replay,
+// so a worker is never handed a task it does not hold.
+//
 // Authentication
 // --------------
 // Every server has a job token (random unless the owner supplies one) and
 // refuses, with 401, any request that does not carry it as `Authorization:
 // Bearer <token>`; the comparison takes the same time wherever the token
-// differs. Workers get it from the rendezvous record (`TaskServer::publish`
+// differs, and it is made on the request's head, before its body is read
+// (`crate::auth`, `http::ServeOptions::gate`). Workers get it from the rendezvous record (`TaskServer::publish`
 // writes it; the file backend writes the record 0600) or from
 // `BLOCKFLOW_CLUSTER_TOKEN` (`local::spawn_workers` sets it).
 //
@@ -83,8 +98,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::auth::{authorized, check_token, random_token};
 use crate::error::{Error, Result};
-use crate::http::{Request, Response};
+use crate::http::{Request, Response, ServeOptions};
 use crate::net::{advertised_addr, check_bind};
 use crate::rendezvous::{Record, Rendezvous};
 
@@ -249,7 +265,9 @@ pub struct ServerConfig {
     /// `Some(30 s)` by default. `None`: a lease never expires (blockflow's job
     /// default); only an explicit `worker_lost` reissues.
     pub lease: Option<Duration>,
-    /// A task that fails this many times is final.
+    /// A task handed out this many times is not handed out again: when its
+    /// last attempt ends — a reported failure, an expired lease, its worker
+    /// gone — it fails, finally.
     pub max_attempts: u32,
     /// What an idle worker is told to wait before pulling again.
     pub wait: Duration,
@@ -352,7 +370,7 @@ impl State {
                 rec.last_locality = task.locality.clone();
             }
         }
-        let deadline = self.config.lease.map(|lease| Instant::now() + lease);
+        let deadline = deadline_after(self.config.lease);
         self.leased.insert(
             task.id.clone(),
             Lease {
@@ -366,14 +384,14 @@ impl State {
     }
 
     fn renew(&mut self, worker: &str, held: &[String]) {
-        let Some(lease) = self.config.lease else {
+        if self.config.lease.is_none() {
             return;
-        };
-        let deadline = Instant::now() + lease;
+        }
+        let deadline = deadline_after(self.config.lease);
         for id in held {
             if let Some(entry) = self.leased.get_mut(id) {
                 if entry.worker == worker {
-                    entry.deadline = Some(deadline);
+                    entry.deadline = deadline;
                 }
             }
         }
@@ -384,13 +402,14 @@ impl State {
             self.stats.duplicates += 1;
             return;
         }
-        // Only the current lease holder's result counts. A worker whose lease
-        // expired (the task was reissued, maybe to someone else), a worker it
-        // was never handed to, or a task that was never submitted: refused.
+        // Only the current lease holder's result, for the attempt it holds,
+        // counts. A worker whose lease expired (the task was reissued, maybe to
+        // someone else, maybe to the same worker as a later attempt), a worker
+        // it was never handed to, or a task that was never submitted: refused.
         if !self
             .leased
             .get(id)
-            .is_some_and(|lease| lease.worker == worker)
+            .is_some_and(|lease| lease.worker == worker && lease.task.attempt == attempt)
         {
             self.stats.rejected += 1;
             return;
@@ -417,7 +436,7 @@ impl State {
             return;
         }
         let lease = self.leased.remove(id).expect("checked above");
-        let final_ = attempt >= self.config.max_attempts;
+        let final_ = self.out_of_attempts(id);
         if final_ {
             self.done.insert(id.to_string());
             self.stats.failed += 1;
@@ -441,8 +460,25 @@ impl State {
             .filter(|(_, lease)| which(lease))
             .map(|(id, _)| id.clone())
             .collect();
-        for id in &ids {
-            let lease = self.leased.remove(id).expect("listed above");
+        let mut reissued = Vec::with_capacity(ids.len());
+        for id in ids {
+            let lease = self.leased.remove(&id).expect("listed above");
+            if self.out_of_attempts(&id) {
+                // The last attempt ended without a result, however it ended.
+                self.done.insert(id.clone());
+                self.stats.failed += 1;
+                self.emit(TaskEvent::Failed {
+                    id,
+                    worker: lease.worker,
+                    attempt: lease.task.attempt,
+                    error: format!(
+                        "{reason}, and it had been handed out {} times (max_attempts)",
+                        lease.task.attempt
+                    ),
+                    final_: true,
+                });
+                continue;
+            }
             self.stats.reissued += 1;
             self.emit(TaskEvent::Reissued {
                 id: id.clone(),
@@ -450,8 +486,14 @@ impl State {
                 reason: reason.to_string(),
             });
             self.requeue(lease.task);
+            reissued.push(id);
         }
-        ids
+        reissued
+    }
+
+    /// Whether `id` has been handed out as often as it may be.
+    fn out_of_attempts(&self, id: &str) -> bool {
+        self.attempts.get(id).copied().unwrap_or(0) >= self.config.max_attempts.max(1)
     }
 
     fn expire(&mut self, now: Instant) {
@@ -542,7 +584,7 @@ impl State {
                 // nothing in it is applied a second time.
                 let reply = reply.clone();
                 self.stats.replayed += 1;
-                return Ok(reply);
+                return Ok(self.replay(&worker, seq, reply, body));
             }
             if seq < *last {
                 return Err(format!(
@@ -555,6 +597,37 @@ impl State {
             self.replies.insert(worker, (seq, reply.clone()));
         }
         Ok(reply)
+    }
+
+    /// A cached reply, sent again. Still contact from a live worker, so the
+    /// leases it holds are renewed — the ones it lists and the ones this reply
+    /// handed it — and a task the reply handed out that has since been taken
+    /// back is dropped from it (and from the cache), so the worker is not
+    /// given a task it no longer holds.
+    fn replay(&mut self, worker: &str, seq: u64, mut reply: Value, body: &Value) -> Value {
+        let mut held = held_ids(body);
+        if let Some(tasks) = reply.get_mut("tasks").and_then(Value::as_array_mut) {
+            tasks.retain(|task| {
+                let id = task.get("id").and_then(Value::as_str).unwrap_or_default();
+                let attempt = task.get("attempt").and_then(Value::as_u64).unwrap_or(0);
+                self.leased.get(id).is_some_and(|lease| {
+                    lease.worker == worker && u64::from(lease.task.attempt) == attempt
+                })
+            });
+            held.extend(
+                tasks
+                    .iter()
+                    .filter_map(|task| task.get("id").and_then(Value::as_str))
+                    .map(str::to_string),
+            );
+            if tasks.is_empty() {
+                reply = json!({"state": "wait", "after_ms": self.config.wait.as_millis() as u64});
+            }
+        }
+        self.renew(worker, &held);
+        self.replies
+            .insert(worker.to_string(), (seq, reply.clone()));
+        reply
     }
 
     fn pull_fresh(&mut self, worker: &str, body: &Value) -> Value {
@@ -590,13 +663,7 @@ impl State {
         if !self.workers.contains_key(&worker) {
             return json!({"state": "rejoin"});
         }
-        let held: Vec<String> = body
-            .get("held")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect();
+        let held = held_ids(body);
         self.renew(&worker, &held);
         self.expire(Instant::now());
         let want = body.get("want").and_then(Value::as_u64).unwrap_or(1) as usize;
@@ -630,6 +697,22 @@ impl State {
         self.remove_worker(&worker, &why);
         Ok(json!({"ok": true}))
     }
+}
+
+/// The task ids a pull says its worker holds.
+fn held_ids(body: &Value) -> Vec<String> {
+    body.get("held")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
+}
+
+/// A deadline `lease` from now; `None` when there is no lease or when the
+/// lease is so long the clock cannot represent its end (which is no deadline).
+fn deadline_after(lease: Option<Duration>) -> Option<Instant> {
+    lease.and_then(|lease| Instant::now().checked_add(lease))
 }
 
 fn better(a: &(u64, TaskEnvelope), b: &(u64, TaskEnvelope), last: Option<&str>) -> bool {
@@ -669,10 +752,10 @@ impl TaskServer {
         let (sender, receiver) = channel();
         let lease = config.lease;
         let token = match config.token.clone() {
-            Some(token) if token.is_empty() => {
-                return Err(Error::invalid("an empty job token would accept anyone"))
+            Some(token) => {
+                check_token(&token)?;
+                token
             }
-            Some(token) => token,
             None => random_token()?,
         };
         let state = Arc::new(Mutex::new(State {
@@ -688,9 +771,20 @@ impl TaskServer {
             events: sender,
         }));
         let http = {
+            let gate = {
+                let state = state.clone();
+                let token = token.clone();
+                move |request: &Request| gate(&state, &token, request)
+            };
             let state = state.clone();
-            let token = token.clone();
-            crate::http::serve(listener, move |request| route(&state, &token, request))?
+            crate::http::serve_with(
+                listener,
+                ServeOptions {
+                    gate: Some(Arc::new(gate)),
+                    ..ServeOptions::default()
+                },
+                move |request| route(&state, request),
+            )?
         };
         let stop = Arc::new(AtomicBool::new(false));
         // Expiry is also checked on every pull; the reaper covers a cohort that
@@ -868,72 +962,31 @@ fn lock_state(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
     }
 }
 
-/// 32 random bytes as hex, from the operating system.
-fn random_token() -> Result<String> {
-    let mut bytes = [0u8; 32];
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut bytes))
-            .map_err(|err| Error::backend(format!("reading /dev/urandom for a token: {err}")))?;
-    }
-    #[cfg(not(unix))]
-    {
-        // std's hasher keys are seeded from the OS random source per process;
-        // each RandomState also differs. Good enough where /dev/urandom is not.
-        use std::hash::{BuildHasher, Hasher};
-        for chunk in bytes.chunks_mut(8) {
-            let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-            hasher.write_u128(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0),
-            );
-            chunk.copy_from_slice(&hasher.finish().to_le_bytes()[..chunk.len()]);
-        }
-    }
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// Equal, in time that does not depend on where the two first differ.
-fn same_secret(given: &[u8], expected: &[u8]) -> bool {
-    let mut diff = given.len() ^ expected.len();
-    for (i, e) in expected.iter().enumerate() {
-        diff |= (given.get(i).copied().unwrap_or(0) ^ e) as usize;
-    }
-    diff == 0
-}
-
-fn authorized(request: &Request, token: &str) -> bool {
-    let given = request
-        .header("authorization")
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
-        .unwrap_or("");
-    same_secret(given.as_bytes(), token.as_bytes())
-}
-
 impl Drop for TaskServer {
     fn drop(&mut self) {
         self.halt();
     }
 }
 
-fn route(state: &Arc<Mutex<State>>, token: &str, request: &Request) -> Response {
-    if !authorized(request, token) {
-        lock_state(state).stats.unauthorized += 1;
-        return reply(
-            401,
-            json!({"error": format!(
+/// The token check, on the request's head: a request without the job token is
+/// refused before its body is read.
+fn gate(state: &Arc<Mutex<State>>, token: &str, request: &Request) -> Option<Response> {
+    if authorized(request, token) {
+        return None;
+    }
+    lock_state(state).stats.unauthorized += 1;
+    Some(reply(
+        401,
+        json!({"error": format!(
                 "missing or wrong job token (task protocol {TASK_PROTOCOL_VERSION} requires \
                  `Authorization: Bearer <token>` from the rendezvous record or \
                  BLOCKFLOW_CLUSTER_TOKEN); a worker of protocol 1 has no token: run the \
                  same build on both ends"
-            )}),
-        );
-    }
+        )}),
+    ))
+}
+
+fn route(state: &Arc<Mutex<State>>, request: &Request) -> Response {
     let body: Value = if request.body().is_empty() {
         Value::Null
     } else {
