@@ -161,32 +161,32 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 
 ## Group destripe: the new destriping code
 
-- [ ] **D1. Margin 0 makes the result worse than the input.**
+- [x] **D1. Margin 0 makes the result worse than the input.** (7dd2a45)
   `src/ops/destriping/mod.rs:165-176`, `wavelet.rs:29-30`. Confirmed (RMS
   4.14 vs input 3.41). Fix: enforce a minimum margin (≈ filter support ×
   2^levels for wavelet; kernel extent for variational) or a periodic-symmetric
   extension; correct the comment.
-- [ ] **D2. α guidance wrong for the Laplace prior; convergence depends on
-  intensity scale.** `variational.rs:59-64, 350`; example help
+- [x] **D2. α guidance wrong for the Laplace prior; convergence depends on
+  intensity scale.** (7dd2a45) `variational.rs:59-64, 350`; example help
   `main.rs:138-139`. Confirmed. Fix: normalise the plane to unit scale
   internally; document α as dimensionless for Laplace and in units of
   1/intensity-scale (after normalisation: dimensionless) for Gaussian.
-- [ ] **D3. `levels` up to 16 can allocate tens of GiB.**
+- [x] **D3. `levels` up to 16 can allocate tens of GiB.** (7dd2a45)
   `wavelet_fourier.rs:88, 112-117`. Fix: refuse levels beyond
   `floor(log2(min padded side))`.
-- [ ] **D4. One-sided kernel vs mirror padding** (`variational.rs:341`): ψ
+- [x] **D4. One-sided kernel vs mirror padding** (7dd2a45) (`variational.rs:341`): ψ
   wraps over the padded plane. Fix: pad the stripe axis enough that the
   kernel decays before wrapping (≥ several `length`), documented.
-- [ ] **D5. Example gaps.** Inputs without z refused (`main.rs:255-263`);
+- [x] **D5. Example gaps.** (5f57689; multiscale-level transforms pending A8) Inputs without z refused (`main.rs:255-263`);
   multiscale-level transforms ignored and missing scale → 1.0
   (`main.rs:264-272`, use A8's reader once merged); failed runs leave a
   half-written output that blocks reruns (`main.rs:387-416`); zero-size
   pyramid levels (`output.rs:69-78`); downsampling slab memory ignores
   `--memory-mb` (`output.rs:206-220`).
-- [ ] **D6. Test claims.** `tests/end_to_end.rs` checks only level 1's
+- [x] **D6. Test claims.** (5f57689) `tests/end_to_end.rs` checks only level 1's
   transforms, never the z-halving path, never coarse values. Add a case with
   z ≥ 64, check coarse values and every level's transforms.
-- [ ] **D7. "minimum-phase" comment wrong** (`wavelet.rs:10-18`); the db2 test
+- [x] **D7. "minimum-phase" comment wrong** (7dd2a45) (`wavelet.rs:10-18`); the db2 test
   accepts both orderings.
 
 ## Order and checkpoints
