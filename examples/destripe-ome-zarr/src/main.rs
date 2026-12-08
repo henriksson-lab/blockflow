@@ -217,88 +217,54 @@ struct Source {
 }
 
 fn describe(pyramid: &OmeVolumePyramid, level: usize) -> Result<Source> {
-    let group = read_json(&pyramid.image_root().join("zarr.json"))?;
-    let attributes = &group["attributes"];
-    let ome = if attributes.get("ome").is_some() {
-        &attributes["ome"]
-    } else {
-        attributes
-    };
-    let multiscale = &ome["multiscales"][0];
-    let axes = multiscale["axes"]
-        .as_array()
-        .ok_or_else(|| Error::invalid("the image's multiscale metadata has no axes"))?;
-    let names: Vec<String> = axes
-        .iter()
-        .map(|a| {
-            a.as_str()
-                .or_else(|| a["name"].as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase()
-        })
-        .collect();
-    let dataset = &multiscale["datasets"][level];
-    let path = dataset["path"]
-        .as_str()
+    // The shared reader composes dataset- and multiscale-level transforms,
+    // finds axes by name ignoring case, reads Zarr v2 and v3, and refuses a
+    // missing or short scale rather than taking 1.
+    let image = pyramid.image();
+    let dataset = image.dataset(level)?;
+    let frame = pyramid
+        .levels()
+        .get(level)
         .ok_or_else(|| Error::invalid(format!("the image has no level {level}")))?;
-    let shape: Vec<usize> = read_json(&pyramid.image_root().join(path).join("zarr.json"))?["shape"]
-        .as_array()
-        .ok_or_else(|| Error::invalid("the level's array has no shape"))?
-        .iter()
-        .filter_map(Value::as_u64)
-        .map(|v| v as usize)
-        .collect();
     let count = |axis: &str| {
-        names
-            .iter()
-            .position(|n| n == axis)
-            .and_then(|i| shape.get(i).copied())
+        image
+            .axis(axis)
+            .and_then(|i| dataset.shape.get(i).copied())
             .unwrap_or(1)
     };
-    // The image's axis index for z, y, x; `None` for a missing z, which
-    // `OmeVolumePyramid` reads as one plane.
-    let spatial: [Option<usize>; 3] = ["z", "y", "x"].map(|a| names.iter().position(|n| n == a));
-    for (a, index) in ["y", "x"].iter().zip(&spatial[1..]) {
-        if index.is_none() {
-            return Err(Error::invalid(format!("the image has no {a} axis")));
-        }
-    }
-    // TODO(review A8): read the transforms through the shared metadata reader
-    // in `blockflow::ome_zarr`, which also applies the multiscale-level
-    // `coordinateTransformations` and refuses a missing scale instead of
-    // taking 1.0.
-    let pick = |kind: &str, absent: f64| -> Option<[f64; 3]> {
-        let row = dataset["coordinateTransformations"]
-            .as_array()?
-            .iter()
-            .find(|t| t["type"].as_str() == Some(kind))?;
-        let v = row[kind].as_array()?;
-        let at = |i: usize| match spatial[i] {
-            Some(index) => v.get(index).and_then(Value::as_f64),
-            None => Some(absent),
-        };
-        Some([at(0)?, at(1)?, at(2)?])
+    // `omero` lives in the group attributes: `zarr.json` (v3, under `ome`)
+    // or `.zattrs` (v2).
+    let root = image.root();
+    let attributes = if root.join("zarr.json").is_file() {
+        read_json(&root.join("zarr.json"))?["attributes"].clone()
+    } else if root.join(".zattrs").is_file() {
+        read_json(&root.join(".zattrs"))?
+    } else {
+        Value::Null
     };
-    let units = spatial.map(|index| {
-        axes[index?]
-            .get("unit")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    });
+    let omero = attributes["ome"]["omero"]["channels"]
+        .as_array()
+        .or_else(|| attributes["omero"]["channels"].as_array())
+        .cloned()
+        .unwrap_or_default();
     Ok(Source {
         times: count("t"),
         channels: count("c"),
         frame: Frame {
-            voxel: pick("scale", 1.0).unwrap_or([1.0; 3]),
-            origin: pick("translation", 0.0).unwrap_or([0.0; 3]),
+            voxel: frame.scale,
+            origin: frame.translation,
         },
-        units,
-        omero: ome["omero"]["channels"]
-            .as_array()
-            .or_else(|| attributes["omero"]["channels"].as_array())
-            .cloned()
-            .unwrap_or_default(),
-        name: multiscale["name"].as_str().unwrap_or("image").to_string(),
+        // A missing z axis is one plane of no declared unit.
+        units: if pyramid.has_z() {
+            frame.units.clone()
+        } else {
+            [None, frame.units[1].clone(), frame.units[2].clone()]
+        },
+        omero,
+        name: image.multiscale()["name"]
+            .as_str()
+            .unwrap_or("image")
+            .to_string(),
     })
 }
 

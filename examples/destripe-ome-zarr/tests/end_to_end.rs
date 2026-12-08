@@ -456,6 +456,34 @@ fn an_image_without_z_is_one_plane() {
     assert!(after * 3.0 < before, "sum of squares {before} -> {after}");
 }
 
+/// The voxel size and origin declared at the multiscale level (not on the
+/// dataset) carry over to every output level.
+#[test]
+fn multiscale_level_transforms_are_applied() {
+    let dir = Directory::new();
+    let input = dir.0.join("in.ome.zarr");
+    let out = dir.0.join("out.ome.zarr");
+    write_image(&input, &["z", "y", "x"], &[12, 144, 130], |i| {
+        clean(0, 0, i[0], i[1], i[2]) + stripe(i[2])
+    });
+    let path = input.join("zarr.json");
+    let mut group: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let multiscale = &mut group["attributes"]["ome"]["multiscales"][0];
+    multiscale["datasets"][0]["coordinateTransformations"] =
+        json!([{"type": "scale", "scale": [1.0, 1.0, 1.0]}]);
+    multiscale["coordinateTransformations"] = json!([
+        {"type": "scale", "scale": VOXEL},
+        {"type": "translation", "translation": ORIGIN}]);
+    std::fs::write(&path, serde_json::to_vec(&group).unwrap()).unwrap();
+    let output = run(
+        &input,
+        &out,
+        &["--plane", "yx", "--method", "wavelet", "--along", "0"],
+    );
+    succeeded(&output);
+    check_levels(&out, &[[1, 2, 2]], VOXEL, ORIGIN);
+}
+
 /// A run that fails after it has written part of its output removes the
 /// output and the scratch, so that the same command can be rerun.
 #[test]
