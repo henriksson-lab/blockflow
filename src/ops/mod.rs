@@ -75,6 +75,7 @@
 // | `plane_sample` | physical planar intensity or support sampling | strict voxel-center domain, f64 accumulation and bounded affine source footprints |
 // | `surfaces` | stacked height-field surfaces found as one exact minimum cut, and the region labels between them | a **global combinatorial optimum** under the planner without the volume in memory: the cut needs each surface's cost pooled into columns, so blocks pool their own columns, a barrier `reduce` solves the small graph with `crate::graph_cut`, and blocks paint the answer. Bit-identical across block grids whose edges are multiples of the stride |
 // | `segment_split` | one segment of a fragment grouping split in two (or k) along its weakest membrane, from user seeds | the first op that **edits a grouping rather than computing one**: an exact minimum s-t cut (`crate::graph_cut`) over one segment's subgraph of a `rag::Rag`, with `-ln p`, area-weighted capacities and seeds as hard constraints. It is the proofreading counterpart of `agglomerate`, called per edit on a resident graph |
+// | `destriping` | wavelet–Fourier (Münch 2009) and variational (VSNR, Fehrenbach 2012) destriping beside `destripe`'s wedge, in an additive or multiplicative (log) model, on `yx`, `zx` or `zy` planes | the first op whose **planes need not be sections**: the whole-plane reach is declared on whichever two axes the caller picks, so streaks through depth are stripes too; and the first Chambolle–Pock solve here |
 // | `dic` | DIC normalisation, phase reconstruction (Tikhonov-regularised inverse of the shear derivative, Fourier domain), a smoothness map (isotropic texture energy) with a centre-surround nucleus-likeness, and a shell-free shear estimate from gradient moments | the first ops parameterised by a **calibrated direction**: one bright-edge angle, measured per movie (`eggshell`, or `GradientMoments`), orients the integration — and the first in-plane barrier that is a Fourier transform of each whole plane (`DicIntegrateOp`: reach `All` in `y, x`, none in `z`) |
 // | `eggshell` | the eggshell of an embryo: per-plane ellipse (texture rays, outermost thin line, ridge), an ellipsoid across planes, its mask, and the edge-contrast samples a DIC calibration fits `a + b·cos(φ − θ)` to | **resident calibration geometry**, not an op: a few planes per movie reduced to seven numbers that later ops take as parameters (the two-run form of `docs/GUIDE.md` §4.3); the conic fit is Halir & Flusser's direct least squares under a deterministic RANSAC |
 //
@@ -332,6 +333,7 @@ pub mod cost;
 pub mod deconvolution;
 pub mod deconvolve;
 pub mod destripe;
+pub mod destriping;
 pub mod detect;
 pub mod dic;
 pub mod diffuse;

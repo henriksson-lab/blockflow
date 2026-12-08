@@ -364,6 +364,20 @@ line scratch. Do not feed raw samples to the B-spline evaluator. The
 coefficient preparation, physical half-voxel geometry and a memory-cap guard.
 Minification still requires an explicit anti-aliasing filter.
 
+### 4.15 Destriping
+
+`ops::destriping::{DestripingOp, DestripeMethod, PlaneAxes, StripeDomain}`
+runs one of three methods on whole planes: `Wedge` (`ops::destripe`'s Fourier
+wedge), `WaveletFourier` (Münch et al. 2009) or `Variational` (VSNR,
+Fehrenbach et al. 2012, Chambolle–Pock, with a symmetric Gaussian or one-sided
+exponential stripe kernel). `PlaneAxes` chooses `Yx`, `Zx` or `Zy` planes. The
+op reaches `All` on the two in-plane axes and nothing on the normal, so the grid
+may cut only the normal. `StripeDomain::Multiplicative { offset, floor }`
+destripes `ln(v - offset)` and applies the change as a factor, for light-sheet
+shadows. `destripe_volume_into` is the resident helper. The module header
+compares the models; [the example](../examples/destripe-ome-zarr/README.md)
+runs it on OME-Zarr and records measurements.
+
 ## 5. Doing less work
 
 What the framework already skips, and what an op has to skip itself. Measured
