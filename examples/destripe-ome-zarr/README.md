@@ -15,7 +15,12 @@ Run parameters and per-volume timings go in the group's
   rounded and clamped to the type's range.
 - Coarser levels are means of complete `2 x 2` windows in y and x (and z
   while z is at least 64 planes) of the stored level above, down to under 128
-  pixels in-plane.
+  pixels in-plane. An in-plane side already down to one pixel is not halved.
+  Writing and averaging go in z-slabs sized to half of `--memory-mb` (or the
+  detected memory cap), down to one plane.
+- An image without a z axis is read as one plane (z voxel size 1, origin 0).
+- A run that fails removes its output and scratch, so it can be rerun as it
+  was; an existing `--out` or `--work` is refused and left alone.
 - Each `(t, c)` volume is its own one-phase plan, with blocks of whole planes
   (`--slab` planes along the normal). Its f64 scratch (`--work`, default
   `<out>.work`) is removed once the volume is written, so scratch holds at
@@ -41,9 +46,12 @@ target/release/blockflow-destripe-ome-zarr \
 ```
 
 `cargo test --release -p blockflow-destripe-ome-zarr` runs an end-to-end
-check on a two-time, three-channel uint16 fixture. It checks the layout,
-channel order, every level's placement, that each volume lands in its own
-slot, and that stripes are removed.
+check on a two-time, three-channel uint16 fixture (layout, channel order,
+each volume in its own slot, stripes removed), a 72-plane fixture with
+multiplicative streaks through depth destriped on z-y planes (z halved for
+level 1), a 2-D image, and a run that fails part-way. Every output's levels
+are checked for their transforms and for holding the window means of the
+level above.
 
 ## Measured on BLAZE H2760 6a (292 x 1000 x 1000, uint16)
 
@@ -60,9 +68,14 @@ of bright objects (about 6.5 % of peak at 400 µm on one side). They are signal
 spread along z, not additive stripe noise. `wavelet` on z-y planes removes the
 thin full-depth lines. The variational method with α ≥ 1 changes nothing, and
 at α = 0.3 it dims the brightest voxels by 15–22 % while leaving the tails.
+(Those α values predate the per-plane normalisation described below.)
 Axial deconvolution is the appropriate tool for the tails.
 
 Limitations: one pyramid level and one parameter set per run; all selected
 volumes must share one shape; no automatic choice of parameters or stripe
-direction; the variational `α` scales with intensity (≈ 1/intensity
-scale; logarithms in the multiplicative domain).
+direction. The variational method divides each plane by its standard
+deviation before the solve, so `--alpha` is dimensionless and acts alike at
+any intensity scale and on logarithms; it is relative to each plane's own
+spread, so planes of very different contrast are weighted differently.
+Margins below a method's minimum (wavelet `2^(levels+1)`, variational 16)
+are raised to it.

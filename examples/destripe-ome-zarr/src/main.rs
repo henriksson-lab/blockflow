@@ -8,7 +8,8 @@
 //! planes. The f64 result is written into the output and its scratch removed
 //! before the next volume starts, so scratch holds one volume at a time. The
 //! output keeps the source level's voxel size, origin, spatial units and
-//! `omero` channel entries (labels, colours, windows).
+//! `omero` channel entries (labels, colours, windows). An image without a z
+//! axis is one plane deep. A run that fails removes its output and scratch.
 
 mod output;
 
@@ -135,8 +136,10 @@ struct Cli {
     across: f64,
     #[arg(long, value_enum, default_value = "laplace")]
     prior: Prior,
-    /// Variational: prior weight. Not dimensionless: about 1 / intensity
-    /// scale; in the multiplicative domain the intensities are logarithms.
+    /// Variational: prior weight, dimensionless. Each plane is divided by its
+    /// standard deviation before the solve, so the same `alpha` acts alike at
+    /// any intensity scale and in the multiplicative (log) domain. Larger
+    /// removes less.
     #[arg(long, default_value_t = 0.1)]
     alpha: f64,
     #[arg(long, default_value_t = 300)]
@@ -252,26 +255,32 @@ fn describe(pyramid: &OmeVolumePyramid, level: usize) -> Result<Source> {
             .and_then(|i| shape.get(i).copied())
             .unwrap_or(1)
     };
-    let spatial: Vec<usize> = ["z", "y", "x"]
-        .iter()
-        .map(|a| {
-            names
-                .iter()
-                .position(|n| n == a)
-                .ok_or_else(|| Error::invalid(format!("the image has no {a} axis")))
-        })
-        .collect::<Result<_>>()?;
-    let pick = |kind: &str| -> Option<[f64; 3]> {
+    // The image's axis index for z, y, x; `None` for a missing z, which
+    // `OmeVolumePyramid` reads as one plane.
+    let spatial: [Option<usize>; 3] = ["z", "y", "x"].map(|a| names.iter().position(|n| n == a));
+    for (a, index) in ["y", "x"].iter().zip(&spatial[1..]) {
+        if index.is_none() {
+            return Err(Error::invalid(format!("the image has no {a} axis")));
+        }
+    }
+    // TODO(review A8): read the transforms through the shared metadata reader
+    // in `blockflow::ome_zarr`, which also applies the multiscale-level
+    // `coordinateTransformations` and refuses a missing scale instead of
+    // taking 1.0.
+    let pick = |kind: &str, absent: f64| -> Option<[f64; 3]> {
         let row = dataset["coordinateTransformations"]
             .as_array()?
             .iter()
             .find(|t| t["type"].as_str() == Some(kind))?;
         let v = row[kind].as_array()?;
-        let at = |i: usize| v.get(spatial[i]).and_then(Value::as_f64);
+        let at = |i: usize| match spatial[i] {
+            Some(index) => v.get(index).and_then(Value::as_f64),
+            None => Some(absent),
+        };
         Some([at(0)?, at(1)?, at(2)?])
     };
-    let units = [0, 1, 2].map(|i| {
-        axes[spatial[i]]
+    let units = spatial.map(|index| {
+        axes[index?]
             .get("unit")
             .and_then(Value::as_str)
             .map(str::to_owned)
@@ -280,8 +289,8 @@ fn describe(pyramid: &OmeVolumePyramid, level: usize) -> Result<Source> {
         times: count("t"),
         channels: count("c"),
         frame: Frame {
-            voxel: pick("scale").unwrap_or([1.0; 3]),
-            origin: pick("translation").unwrap_or([0.0; 3]),
+            voxel: pick("scale", 1.0).unwrap_or([1.0; 3]),
+            origin: pick("translation", 0.0).unwrap_or([0.0; 3]),
         },
         units,
         omero: ome["omero"]["channels"]
@@ -291,6 +300,29 @@ fn describe(pyramid: &OmeVolumePyramid, level: usize) -> Result<Source> {
             .unwrap_or_default(),
         name: multiscale["name"].as_str().unwrap_or("image").to_string(),
     })
+}
+
+/// Directories this run created, removed on drop unless [`Self::keep`] was
+/// called: a failed run (an error or a panic) leaves neither a half-written
+/// output, which would block a rerun, nor its scratch.
+struct Created(Vec<PathBuf>);
+
+impl Created {
+    fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for Created {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            if let Err(e) = std::fs::remove_dir_all(path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    eprintln!("could not remove {}: {e}", path.display());
+                }
+            }
+        }
+    }
 }
 
 /// Indices to process: `chosen`, checked against `count`, or all of them.
@@ -374,6 +406,10 @@ fn main() -> Result<()> {
         OutDtype::U16 => OutType::U16,
         OutDtype::F32 => OutType::F32,
     };
+    // Refuse parameters the planes cannot take (too many wavelet levels, say)
+    // before anything is created.
+    let [a, b] = plane.in_plane();
+    drop(method.planner([volume[a], volume[b]])?);
     let work_root = cli
         .work
         .clone()
@@ -384,11 +420,24 @@ fn main() -> Result<()> {
             work_root.display()
         )));
     }
+    if cli.out.exists() {
+        return Err(Error::invalid(format!(
+            "{} exists; give a new output path",
+            cli.out.display()
+        )));
+    }
+    // The destriping plans have finished, and their caches are gone, by the
+    // time a volume is written; half the cap leaves room for the allocator.
+    let write_memory = budget::process_cap().usable_bytes() / 2;
+    // `out` did not exist a moment ago, so whatever is there now is this run's.
+    let mut created = Created(vec![cli.out.clone()]);
     let pyramid_out = Pyramid::create(
         &cli.out,
         [times.len(), channels.len(), volume[0], volume[1], volume[2]],
         out_type,
+        write_memory,
     )?;
+    created.0.push(work_root.clone());
     std::fs::create_dir_all(&work_root).map_err(Error::backend)?;
 
     let mut runs = Vec::new();
@@ -414,6 +463,7 @@ fn main() -> Result<()> {
         }
     }
     std::fs::remove_dir(&work_root).map_err(Error::backend)?;
+    created.0.pop();
 
     let omero: Vec<Value> = channels
         .iter()
@@ -439,6 +489,7 @@ fn main() -> Result<()> {
         omero,
         report.clone(),
     )?;
+    created.keep();
     println!("{report}");
     Ok(())
 }
