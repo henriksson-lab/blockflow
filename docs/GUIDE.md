@@ -428,7 +428,9 @@ for contracts, metrics, dense-reference validation and limitations.
 - **Tile-aligned halos.** `TransformConvolveOp`/`TransformBankOp` declare
   `AxisReach::Aligned`: on a block edge that is a whole number of tiles the
   halo is the kernel's reach, otherwise it adds `tile - 1`. Pick block edges
-  that are multiples of the tile.
+  that are multiples of the tile. The discount needs the op's output to start
+  on a tile too, so an op later in the same phase that reaches a number of
+  voxels the tile does not divide costs the transform op its unaligned halo.
 
 **Up to the op** (none of these change a plan, a halo or a price):
 

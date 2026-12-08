@@ -9,7 +9,8 @@ use ndarray::Array3;
 /// Downsample a resident input block using the existing pyramid's exact typed
 /// rule. Factors/array axes are ZYX. Incomplete far-face windows are dropped;
 /// every returned voxel uses a full window. Numeric types use the existing
-/// f64 accumulation/type conversion, bool selects the window's first sample.
+/// f64 accumulation, integer means rounded to nearest (halves away from zero),
+/// bool selects the window's first sample.
 /// Floating nonfinite values propagate. No boundary padding or validity fill.
 /// The caller owns input/output memory and must align global block starts with
 /// its decimation lattice; this helper does not infer global calibration.

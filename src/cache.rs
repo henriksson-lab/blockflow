@@ -74,8 +74,15 @@
 // its chunks pending, and a second reader waits for the first rather than
 // duplicating the work. The wait is bounded and falls back to fetching, so a
 // panicking fetcher costs a duplicated read rather than a hang.
+//
+// A pending mark carries a **ticket**, and a fetch retains its bytes only if
+// its ticket is still the chunk's pending mark when it lands. `invalidate`
+// removes the marks of the chunks it touches, so a fetch that was already in
+// flight when a write began serves its caller and is not cached: otherwise it
+// could land after the write's closing `invalidate` and be served as current
+// forever (bytes from before the write).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -547,15 +554,21 @@ struct State {
     recency: BTreeMap<u64, ChunkKey>,
     clock: u64,
     bytes: u64,
-    /// Chunks somebody is fetching right now. Keeps concurrent demand for one
-    /// chunk down to one read.
-    pending: HashSet<ChunkKey>,
+    /// Chunks somebody is fetching right now, each with the ticket of the
+    /// fetch that owns it. Keeps concurrent demand for one chunk down to one
+    /// read; a fetch whose ticket is no longer here (an `invalidate` or a
+    /// waiter's timeout removed it) serves its caller and is not retained.
+    pending: HashMap<ChunkKey, u64>,
+    /// Source of pending tickets.
+    tickets: u64,
 }
 
 #[derive(Debug, Default)]
 struct CacheClaim {
     /// Chunks this caller became responsible for fetching.
     fetch: Vec<u64>,
+    /// The pending ticket of each chunk in `fetch`, by chunk.
+    tickets: HashMap<u64, u64>,
     /// Chunks another caller already owns, so this caller must wait or fall
     /// back if the owner does not retain them.
     wait: Vec<u64>,
@@ -1051,7 +1064,7 @@ impl ChunkCache {
             let fetched = match reg.fetcher.fetch(&region) {
                 Ok(bytes) => bytes,
                 Err(err) => {
-                    self.release(reg.id, &run);
+                    self.release(reg.id, &run, &claim.tickets);
                     return Err(err);
                 }
             };
@@ -1063,7 +1076,7 @@ impl ChunkCache {
 
             let expected = region.voxels() * element;
             if fetched.len() != expected {
-                self.release(reg.id, &run);
+                self.release(reg.id, &run, &claim.tickets);
                 return Err(Error::ShapeMismatch {
                     expected: vec![expected],
                     got: vec![fetched.len()],
@@ -1092,7 +1105,14 @@ impl ChunkCache {
                 if let Some((want, out)) = target.as_mut() {
                     copy_overlap(&decoded, &chunk_region, out, want, element);
                 }
-                self.retain(reg, chunk, decoded, tier, from_prefetch);
+                self.retain(
+                    reg,
+                    chunk,
+                    claim.tickets[&chunk],
+                    decoded,
+                    tier,
+                    from_prefetch,
+                );
             }
         }
 
@@ -1108,7 +1128,7 @@ impl ChunkCache {
             let started = Instant::now();
             {
                 let mut state = self.state.lock_unpoisoned();
-                while state.pending.contains(&key) {
+                while state.pending.contains_key(&key) {
                     let (next, timeout) = self
                         .resolved
                         .wait_timeout(state, PENDING_WAIT)
@@ -1158,15 +1178,26 @@ impl ChunkCache {
                 }
                 continue;
             }
-            self.fill_one(reg, chunk, &mut target, tier, from_prefetch, element)?;
+            let ticket = retry.tickets[&chunk];
+            self.fill_one(
+                reg,
+                chunk,
+                ticket,
+                &mut target,
+                tier,
+                from_prefetch,
+                element,
+            )?;
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn fill_one(
         &self,
         reg: &Registered,
         chunk: u64,
+        ticket: u64,
         target: &mut Option<(&Region, &mut Vec<u8>)>,
         tier: Tier,
         from_prefetch: bool,
@@ -1177,7 +1208,7 @@ impl ChunkCache {
         let decoded = match reg.fetcher.fetch(&region) {
             Ok(bytes) => bytes,
             Err(err) => {
-                self.release(reg.id, &[chunk]);
+                self.release(reg.id, &[chunk], &HashMap::from([(chunk, ticket)]));
                 return Err(err);
             }
         };
@@ -1195,7 +1226,7 @@ impl ChunkCache {
         if let Some((want, out)) = target.as_mut() {
             copy_overlap(&decoded, &region, out, want, element);
         }
-        self.retain(reg, chunk, decoded, tier, from_prefetch);
+        self.retain(reg, chunk, ticket, decoded, tier, from_prefetch);
         Ok(())
     }
 
@@ -1234,24 +1265,39 @@ impl ChunkCache {
                 claim.resident_after_miss.push(chunk);
                 continue;
             }
-            if state.pending.insert(key) {
-                claim.fetch.push(chunk);
-            } else {
+            if state.pending.contains_key(&key) {
                 claim.wait.push(chunk);
+            } else {
+                state.tickets += 1;
+                let ticket = state.tickets;
+                state.pending.insert(key, ticket);
+                claim.fetch.push(chunk);
+                claim.tickets.insert(chunk, ticket);
             }
         }
         claim
     }
 
-    fn release(&self, array: ArrayId, chunks: &[u64]) {
+    /// Clear the pending marks of a failed fetch: only those still carrying
+    /// its tickets, since an `invalidate` or a timed-out waiter may have handed
+    /// the chunk to another fetch in the meantime.
+    fn release(&self, array: ArrayId, chunks: &[u64], tickets: &HashMap<u64, u64>) {
         let mut state = self.state.lock_unpoisoned();
         for &chunk in chunks {
-            state.pending.remove(&ChunkKey { array, chunk });
+            let key = ChunkKey { array, chunk };
+            if state.pending.get(&key) == tickets.get(&chunk) {
+                state.pending.remove(&key);
+            }
         }
         self.resolved.notify_all();
     }
 
     /// Offer a freshly fetched chunk to the cache, and clear its claim.
+    ///
+    /// **Only while `ticket` is still the chunk's pending mark.** A mark that
+    /// has gone or changed means an `invalidate` ran while these bytes were in
+    /// flight (or a waiter gave up on this fetch and claimed the chunk itself),
+    /// so the bytes may predate a write and must not be served as current.
     ///
     /// Everything about admission happens under one lock — eviction, the
     /// opportunistic lease, and the insert — so the resident byte count and the
@@ -1260,6 +1306,7 @@ impl ChunkCache {
         &self,
         reg: &Registered,
         chunk: u64,
+        ticket: u64,
         decoded: Vec<u8>,
         tier: Tier,
         from_prefetch: bool,
@@ -1291,6 +1338,12 @@ impl ChunkCache {
         let mut events = Vec::new();
         {
             let mut state = self.state.lock_unpoisoned();
+            if state.pending.get(&key) != Some(&ticket) {
+                // Superseded: invalidated in flight, or claimed by another
+                // fetch. The caller has its bytes; the cache does not keep them.
+                self.resolved.notify_all();
+                return;
+            }
             state.pending.remove(&key);
 
             let admissible = policy.retain && cost > 0 && cost <= self.capacity;
@@ -1451,7 +1504,7 @@ impl ChunkCache {
                 .into_iter()
                 .filter(|&chunk| {
                     let key = ChunkKey { array, chunk };
-                    !state.entries.contains_key(&key) && !state.pending.contains(&key)
+                    !state.entries.contains_key(&key) && !state.pending.contains_key(&key)
                 })
                 .collect()
         };
@@ -1571,6 +1624,14 @@ impl ChunkCache {
     /// which chunks answer a region, so the two cannot disagree about what a
     /// region touches.
     ///
+    /// **Fetches in flight, too.** A chunk being fetched when the write began
+    /// may land after it with bytes from before it; invalidating only the
+    /// resident entries let such a fetch re-cache stale bytes after the write's
+    /// closing `invalidate`, served as current from then on. So the chunk's
+    /// pending mark is dropped as well: that fetch still serves its own caller,
+    /// is not retained ([`Self::retain`]), and anyone waiting on it fetches
+    /// afresh.
+    ///
     /// Returns how many entries were dropped, which is what lets a test assert
     /// that a write actually invalidated something rather than that the run
     /// happened to be correct.
@@ -1578,13 +1639,18 @@ impl ChunkCache {
         let reg = self.registered(array)?;
         let mut state = self.state.lock_unpoisoned();
         let mut dropped = 0;
+        let mut superseded = false;
         for chunk in reg.covering(region) {
             let key = ChunkKey { array, chunk };
+            superseded |= state.pending.remove(&key).is_some();
             if let Some(entry) = state.entries.remove(&key) {
                 state.bytes = state.bytes.saturating_sub(entry.payload.len() as u64);
                 state.recency.remove(&entry.tick);
                 dropped += 1;
             }
+        }
+        if superseded {
+            self.resolved.notify_all();
         }
         Ok(dropped)
     }
@@ -1941,5 +2007,67 @@ mod tests {
         let codec = DeflateCodec::default();
         let encoded = codec.encode(&[1u8, 2, 3, 4]);
         assert!(codec.decode(&encoded, 8).is_err());
+    }
+
+    /// A fetcher whose first fetch snapshots the store, then holds until the
+    /// test lets it go: a slow read in flight across a write.
+    struct HeldStore {
+        data: Mutex<Vec<u8>>,
+        hold: std::sync::atomic::AtomicBool,
+        started: Mutex<std::sync::mpsc::Sender<()>>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl ChunkFetcher for HeldStore {
+        fn fetch(&self, region: &Region) -> Result<Vec<u8>> {
+            let snapshot = self.data.lock().unwrap().clone();
+            if self.hold.swap(false, Ordering::SeqCst) {
+                self.started.lock().unwrap().send(()).unwrap();
+                self.go.lock().unwrap().recv().unwrap();
+            }
+            let (start, len) = (region.start[0], region.shape[0]);
+            Ok(snapshot[start..start + len].to_vec())
+        }
+    }
+
+    #[test]
+    fn a_fetch_in_flight_across_a_write_is_not_cached() {
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        let store = Arc::new(HeldStore {
+            data: Mutex::new(vec![0u8; 8]),
+            hold: std::sync::atomic::AtomicBool::new(true),
+            started: Mutex::new(started_tx),
+            go: Mutex::new(go_rx),
+        });
+        let cache = ChunkCache::in_process_budget(1 << 20);
+        let id = cache
+            .register(
+                "img",
+                &[8],
+                &[8],
+                Dtype::U8,
+                ArrayPolicy::default(),
+                store.clone(),
+            )
+            .unwrap();
+        let full = Region::new(&[0], &[8]);
+        let reader = {
+            let (cache, full) = (cache.clone(), full.clone());
+            std::thread::spawn(move || cache.read_region_bytes(id, &full).unwrap())
+        };
+        // The reader has snapshotted the old bytes and is in flight.
+        started_rx.recv().unwrap();
+        // A write as `ZarrEnvironment::write` does it: invalidate, write,
+        // invalidate.
+        cache.invalidate(id, &full).unwrap();
+        *store.data.lock().unwrap() = vec![7u8; 8];
+        cache.invalidate(id, &full).unwrap();
+        go_tx.send(()).unwrap();
+        // The in-flight read saw the store before the write; that is its own
+        // business.
+        assert_eq!(reader.join().unwrap(), vec![0u8; 8]);
+        // A read after the write must see the write.
+        assert_eq!(cache.read_region_bytes(id, &full).unwrap(), vec![7u8; 8]);
     }
 }
