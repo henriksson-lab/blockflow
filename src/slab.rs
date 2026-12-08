@@ -258,6 +258,26 @@ fn plan_cut(
     }
     let block = input.shape();
     let volume = at.input.volume;
+    // **An op's own source inputs are refused for the same reason.** They are
+    // the same buffers a source leaf reads — the block's whole fetch extent —
+    // and `run_cut` hands each slab none of them, so an op that reads one
+    // (`GeodesicLevelSetStepOp`'s intensity image) failed the block whenever
+    // the planner offered slabs. `chain_reads_an_image` sees only leaves.
+    let sources = chain
+        .source_inputs(volume)
+        .map_err(|err| format!("slicing cannot ask the chain what it reads: {err}"))?;
+    if !sources.is_empty() {
+        return Err(format!(
+            "this chain's ops read other images ({}) through `BlockOp::source_inputs`. Those \
+             buffers hold the block's fetch extent and a slab would need them narrowed to its \
+             own, which slicing does not do. Refused rather than handed nothing.",
+            sources
+                .iter()
+                .map(|input| input.image.index().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     // **The output lattice must be the input lattice.** A slab's core is the
     // same index range in both buffers, and that is only true when the op does
     // not resample. Checked against what the chain says it produces rather than
@@ -598,5 +618,93 @@ mod tests {
         assert_eq!(cut.axis(), 1);
         let tied = SlabCut::plan_longest([8, 8, 8], 2, &reach(1), [8, 8, 8]).expect("cut");
         assert_eq!(tied.axis(), 0, "a tie takes the contiguous axis");
+    }
+
+    /// A stencil that adds a second image, read through `source_inputs`.
+    struct AddsSource;
+
+    impl crate::op::BlockOp for AddsSource {
+        fn name(&self) -> &'static str {
+            "adds-source"
+        }
+
+        fn reach(&self, _axis: usize, _volume_len: usize) -> usize {
+            1
+        }
+
+        fn slicing(&self) -> crate::op::Slicing {
+            crate::op::Slicing::Stencil
+        }
+
+        fn source_inputs(&self, _volume: [usize; 3]) -> Vec<crate::op::SourceInput> {
+            vec![
+                crate::op::SourceInput::voxelwise(crate::assemble::ImageId::supplied(0))
+                    .holding(crate::dtype::Dtype::F64),
+            ]
+        }
+
+        fn apply(&self, _input: &Voxels, _out: &mut Voxels, _at: &Anchor) -> Result<()> {
+            Err(Error::InvalidArgument(
+                "applied through apply_with".to_string(),
+            ))
+        }
+
+        fn apply_with(
+            &self,
+            input: &Voxels,
+            sources: SourceInputs<'_>,
+            out: &mut Voxels,
+            _at: &Anchor,
+        ) -> Result<()> {
+            let other = sources
+                .get(crate::assemble::ImageId::supplied(0))?
+                .view::<f64>()?;
+            let input = input.view::<f64>()?;
+            let mut out = out.view_mut::<f64>()?;
+            ndarray::Zip::from(&mut out)
+                .and(&input)
+                .and(&other)
+                .for_each(|o, &a, &b| *o = a + b);
+            Ok(())
+        }
+    }
+
+    /// An offer of slabs to a chain whose op reads a source image is declined,
+    /// and the block runs uncut with its sources, rather than failing for want
+    /// of buffers the slabs were never given.
+    #[test]
+    fn an_op_reading_a_source_image_is_not_cut() {
+        let shape = [8usize, 4, 4];
+        let input = Voxels::F64(ndarray::Array3::from_shape_fn((8, 4, 4), |(z, y, x)| {
+            (z * 16 + y * 4 + x) as f64
+        }));
+        let other = Voxels::F64(ndarray::Array3::from_elem((8, 4, 4), 0.5));
+        let entries = [(crate::assemble::ImageId::supplied(0), &other)];
+        let chain = Chain::op(AddsSource);
+        let at = Placement::same(Anchor::new([0, 0, 0], shape));
+        let mut out = Voxels::zeros(crate::dtype::Dtype::F64, shape).unwrap();
+        let ran = apply_at_most(
+            &chain,
+            &input,
+            SourceInputs::new(&entries),
+            &mut out,
+            &at,
+            4,
+        )
+        .expect("an offer that cannot be taken is declined, not failed");
+        assert_eq!(ran, 1);
+        let expected = input.view::<f64>().unwrap().mapv(|v| v + 0.5);
+        assert_eq!(out.view::<f64>().unwrap(), expected.view());
+        let refused = apply_sliced(
+            &chain,
+            &input,
+            SourceInputs::new(&entries),
+            &mut out,
+            &at,
+            4,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("source_inputs"), "{refused}");
     }
 }
