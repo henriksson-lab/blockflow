@@ -950,6 +950,9 @@ mod tests {
                 {"type": "scale", "scale": scale},
                 {"type": "translation", "translation": translation}
             ]),
+            scale,
+            translation,
+            units: [const { None }; 3],
         }
     }
 
