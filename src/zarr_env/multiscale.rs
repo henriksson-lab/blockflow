@@ -620,6 +620,10 @@ fn write_rows<T: PyramidElement>(
 /// The block means of `input` (or first voxels, for `bool`), `shape` of them,
 /// summed in the order the builder always summed them (the first axis
 /// innermost).
+///
+/// An integer mean is **rounded to nearest** (halves away from zero), as
+/// `intensity_pyramid` rounds; it used to be truncated, which biased every
+/// integer level down by half a unit on average.
 fn downsample<T: PyramidElement>(
     input: ArrayView3<'_, T>,
     factor: [usize; 3],
@@ -661,7 +665,7 @@ fn downsample<T: PyramidElement>(
                             sum += lane[at].into_f64();
                         }
                     }
-                    *value = T::from_f64(sum / count);
+                    *value = T::nearest_from_f64(sum / count);
                 }
             }
         });
@@ -745,6 +749,37 @@ mod tests {
         for (x, y) in a.iter().zip(&b) {
             assert!(x.1 == y.1, "{what}: {} differs", x.0.display());
         }
+    }
+
+    /// An integer window mean is rounded to nearest, as `intensity_pyramid`
+    /// rounds it, by both the writer and the chunk-by-chunk reference.
+    #[test]
+    fn an_integer_mean_is_rounded_to_nearest() {
+        // Window sums 12 (mean 1.5) and 22 (mean 2.75).
+        let mut values = Array3::<u8>::zeros((2, 2, 4));
+        for (index, value) in values.iter_mut().enumerate() {
+            let x = index % 4;
+            *value = if x < 2 {
+                [1, 2][index % 2]
+            } else {
+                [2, 3, 3, 3][(index / 4) % 4]
+            };
+        }
+        let input = values.view();
+        let sum = |x0: usize| {
+            input
+                .slice(s![.., .., x0..x0 + 2])
+                .iter()
+                .map(|&v| v as u32)
+                .sum::<u32>()
+        };
+        assert_eq!((sum(0), sum(2)), (12, 22));
+        let out = downsample::<u8>(input, [2, 2, 2], [1, 1, 2]);
+        assert_eq!(out.iter().copied().collect::<Vec<_>>(), vec![2, 3]);
+        let reference =
+            crate::zarr_env::downsample_block::<u8>(&Voxels::from(values.clone()), [2, 2, 2])
+                .unwrap();
+        assert_eq!(reference, out);
     }
 
     #[test]

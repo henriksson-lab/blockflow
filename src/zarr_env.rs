@@ -2988,7 +2988,7 @@ where
                     }
                 }
             }
-            T::from_f64(sum / count as f64)
+            T::nearest_from_f64(sum / count as f64)
         },
     ))
 }

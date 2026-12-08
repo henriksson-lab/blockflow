@@ -243,13 +243,24 @@ impl Voxels {
     /// `f64` — see [`crate::op::BlockOp::constant_maps_to`]. A NaN-filled image
     /// is *not* uniform under this, which is the existing behaviour and the right
     /// one: `NaN != NaN`, so an unwritten image never short-circuits.
+    ///
+    /// **Only a value the `f64` states exactly.** The short circuit writes the
+    /// answer back with [`Voxels::filled`], so a `u64` or `i64` above `2^53`
+    /// that does not survive the round trip (`2^60 + 1` reads as `2^60`) would
+    /// come back as a different value. Such a block is reported as not uniform
+    /// and is computed, which is slower and right.
     pub fn uniform(&self) -> Option<f64> {
+        fn exact<T: VoxelElement>(value: T) -> Option<f64> {
+            let wide = value.into_f64();
+            (T::from_f64(wide) == value).then_some(wide)
+        }
         over_voxels!(self, |array| {
             let first = *array.iter().next()?;
-            array
-                .iter()
-                .all(|&value| value == first)
-                .then(|| first.into_f64())
+            if array.iter().all(|&value| value == first) {
+                exact(first)
+            } else {
+                None
+            }
         })
     }
 
@@ -765,12 +776,23 @@ pub trait VoxelElement: Copy + Send + Sync + PartialEq + 'static {
     fn peek_mut(voxels: &mut Voxels) -> Option<&mut Array3<Self>>;
     /// The value as the short circuit's `f64`.
     fn into_f64(self) -> f64;
-    /// The nearest value of this type. Saturating for the integers.
+    /// The value as this type by Rust's `as` cast: **toward zero** for the
+    /// integers (`2.9` gives `2`), saturating at the type's range, NaN giving
+    /// `0`; nearest for `f32`; non-zero for `bool`. The same conversion as
+    /// [`Voxels::filled`].
+    ///
+    /// Not rounding: a caller that wants the nearest integer (a mean) asks
+    /// [`Self::nearest_from_f64`].
     fn from_f64(value: f64) -> Self;
+    /// The **nearest** value of this type: halves away from zero, then
+    /// saturating, for the integers; [`Self::from_f64`] for everything else.
+    fn nearest_from_f64(value: f64) -> Self {
+        Self::from_f64(value)
+    }
 }
 
 macro_rules! numeric_voxel_element {
-    ($type:ty, $variant:ident, $dtype:expr) => {
+    ($type:ty, $variant:ident, $dtype:expr, $integer:expr) => {
         impl VoxelElement for $type {
             const DTYPE: Dtype = $dtype;
 
@@ -799,6 +821,14 @@ macro_rules! numeric_voxel_element {
             fn from_f64(value: f64) -> Self {
                 value as Self
             }
+
+            fn nearest_from_f64(value: f64) -> Self {
+                if $integer {
+                    value.round() as Self
+                } else {
+                    value as Self
+                }
+            }
         }
 
         impl From<Array3<$type>> for Voxels {
@@ -809,16 +839,16 @@ macro_rules! numeric_voxel_element {
     };
 }
 
-numeric_voxel_element!(u8, U8, Dtype::U8);
-numeric_voxel_element!(u16, U16, Dtype::U16);
-numeric_voxel_element!(u32, U32, Dtype::U32);
-numeric_voxel_element!(u64, U64, Dtype::U64);
-numeric_voxel_element!(i8, I8, Dtype::I8);
-numeric_voxel_element!(i16, I16, Dtype::I16);
-numeric_voxel_element!(i32, I32, Dtype::I32);
-numeric_voxel_element!(i64, I64, Dtype::I64);
-numeric_voxel_element!(f32, F32, Dtype::F32);
-numeric_voxel_element!(f64, F64, Dtype::F64);
+numeric_voxel_element!(u8, U8, Dtype::U8, true);
+numeric_voxel_element!(u16, U16, Dtype::U16, true);
+numeric_voxel_element!(u32, U32, Dtype::U32, true);
+numeric_voxel_element!(u64, U64, Dtype::U64, true);
+numeric_voxel_element!(i8, I8, Dtype::I8, true);
+numeric_voxel_element!(i16, I16, Dtype::I16, true);
+numeric_voxel_element!(i32, I32, Dtype::I32, true);
+numeric_voxel_element!(i64, I64, Dtype::I64, true);
+numeric_voxel_element!(f32, F32, Dtype::F32, false);
+numeric_voxel_element!(f64, F64, Dtype::F64, false);
 
 impl VoxelElement for bool {
     const DTYPE: Dtype = Dtype::Bool;
@@ -1493,5 +1523,78 @@ mod differing_elements_tests {
             "1.0 differs from both zeroes by value"
         );
         assert_eq!(differing_bits(a.view(), b.view()).expect("f32 bits"), 2);
+    }
+
+    /// A `u64` above `2^53` is not uniform to the short circuit unless the
+    /// `f64` states it exactly, or the block would be refilled with another
+    /// value.
+    #[test]
+    fn a_wide_integer_the_f64_cannot_state_is_not_uniform() {
+        use super::Voxels;
+        use ndarray::Array3;
+        let big = (1u64 << 60) + 1;
+        let block = Voxels::U64(Array3::from_elem((2, 2, 2), big));
+        assert_eq!(block.uniform(), None);
+        let exact = Voxels::U64(Array3::from_elem((2, 2, 2), 1u64 << 60));
+        assert_eq!(exact.uniform(), Some((1u64 << 60) as f64));
+        let signed = Voxels::I64(Array3::from_elem((2, 2, 2), -(big as i64)));
+        assert_eq!(signed.uniform(), None);
+        assert_eq!(
+            Voxels::U8(Array3::from_elem((2, 2, 2), 7)).uniform(),
+            Some(7.0)
+        );
+    }
+
+    /// The same through the executor: a carried `u64` volume, uniform blocks
+    /// and all, comes back with every value it went in with.
+    #[test]
+    fn a_carried_wide_integer_volume_is_written_back_unchanged() {
+        use super::Voxels;
+        use crate::assemble::PlanBuilder;
+        use crate::dtype::Dtype;
+        use crate::env::ArrayEnvironment;
+        use crate::geometry::BlockGrid;
+        use crate::op::Chain;
+        use crate::ops::voxelwise::CarryOp;
+        use crate::strategy::{execute_phases, Hints};
+        use ndarray::Array3;
+        let volume = [4usize, 4, 4];
+        let mut input = Array3::<u64>::from_elem((4, 4, 4), (1u64 << 60) + 1);
+        input[[3, 3, 3]] = 7;
+        let grid = BlockGrid::new(volume, [2, 4, 4]).unwrap();
+        let mut builder = PlanBuilder::new(volume, Dtype::U64, grid);
+        builder.pixels(Chain::op(CarryOp::new("carry"))).unwrap();
+        let assembly = builder.finish().unwrap();
+        let env = ArrayEnvironment::new(
+            Voxels::U64(input.clone()),
+            assembly.decomposition.n_phases(),
+            [2, 4, 4],
+        )
+        .unwrap();
+        execute_phases(
+            "carry",
+            &assembly.workflow,
+            &assembly.decomposition,
+            &Hints::default(),
+            &env,
+            &[],
+            &assembly.work(),
+        )
+        .unwrap();
+        let output = env.output();
+        assert_eq!(output.view::<u64>().unwrap(), input.view());
+    }
+
+    /// `from_f64` is the `as` cast; `nearest_from_f64` rounds the integers.
+    #[test]
+    fn nearest_rounds_the_integers_and_from_f64_truncates() {
+        use super::VoxelElement;
+        assert_eq!(u8::from_f64(1.75), 1);
+        assert_eq!(u8::nearest_from_f64(1.5), 2);
+        assert_eq!(u8::nearest_from_f64(1.49), 1);
+        assert_eq!(u8::nearest_from_f64(300.0), 255);
+        assert_eq!(i16::nearest_from_f64(-2.5), -3);
+        assert_eq!(f32::nearest_from_f64(1.5), 1.5);
+        assert!(bool::nearest_from_f64(0.25));
     }
 }
