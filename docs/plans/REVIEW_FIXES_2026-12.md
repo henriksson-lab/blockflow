@@ -77,10 +77,10 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 
 ## Group ome: OME-Zarr metadata and the examples that read it
 
-- [ ] **A7. Label metadata hard-codes micrometre.** `src/ome_zarr.rs:251-255`;
+- [x] **A7. Label metadata hard-codes micrometre.** (ba68ff8, 4b3b7ee) `src/ome_zarr.rs:251-255`;
   stardist-ome-zarr `main.rs:459-480`, cellpose-ome-zarr `:594`. Confirmed by
   reading. Fix: copy the image's units.
-- [ ] **A8. Multiscale-level `coordinateTransformations` ignored.**
+- [x] **A8. Multiscale-level `coordinateTransformations` ignored.** (ba68ff8, 4b3b7ee)
   `src/ome_zarr.rs:158`, `:572`, `voxel_size()` (:210); `src/time_series.rs`
   `scale()`/`translation()` (~287-325); examples atlas-registration
   (`volume.rs:147`, `atlas_space.rs:126`), cell-density (`table.rs:603`),
@@ -93,22 +93,22 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
   instead of defaulting to 1; migrate the examples to it. Also open
   OME-Zarr 0.4 (Zarr v2) in `OmeVolumePyramid::open`, as
   `resolve_ome_image_group` already does.
-- [ ] **A9. µm parameters divided by spacing without checking the unit.**
+- [x] **A9. µm parameters divided by spacing without checking the unit.** (4b3b7ee)
   classical-3d-centers `main.rs:96`, lewis-synapse-spots, yolo-3d. Fix:
   convert via the unit from A8's reader, or refuse non-length/unknown units.
-- [ ] **A10. stardist-ome-zarr / cellpose-ome-zarr assume `[c, y, x]`.**
+- [x] **A10. stardist-ome-zarr / cellpose-ome-zarr assume `[c, y, x]`.** (4b3b7ee)
   stardist `main.rs:99,130`; cellpose `main.rs:123,140`. Fix: find axes by
   name.
-- [ ] **A8b. tile-stitching mixes frames.** `examples/tile-stitching/src/io.rs:248-263`
+- [x] **A8b. tile-stitching mixes frames.** (4b3b7ee, f61d8eb) `examples/tile-stitching/src/io.rs:248-263`
   (level-only scale, multiscale-aware translation; `tile_frame(..).ok()`
   swallows errors); `tile_dir.rs:147` case-sensitive axis names. Fix: use the
   shared reader; propagate errors.
-- [ ] **A8c. ome-tiff-writer layout assumptions.**
+- [x] **A8c. ome-tiff-writer layout assumptions.** (1dd6e14; local parser, the crate does not depend on blockflow)
   `crates/ome-tiff-writer/src/lib.rs:65-86,147-150,334,436`: transforms[0]
   assumed scale and [1] translation, missing → 0.0, unit fixed to µm, pixel
   type fixed to u16, level k assumed to halve z. Fix: look transforms up by
   type, carry units and dtype, use the real per-level z factor.
-- [ ] **A8d. deconvolution example.** Scratch defaults to inside the
+- [x] **A8d. deconvolution example.** (4b3b7ee) Scratch defaults to inside the
   published image (`main.rs:262`); the PSF's sampling is not checked against
   the chosen level. Fix: scratch beside the output and removed on success;
   refuse (or resample) a PSF whose voxel size does not match the level.
@@ -177,7 +177,7 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 - [x] **D4. One-sided kernel vs mirror padding** (7dd2a45) (`variational.rs:341`): ψ
   wraps over the padded plane. Fix: pad the stripe axis enough that the
   kernel decays before wrapping (≥ several `length`), documented.
-- [x] **D5. Example gaps.** (5f57689; multiscale-level transforms pending A8) Inputs without z refused (`main.rs:255-263`);
+- [x] **D5. Example gaps.** (5f57689; shared reader in the commit after the fix/ome merge) Inputs without z refused (`main.rs:255-263`);
   multiscale-level transforms ignored and missing scale → 1.0
   (`main.rs:264-272`, use A8's reader once merged); failed runs leave a
   half-written output that blocks reruns (`main.rs:387-416`); zero-size
