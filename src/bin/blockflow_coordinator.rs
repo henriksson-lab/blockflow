@@ -60,8 +60,10 @@ blockflow-coordinator — hands out block tasks and receives events.
   --bind ADDR           Default 127.0.0.1:8732. Use 0 for the port to let the
                         system choose; the rendezvous publishes what was bound.
   --allow-public        Permit a non-loopback bind. Needed to serve other nodes,
-                        and deliberately not the default: there is no
-                        authentication here.
+                        and deliberately not the default. Off loopback every
+                        request must carry the job token: BLOCKFLOW_CLUSTER_TOKEN
+                        if set, else a random one, published in a file: or
+                        object: rendezvous record (written 0600).
   --advertise HOST[:PORT]
                         The address other nodes should use, when it differs from
                         what was bound. Clusters have management and fabric
@@ -162,12 +164,30 @@ fn go() -> Result<()> {
         ));
     }
 
+    // The job token: the launcher's, when it handed one down; otherwise the
+    // server makes one off loopback. Workers must be able to learn it, so a
+    // made-up one needs a rendezvous that carries it.
+    let token = blockflow_cluster::auth::token_from_env();
+    let carries_token = args
+        .rendezvous
+        .as_deref()
+        .is_some_and(|spec| spec.starts_with("file:") || spec.starts_with("object:"));
+    if !args.bind.ip().is_loopback() && token.is_none() && !carries_token {
+        return Err(Error::invalid(format!(
+            "a coordinator off loopback requires a job token, and nothing would tell the \
+             workers this one's: set {} in the environment of the coordinator and of every \
+             worker, or publish through a file: or object: rendezvous, whose record carries \
+             the token.",
+            blockflow_cluster::auth::TOKEN_ENV
+        )));
+    }
     let handle = server::serve(
         coordinator.clone(),
         Options {
             bind: args.bind,
             allow_public: args.allow_public,
             advertise: args.advertise.clone(),
+            token,
         },
     )?;
     println!(
@@ -180,10 +200,13 @@ fn go() -> Result<()> {
     // deriving a port is that the coordinator gets to say what it actually got.
     if let Some(spec) = &args.rendezvous {
         let backend = rendezvous::parse(spec)?;
-        let record = Record::new(
+        let mut record = Record::new(
             job_id.clone().unwrap_or_else(|| "-".to_string()),
             handle.advertised(),
         );
+        if let Some(token) = handle.token() {
+            record = record.with_token(token);
+        }
         backend.publish(&record)?;
         println!("published to {}", backend.describe());
     }

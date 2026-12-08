@@ -59,6 +59,26 @@
 // management and a fabric network makes that a real distinction rather than a
 // tidiness.
 //
+// The token
+// ---------
+// A coordinator reachable from the network can be read and driven by anyone
+// who reaches it — take tasks, report completions, abort the job with `/lost`,
+// submit jobs — so off loopback it **requires a job token** on every request,
+// the scheme `blockflow_cluster::auth` defines for both coordinators:
+// `Authorization: Bearer <token>`, compared in constant time, checked on the
+// request's head before its body is read. `Options::token` names it; left
+// `None` on a non-loopback bind, a random one is made. It reaches workers the
+// way the task coordinator's does: in the rendezvous record (the file and
+// object backends write it 0600) or in `BLOCKFLOW_CLUSTER_TOKEN`, which the
+// local runner sets for the processes it starts.
+//
+// On loopback a token is required only when one is given. That keeps every
+// loopback workflow that predates it — a persistent coordinator on a laptop,
+// `--coordinator 127.0.0.1:PORT`, the in-process tests — working with nothing
+// to configure, on the bind policy's own argument (`net::check_bind`): reaching
+// a loopback socket already means being on this machine. The local runner sets
+// one anyway, so the authenticated path is the one its runs exercise.
+//
 // Threads
 // -------
 // One per connection plus one accepting — [`crate::http`]'s, not this file's —
@@ -74,13 +94,15 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use blockflow_cluster::auth::{authorized, check_token, random_token};
+
 use crate::error::{Error, Result};
-use crate::http::{param, query, Request, Response};
+use crate::http::{param, query, Request, Response, ServeOptions};
 use crate::net::{advertised_addr, check_bind};
 
 use super::coordinator::Coordinator;
 use super::protocol::{path, PROTOCOL_VERSION};
-use super::spec::{decompose, JobSpec};
+use super::spec::{check_job_shape, decompose, JobSpec};
 use super::wire::{decomposition_from_json, text_or};
 
 /// Not a registered number. One above the progress view's, so a node running
@@ -95,6 +117,9 @@ pub struct Options {
     pub allow_public: bool,
     /// What to publish to the rendezvous, when it differs from what was bound.
     pub advertise: Option<String>,
+    /// The job token every request must carry. `None`: a random one on a
+    /// non-loopback bind, none on loopback. See the module header.
+    pub token: Option<String>,
 }
 
 impl Default for Options {
@@ -103,6 +128,7 @@ impl Default for Options {
             bind: SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)),
             allow_public: false,
             advertise: None,
+            token: None,
         }
     }
 }
@@ -115,6 +141,7 @@ impl Default for Options {
 pub struct ServerHandle {
     server: crate::http::Server,
     advertised: SocketAddr,
+    token: Option<String>,
 }
 
 impl ServerHandle {
@@ -126,6 +153,13 @@ impl ServerHandle {
     /// What to write to a rendezvous — the address another node should use.
     pub fn advertised(&self) -> SocketAddr {
         self.advertised
+    }
+
+    /// The job token every request must carry, if this coordinator requires
+    /// one. A secret: publish it with the rendezvous record
+    /// (`Record::with_token`) or hand it to workers in `BLOCKFLOW_CLUSTER_TOKEN`.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
     }
 
     /// Stop, and wait for every connection thread.
@@ -153,14 +187,36 @@ pub fn serve(coordinator: Arc<Coordinator>, options: Options) -> Result<ServerHa
     })?;
     let bound = listener.local_addr().unwrap_or(options.bind);
     let advertised = advertised_addr(bound, options.advertise.as_deref())?;
+    let token = required_token(bound, options.token)?;
     if !bound.ip().is_loopback() {
         eprintln!(
-            "warning: the coordinator is serving on {bound} and advertising {advertised}, \
-             which is reachable from the network. There is no authentication; anyone who \
-             can reach this host can read this job's plan and take work from it."
+            "note: the coordinator is serving on {bound} and advertising {advertised}, \
+             which is reachable from the network. Every request must carry this job's \
+             token; workers find it in the rendezvous record or in BLOCKFLOW_CLUSTER_TOKEN."
         );
     }
-    let server = crate::http::serve(listener, move |request| {
+    let gate = token.clone().map(|token| {
+        Arc::new(move |request: &Request| {
+            (!authorized(request, &token)).then(|| {
+                Response::text(
+                    401,
+                    "application/json; charset=utf-8",
+                    &json!({"error": format!(
+                        "missing or wrong job token: this coordinator requires \
+                         `Authorization: Bearer <token>` (protocol {PROTOCOL_VERSION}); \
+                         workers take it from the rendezvous record or \
+                         BLOCKFLOW_CLUSTER_TOKEN"
+                    )})
+                    .to_string(),
+                )
+            })
+        }) as Arc<crate::http::Gate>
+    });
+    let serving = ServeOptions {
+        gate,
+        ..ServeOptions::default()
+    };
+    let server = crate::http::serve_with(listener, serving, move |request| {
         let incoming = Incoming::of(request);
         let (status, body) = handle(&incoming, coordinator.as_ref());
         // Every reply this protocol makes is a JSON body with a length, which
@@ -169,7 +225,24 @@ pub fn serve(coordinator: Arc<Coordinator>, options: Options) -> Result<ServerHa
         // coordinator is asked nothing twice.
         Response::text(status, "application/json; charset=utf-8", &body.to_string())
     })?;
-    Ok(ServerHandle { server, advertised })
+    Ok(ServerHandle {
+        server,
+        advertised,
+        token,
+    })
+}
+
+/// The token a coordinator bound at `bound` requires: `given`; else, off
+/// loopback, a random one; else none. See the module header.
+fn required_token(bound: SocketAddr, given: Option<String>) -> Result<Option<String>> {
+    match given {
+        Some(token) => {
+            check_token(&token)?;
+            Ok(Some(token))
+        }
+        None if !bound.ip().is_loopback() => Ok(Some(random_token()?)),
+        None => Ok(None),
+    }
 }
 
 /// One request, as this coordinator needs it: where it was sent and what it
@@ -258,37 +331,43 @@ fn handle(request: &Incoming, coordinator: &Coordinator) -> (u16, Value) {
                     .map(|accepted| json!({"ok": true, "accepted": accepted}))
             }
         },
-        path::COMPLETED => {
+        path::COMPLETED => task_of(&body).and_then(|task| {
             let worker = text_or(&body, "worker", "");
-            let task = body.get("task").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let attempt = attempt_of(&body);
             // `pull` makes the completion a pull as well, answered under the
             // same lock: see `path::COMPLETED` and the worker's executor loop.
             let pull = body.get("pull").and_then(Value::as_bool).unwrap_or(false);
             coordinator.status(job.as_deref()).and_then(|status| {
                 if pull {
                     coordinator
-                        .completed_and_pull(&status.job, &worker, task)
-                        .map(|(status, next)| {
+                        .completed_and_pull(&status.job, &worker, task, attempt)
+                        .map(|(accepted, status, next)| {
                             let mut reply = status.to_json();
+                            reply["accepted"] = json!(accepted);
                             reply["next"] = next.to_json();
                             reply
                         })
                 } else {
                     coordinator
-                        .completed(&status.job, &worker, task)
-                        .map(|status| status.to_json())
+                        .completed(&status.job, &worker, task, attempt)
+                        .map(|(accepted, status)| {
+                            let mut reply = status.to_json();
+                            reply["accepted"] = json!(accepted);
+                            reply
+                        })
                 }
             })
-        }
-        path::FAILED => {
+        }),
+        path::FAILED => task_of(&body).and_then(|task| {
             let worker = text_or(&body, "worker", "");
-            let task = body.get("task").and_then(Value::as_u64).unwrap_or(0) as usize;
             let why = text_or(&body, "why", "unspecified");
             coordinator
                 .status(job.as_deref())
-                .and_then(|status| coordinator.failed(&status.job, &worker, task, &why))
-                .map(|()| json!({"ok": true}))
-        }
+                .and_then(|status| {
+                    coordinator.failed(&status.job, &worker, task, attempt_of(&body), &why)
+                })
+                .map(|accepted| json!({"ok": true, "accepted": accepted}))
+        }),
         // A worker is gone. The coordinator cannot see this — it has no signal
         // for a process it did not start, and the only alternative would be to
         // infer it from silence, which is a timeout, which is the mechanism
@@ -361,10 +440,36 @@ fn handle(request: &Incoming, coordinator: &Coordinator) -> (u16, Value) {
     }
 }
 
+/// The task a completion or a failure names. Required: a message without one
+/// used to mean task 0, which let a malformed (or hostile) report complete a
+/// task nobody ran.
+fn task_of(body: &Value) -> Result<usize> {
+    body.get("task")
+        .and_then(Value::as_u64)
+        .and_then(|task| usize::try_from(task).ok())
+        .ok_or_else(|| {
+            Error::invalid(
+                "a completion or failure names its task as a number in \"task\"".to_string(),
+            )
+        })
+}
+
+/// The attempt a completion or failure is for, when the worker says (protocol
+/// 3 workers always do).
+fn attempt_of(body: &Value) -> Option<u32> {
+    body.get("attempt")
+        .and_then(Value::as_u64)
+        .map(|attempt| u32::try_from(attempt).unwrap_or(u32::MAX))
+}
+
 /// Submit a job. The persistent coordinator's entry point, and the same call the
 /// per-run one makes to itself once at startup.
 fn submit(coordinator: &Coordinator, body: &Value) -> Result<Value> {
     let spec = JobSpec::from_json(body)?;
+    // Bounded before anything is derived from it: a decomposition is built
+    // from these numbers, and a hostile or mistaken shape would otherwise be
+    // an allocation the size of whatever it claimed.
+    check_job_shape(&spec)?;
     let decomposition = match body.get("decomposition") {
         Some(value) => decomposition_from_json(value)?,
         None => decompose(&spec, 1)?,
@@ -484,5 +589,167 @@ mod tests {
             "shutting down took {:?}, which means it waited for something",
             started.elapsed()
         );
+    }
+
+    fn on_loopback(token: Option<&str>) -> (Arc<Coordinator>, ServerHandle) {
+        let coordinator = Arc::new(Coordinator::new(false));
+        let handle = serve(
+            coordinator.clone(),
+            Options {
+                bind: "127.0.0.1:0".parse().expect("a loopback address"),
+                token: token.map(str::to_string),
+                ..Default::default()
+            },
+        )
+        .expect("a coordinator on loopback");
+        (coordinator, handle)
+    }
+
+    /// With a token, every route refuses a request that does not carry it —
+    /// reading, taking work, reporting, aborting the job and submitting one —
+    /// and the coordinator's state is untouched by the attempts.
+    #[test]
+    fn a_coordinator_with_a_token_refuses_requests_without_it() {
+        let (coordinator, handle) = on_loopback(Some("sesame"));
+        assert_eq!(handle.token(), Some("sesame"));
+        let (spec, decomposition) =
+            super::super::spec::probe_job(4, 1, super::super::spec::ChainSpec::identity());
+        coordinator.submit(spec, decomposition).unwrap();
+        let addr = handle.bound();
+        for token in [None, Some("wrong".to_string()), Some("sesame2".to_string())] {
+            let mut intruder = Client::new(addr).with_token(token);
+            for (method, route, body) in [
+                ("GET", path::JOBS, json!(null)),
+                ("POST", path::JOIN, json!({"worker": "x"})),
+                ("POST", path::PULL, json!({"worker": "x"})),
+                ("POST", path::COMPLETED, json!({"worker": "x", "task": 0})),
+                ("POST", path::LOST, json!({"worker": "x", "why": "forged"})),
+                ("POST", path::SUBMIT, json!({})),
+            ] {
+                let outcome = if method == "GET" {
+                    intruder.get(route)
+                } else {
+                    intruder.post(route, &body)
+                };
+                let error = outcome.expect_err("an unauthenticated request was answered");
+                assert_eq!(intruder.last_status(), Some(401), "{route}: {error}");
+            }
+        }
+        let status = coordinator.status(None).unwrap();
+        assert_eq!((status.workers, status.claimed, status.done), (0, 0, 0));
+        assert!(coordinator.aborted().is_none());
+
+        let mut member = Client::new(addr).with_token(Some("sesame".to_string()));
+        member.get(path::JOBS).expect("the token opens every route");
+        handle.shutdown();
+    }
+
+    /// Which token a coordinator requires: the one it was given; else, off
+    /// loopback, a random one; on loopback, none — so loopback workflows that
+    /// predate the token run unchanged.
+    #[test]
+    fn a_coordinator_off_loopback_always_has_a_token() {
+        let public: SocketAddr = "10.0.0.4:8732".parse().unwrap();
+        let local: SocketAddr = "127.0.0.1:8732".parse().unwrap();
+        let made = required_token(public, None).unwrap().expect("a token");
+        assert_eq!(made.len(), 64);
+        assert_ne!(Some(made), required_token(public, None).unwrap());
+        assert_eq!(required_token(local, None).unwrap(), None);
+        assert_eq!(
+            required_token(local, Some("given".to_string())).unwrap(),
+            Some("given".to_string())
+        );
+        assert!(required_token(public, Some(String::new())).is_err());
+    }
+
+    /// A completion that names no task used to complete task 0.
+    #[test]
+    fn a_completion_without_a_task_is_refused() {
+        let (coordinator, handle) = on_loopback(None);
+        let (spec, decomposition) =
+            super::super::spec::probe_job(4, 1, super::super::spec::ChainSpec::identity());
+        coordinator.submit(spec, decomposition).unwrap();
+        let mut client = Client::new(handle.bound());
+        let joined = client.post(path::JOIN, &json!({"worker": "w"})).unwrap();
+        assert_eq!(joined["worker"], "w");
+        client.post(path::PULL, &json!({"worker": "w"})).unwrap();
+        for route in [path::COMPLETED, path::FAILED] {
+            let error = client
+                .post(route, &json!({"worker": "w"}))
+                .expect_err("a report without a task was taken");
+            assert_eq!(client.last_status(), Some(400), "{error}");
+            assert!(error.to_string().contains("\"task\""), "{error}");
+        }
+        let status = coordinator.status(None).unwrap();
+        assert_eq!((status.done, status.claimed), (0, 1));
+        handle.shutdown();
+    }
+
+    /// A stale holder's completion is answered — the worker carries on — but
+    /// not believed.
+    #[test]
+    fn a_completion_from_a_non_holder_is_answered_but_not_taken() {
+        let (coordinator, handle) = on_loopback(None);
+        let (spec, decomposition) =
+            super::super::spec::probe_job(4, 1, super::super::spec::ChainSpec::identity());
+        coordinator.submit(spec, decomposition).unwrap();
+        let mut holder = Client::new(handle.bound());
+        let mut other = Client::new(handle.bound());
+        holder
+            .post(path::JOIN, &json!({"worker": "holder"}))
+            .unwrap();
+        other.post(path::JOIN, &json!({"worker": "other"})).unwrap();
+        let handed = holder
+            .post(path::PULL, &json!({"worker": "holder"}))
+            .unwrap();
+        let task = handed["task"]["task"].as_u64().expect("a task") as usize;
+        let reply = other
+            .post(
+                path::COMPLETED,
+                &json!({"worker": "other", "task": task, "attempt": 1, "pull": true}),
+            )
+            .unwrap();
+        assert_eq!(reply["accepted"], false);
+        assert!(reply.get("next").is_some());
+        assert_eq!(coordinator.status(None).unwrap().done, 0);
+        let reply = holder
+            .post(
+                path::COMPLETED,
+                &json!({"worker": "holder", "task": task, "attempt": 1}),
+            )
+            .unwrap();
+        assert_eq!(reply["accepted"], true);
+        assert_eq!(coordinator.status(None).unwrap().done, 1);
+        handle.shutdown();
+    }
+
+    /// A submitted job is bounded before its geometry is derived.
+    #[test]
+    fn a_job_of_absurd_shape_is_refused() {
+        let (coordinator, handle) = on_loopback(None);
+        let (spec, decomposition) =
+            super::super::spec::probe_job(4, 1, super::super::spec::ChainSpec::identity());
+        let mut document = spec.to_json(&decomposition).unwrap();
+        let mut client = Client::new(handle.bound());
+        // Billions of one-voxel blocks, claimed by a few bytes of JSON.
+        document["decomposition"]["volume"] = json!([1 << 20, 1 << 20, 1 << 20]);
+        document["decomposition"]["phases"][0]["volume"] = json!([1 << 20, 1 << 20, 1 << 20]);
+        document["decomposition"]["phases"][0]["block"] = json!([1, 1, 1]);
+        document["decomposition"]
+            .as_object_mut()
+            .unwrap()
+            .remove("fingerprint");
+        let started = std::time::Instant::now();
+        let error = client.post(path::SUBMIT, &document).unwrap_err();
+        assert!(error.to_string().contains("tasks"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // And a shape with no decomposition at all.
+        let mut document = spec.to_json(&decomposition).unwrap();
+        document.as_object_mut().unwrap().remove("decomposition");
+        document["workflow"]["shape"] = json!([1usize << 30, 8, 8]);
+        let error = client.post(path::SUBMIT, &document).unwrap_err();
+        assert!(error.to_string().contains("shape"), "{error}");
+        assert!(coordinator.job_ids().is_empty());
+        handle.shutdown();
     }
 }

@@ -145,8 +145,25 @@ impl Client {
     }
 
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.set_timeout(timeout);
         self
+    }
+
+    /// How long a connect, a write or a wait for a reply may take, applied to
+    /// the open connection too. A caller whose peer acts on silence (a task
+    /// worker whose leases expire) sets this well under that silence, so a
+    /// lost reply is noticed and the request resent in time.
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout.max(Duration::from_millis(1));
+        if let Some(reader) = &self.stream {
+            let stream = reader.get_ref();
+            stream.set_read_timeout(Some(self.timeout)).ok();
+            stream.set_write_timeout(Some(self.timeout)).ok();
+        }
+    }
+
+    pub fn timeout(&self) -> Duration {
+        self.timeout
     }
 
     /// Authenticate every request with this token (the coordinator's job
@@ -217,6 +234,13 @@ impl Client {
         body: Option<&Value>,
     ) -> std::result::Result<Value, Failure> {
         self.last_status = None;
+        // A kept connection the server has since closed (it closes idle ones)
+        // is dropped here, before anything is written to it: a request written
+        // into a closed connection is lost *after* it was sent as far as this
+        // end can tell, and would reach the caller as a missing reply.
+        if self.stream.as_ref().is_some_and(stale) {
+            self.stream = None;
+        }
         if self.stream.is_none() {
             let dialling = std::time::Instant::now();
             let stream = TcpStream::connect_timeout(&self.addr, self.timeout).map_err(|err| {
@@ -274,6 +298,29 @@ impl Client {
             Err(error) => Err(Failure::Answered(error)),
         }
     }
+}
+
+/// Whether a kept connection can no longer carry a request: the peer has
+/// closed it, or there are bytes on it nobody asked for (a reply to nothing is
+/// a connection out of step). Asked without blocking.
+fn stale(reader: &BufReader<TcpStream>) -> bool {
+    if !reader.buffer().is_empty() {
+        return true;
+    }
+    let stream = reader.get_ref();
+    if stream.set_nonblocking(true).is_err() {
+        return true;
+    }
+    let mut byte = [0u8; 1];
+    let verdict = match stream.peek(&mut byte) {
+        // Closed (0) or unrequested bytes (> 0).
+        Ok(_) => true,
+        Err(err) => err.kind() != std::io::ErrorKind::WouldBlock,
+    };
+    if stream.set_nonblocking(false).is_err() {
+        return true;
+    }
+    verdict
 }
 
 fn read_response(reader: &mut BufReader<TcpStream>, path: &str) -> Result<(u16, Value)> {

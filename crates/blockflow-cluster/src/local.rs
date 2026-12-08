@@ -22,7 +22,7 @@ pub const ADDR_ENV: &str = "BLOCKFLOW_CLUSTER_ADDR";
 /// The worker id the harness will report as lost when this child exits.
 pub const WORKER_ENV: &str = "BLOCKFLOW_CLUSTER_WORKER";
 /// The coordinator's job token (`TaskServer::token`).
-pub const TOKEN_ENV: &str = "BLOCKFLOW_CLUSTER_TOKEN";
+pub use crate::auth::TOKEN_ENV;
 
 pub struct LocalWorker {
     pub worker: String,

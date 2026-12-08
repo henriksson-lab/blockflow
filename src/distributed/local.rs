@@ -390,8 +390,15 @@ pub fn run(
     let report_path = options.dir.join("coordinator.json");
     let started = Instant::now();
 
+    // The job token, handed down by this launcher in the environment of every
+    // process it starts (the coordinator requires it; the workers present it,
+    // and would also find it in the 0600 rendezvous record). Loopback would
+    // let the coordinator run without one; the runner sets one anyway so that
+    // its runs exercise the authenticated path a cluster takes.
+    let token = blockflow_cluster::auth::random_token()?;
     let mut children = Reaped(Vec::new());
     let mut coordinator = Command::new(&options.binaries.coordinator);
+    coordinator.env(blockflow_cluster::auth::TOKEN_ENV, &token);
     coordinator
         .arg("--rendezvous")
         .arg(format!("file:{}", rendezvous_path.display()))
@@ -419,6 +426,7 @@ pub fn run(
         worker_reports.push(path.clone());
         let mut worker = Command::new(&options.binaries.worker);
         worker
+            .env(blockflow_cluster::auth::TOKEN_ENV, &token)
             .arg("--rendezvous")
             .arg(format!("file:{}", rendezvous_path.display()))
             .arg("--name")
@@ -454,7 +462,8 @@ pub fn run(
 
     // The coordinator exits when the job is done; that is the signal.
     let deadline = started + options.timeout;
-    let mut watcher = (!options.kill_at_progress.is_empty()).then(|| Client::new(addr));
+    let client = || Client::new(addr).with_token(Some(token.clone()));
+    let mut watcher = (!options.kill_at_progress.is_empty()).then(client);
     let mut pending_kills = options.kill_at_progress.clone();
     // Detecting a lost node, and why it is here rather than in the coordinator.
     //
@@ -479,7 +488,7 @@ pub fn run(
     let mut lost: Option<String> = None;
     let mut died: Vec<Died> = Vec::new();
     let mut seen_exit = vec![false; options.workers];
-    let mut teller = Client::new(addr);
+    let mut teller = client();
     let coordinator_exit = loop {
         if let Some(client) = watcher.as_mut() {
             if let Ok(value) = client.get(protocol::path::STATUS) {

@@ -157,11 +157,28 @@ pub struct Aborted {
     /// work, and the job still stops, because the decision is about the node
     /// and not about the tasks.
     pub held: Vec<HeldClaim>,
+    /// Set when the job stopped not because a worker was lost but because a
+    /// task used up its attempts (`JobSpec::max_attempts`): that task. `worker`
+    /// and `why` are then the last attempt's.
+    pub out_of_attempts: Option<usize>,
 }
 
 impl Aborted {
     /// The message, in one place, so the stderr line and the report agree.
     pub fn message(&self) -> String {
+        if let Some(task) = self.out_of_attempts {
+            let at = self
+                .held
+                .first()
+                .map(|claim| format!(" (phase {}, block {:?})", claim.phase, claim.index))
+                .unwrap_or_default();
+            return format!(
+                "task {task}{at} was handed out as many times as the job allows and never \
+                 completed; its last attempt, on worker {}, ended with: {}. This job is \
+                 aborting rather than handing the task out again.",
+                self.worker, self.why
+            );
+        }
         let held = if self.held.is_empty() {
             "no tasks (it died between claims)".to_string()
         } else {
@@ -289,6 +306,8 @@ pub struct Job {
     unknown_events: usize,
     done: usize,
     reissued: usize,
+    /// See [`Job::rejected`].
+    rejected: usize,
     /// Pulls answered `Wait` **while the ready set was not empty** — a worker
     /// sent away with work in the room.
     ///
@@ -335,6 +354,7 @@ impl Job {
         graph
             .dependencies_cover_reads(&decomposition)
             .map_err(Error::InvalidArgument)?;
+        super::spec::check_task_count(graph.len() as u128)?;
         let remaining_deps: Vec<usize> = graph.tasks.iter().map(Task::n_dependencies).collect();
         let dependents = graph.dependents();
         let n = graph.len();
@@ -364,6 +384,7 @@ impl Job {
             unknown_events: 0,
             done: 0,
             reissued: 0,
+            rejected: 0,
             withheld: 0,
             failed: 0,
             started: Instant::now(),
@@ -475,6 +496,7 @@ impl Job {
             worker: worker.to_string(),
             why: why.to_string(),
             held: self.claims_held_by(worker),
+            out_of_attempts: None,
         };
         eprintln!("coordinator: {}", aborted.message());
         self.aborted = Some(aborted.clone());
@@ -588,6 +610,10 @@ impl Job {
             .map(|(&task, claim)| (task, claim.worker.clone()))
             .collect();
         for (task, worker) in expired {
+            if self.state[task] == TaskState::Claimed && self.out_of_attempts(task) {
+                self.give_up_on(task, &worker, "its lease expired without a completion");
+                continue;
+            }
             self.claims.remove(&task);
             if self.state[task] == TaskState::Claimed {
                 self.state[task] = TaskState::Pending;
@@ -598,6 +624,36 @@ impl Job {
                 );
             }
         }
+    }
+
+    /// Whether `task` has been handed out as often as the job allows.
+    fn out_of_attempts(&self, task: usize) -> bool {
+        self.attempts[task] >= self.spec.max_attempts.max(1)
+    }
+
+    /// A task's last attempt ended without a completion: the job stops,
+    /// naming it. The claim stays in the table, so the record shows where the
+    /// job stopped.
+    fn give_up_on(&mut self, task: usize, worker: &str, why: &str) {
+        if self.aborted.is_some() {
+            return;
+        }
+        let held = self
+            .claims_held_by(worker)
+            .into_iter()
+            .filter(|claim| claim.task == task)
+            .collect();
+        let aborted = Aborted {
+            worker: worker.to_string(),
+            why: format!(
+                "{why} (attempt {} of {})",
+                self.attempts[task], self.spec.max_attempts
+            ),
+            held,
+            out_of_attempts: Some(task),
+        };
+        eprintln!("coordinator: {}", aborted.message());
+        self.aborted = Some(aborted);
     }
 
     /// Pending tasks whose dependencies are all done — **and**, for a barrier
@@ -824,14 +880,31 @@ impl Job {
         Handout::Task(Box::new(assignment))
     }
 
-    /// A worker says it finished a task.
+    /// A worker says it finished a task. See [`Job::completed_attempt`].
+    pub fn completed(&mut self, worker: &str, task: usize) -> Result<bool> {
+        self.completed_attempt(worker, task, None)
+    }
+
+    /// A worker says it finished a task — attempt `attempt` of it, when it
+    /// says which. `Ok(true)` when the completion was taken.
     ///
-    /// Idempotent, and it has to be: a reissued task can be completed twice, by
-    /// the worker that was thought dead and by the one that took over. The
-    /// second report is accepted and ignored rather than refused, because both
-    /// executions wrote the same values to the same valid region and there is
-    /// nothing to reconcile.
-    pub fn completed(&mut self, worker: &str, task: usize) -> Result<()> {
+    /// **Only the task's current claim holder is believed**, for the attempt
+    /// it holds (the scheme `blockflow_cluster::tasks` uses). A completion from
+    /// a worker the task was never handed to, or from one whose claim expired
+    /// and was reissued — to somebody else, or to the same worker as a later
+    /// attempt — is refused and counted ([`Job::rejected`]): it used to mark
+    /// the task done whoever sent it, which released its dependents while the
+    /// task's real holder might still be writing it. A refusal is not an
+    /// error; the reply says `accepted: false` and the worker carries on.
+    ///
+    /// A second completion of a task already done is accepted and ignored, as
+    /// before: it is a retry, not a disagreement.
+    pub fn completed_attempt(
+        &mut self,
+        worker: &str,
+        task: usize,
+        attempt: Option<u32>,
+    ) -> Result<bool> {
         if task >= self.graph.len() {
             return Err(Error::invalid(format!(
                 "completion names task {task} of a job with {} tasks",
@@ -839,6 +912,17 @@ impl Job {
             )));
         }
         self.admit(worker);
+        if self.state[task] == TaskState::Done {
+            return Ok(false);
+        }
+        if !self.holds(worker, task, attempt) {
+            self.rejected += 1;
+            eprintln!(
+                "coordinator: refused a completion of task {task} (attempt {attempt:?}) from \
+                 {worker}, which does not hold it"
+            );
+            return Ok(false);
+        }
         self.last_completion = Instant::now();
         if let Some(model) = self.workers.get_mut(worker) {
             model.completed += 1;
@@ -848,9 +932,6 @@ impl Job {
             model.anchor = Some(anchor);
         }
         self.claims.remove(&task);
-        if self.state[task] == TaskState::Done {
-            return Ok(());
-        }
         self.state[task] = TaskState::Done;
         self.done += 1;
         // Behind the same early return as `done`, so a duplicate completion
@@ -861,27 +942,71 @@ impl Job {
         for &next in &self.dependents[task] {
             self.remaining_deps[next] = self.remaining_deps[next].saturating_sub(1);
         }
-        Ok(())
+        Ok(true)
     }
 
-    /// A worker says it could not finish a task.
+    /// Whether `worker` holds the current claim on `task` — for `attempt`, when
+    /// one is given.
+    fn holds(&self, worker: &str, task: usize, attempt: Option<u32>) -> bool {
+        self.state[task] == TaskState::Claimed
+            && self
+                .claims
+                .get(&task)
+                .is_some_and(|claim| claim.worker == worker)
+            && attempt.is_none_or(|attempt| attempt == self.attempts[task])
+    }
+
+    /// Completions and failures refused for coming from a worker that did not
+    /// hold the task. See [`Job::completed_attempt`].
+    pub fn rejected(&self) -> usize {
+        self.rejected
+    }
+
+    /// A worker says it could not finish a task. See [`Job::failed_attempt`].
+    pub fn failed(&mut self, worker: &str, task: usize, why: &str) -> bool {
+        self.failed_attempt(worker, task, None, why)
+    }
+
+    /// A worker says it could not finish attempt `attempt` of a task.
     ///
     /// Returned to the pending set immediately rather than waiting for the
     /// lease: a worker that reports a failure has told us what a timeout would
     /// have had to guess, and there is no reason to sit on the task for another
-    /// thirty seconds.
-    pub fn failed(&mut self, worker: &str, task: usize, why: &str) {
+    /// thirty seconds — **unless the task has used up its attempts**
+    /// (`JobSpec::max_attempts`), in which case the job aborts naming it. A
+    /// task that fails wherever it runs used to be handed out forever.
+    ///
+    /// Only the claim holder's failure counts, on the same terms as a
+    /// completion; `false` when it was refused.
+    pub fn failed_attempt(
+        &mut self,
+        worker: &str,
+        task: usize,
+        attempt: Option<u32>,
+        why: &str,
+    ) -> bool {
         self.admit(worker);
-        self.failed += 1;
-        if task < self.graph.len() && self.state[task] == TaskState::Claimed {
-            self.state[task] = TaskState::Pending;
-            self.claims.remove(&task);
-            self.reissued += 1;
+        if task >= self.graph.len() || !self.holds(worker, task, attempt) {
+            self.rejected += 1;
+            eprintln!(
+                "coordinator: refused a failure of task {task} from {worker}, which does not \
+                 hold it: {why}"
+            );
+            return false;
         }
+        self.failed += 1;
         eprintln!(
             "coordinator: worker {worker} failed task {task} of job {}: {why}",
             self.spec.id
         );
+        if self.out_of_attempts(task) {
+            self.give_up_on(task, worker, why);
+            return true;
+        }
+        self.state[task] = TaskState::Pending;
+        self.claims.remove(&task);
+        self.reissued += 1;
+        true
     }
 
     /// Append one worker's event to the merged stream, once.
@@ -1180,10 +1305,17 @@ impl Coordinator {
         self.with_job(job, |job| Ok(job.pull(worker)))
     }
 
-    pub fn completed(&self, job: &str, worker: &str, task: usize) -> Result<JobStatus> {
+    /// `(accepted, status)`. See [`Job::completed_attempt`].
+    pub fn completed(
+        &self,
+        job: &str,
+        worker: &str,
+        task: usize,
+        attempt: Option<u32>,
+    ) -> Result<(bool, JobStatus)> {
         self.with_job(job, |job| {
-            job.completed(worker, task)?;
-            Ok(job.status())
+            let accepted = job.completed_attempt(worker, task, attempt)?;
+            Ok((accepted, job.status()))
         })
     }
 
@@ -1195,24 +1327,36 @@ impl Coordinator {
     /// Both halves are the same methods a separate `/completed` and `/pull`
     /// would run, so every count they keep — pulls, withheld, claims — is kept
     /// the same way whichever shape the worker used.
+    ///
+    /// A refused completion (see [`Job::completed_attempt`]) still pulls: the
+    /// worker is alive and asking, and its refusal is in `accepted`.
     pub fn completed_and_pull(
         &self,
         job: &str,
         worker: &str,
         task: usize,
-    ) -> Result<(JobStatus, Handout)> {
+        attempt: Option<u32>,
+    ) -> Result<(bool, JobStatus, Handout)> {
         self.with_job(job, |job| {
-            job.completed(worker, task)?;
+            let accepted = job.completed_attempt(worker, task, attempt)?;
             let next = job.pull(worker);
-            Ok((job.status(), next))
+            Ok((accepted, job.status(), next))
         })
     }
 
-    pub fn failed(&self, job: &str, worker: &str, task: usize, why: &str) -> Result<()> {
-        self.with_job(job, |job| {
-            job.failed(worker, task, why);
-            Ok(())
-        })
+    /// Whether the failure was taken. See [`Job::failed_attempt`].
+    pub fn failed(
+        &self,
+        job: &str,
+        worker: &str,
+        task: usize,
+        attempt: Option<u32>,
+        why: &str,
+    ) -> Result<bool> {
+        self.with_job(
+            job,
+            |job| Ok(job.failed_attempt(worker, task, attempt, why)),
+        )
     }
 
     /// Tell the coordinator a worker is gone. See [`Job::worker_lost`].
@@ -1437,7 +1581,7 @@ mod tests {
     }
 
     #[test]
-    fn a_completion_from_a_worker_that_was_thought_dead_is_accepted_and_ignored() {
+    fn a_completion_from_a_worker_whose_claim_was_reissued_is_refused() {
         let mut spec = probe_job(4, 1, ChainSpec::identity());
         spec.0.lease = Some(Duration::from_millis(1));
         let mut job = Job::new(spec.0, spec.1).unwrap();
@@ -1445,14 +1589,138 @@ mod tests {
             panic!("expected work")
         };
         std::thread::sleep(Duration::from_millis(5));
-        // Somebody else picks it up and finishes it.
+        // The claim expires and the task goes to somebody else.
         job.expire_claims();
-        job.completed("fast", first.task).unwrap();
+        let mut retaken = None;
+        for _ in 0..100 {
+            match job.pull("fast") {
+                Handout::Task(assignment) if assignment.task == first.task => {
+                    retaken = Some(assignment);
+                    break;
+                }
+                Handout::Task(other) => {
+                    job.completed("fast", other.task).unwrap();
+                }
+                Handout::Wait { .. } => {}
+                Handout::Finished => break,
+            }
+        }
+        let retaken = retaken.expect("the expired task was never handed out again");
+        assert_eq!(retaken.attempt, 2);
         let done_before = job.status().done;
-        // The original then reports in. Two executions wrote the same values to
-        // the same region, so there is nothing to reconcile.
-        job.completed("slow", first.task).unwrap();
+        // The original reports in late: refused, and the task is not done —
+        // its holder may still be writing it, and its dependents must wait.
+        assert!(!job
+            .completed_attempt("slow", first.task, Some(first.attempt))
+            .unwrap());
         assert_eq!(job.status().done, done_before);
+        assert_eq!(job.rejected(), 1);
+        // A worker that never held it is refused the same way.
+        assert!(!job.completed("bystander", first.task).unwrap());
+        // The holder, for the attempt it holds, is believed.
+        assert!(job
+            .completed_attempt("fast", first.task, Some(retaken.attempt))
+            .unwrap());
+        assert_eq!(job.status().done, done_before + 1);
+        // And a repeat of a done task is a harmless retry.
+        assert!(!job.completed("slow", first.task).unwrap());
+        assert_eq!(job.status().done, done_before + 1);
+    }
+
+    /// A result for an earlier attempt of a task the same worker holds again
+    /// is not the result of the attempt it holds.
+    #[test]
+    fn a_completion_for_an_earlier_attempt_is_refused() {
+        let mut spec = probe_job(1, 1, ChainSpec::identity());
+        spec.0.lease = Some(Duration::from_millis(1));
+        let mut job = Job::new(spec.0, spec.1).unwrap();
+        let Handout::Task(first) = job.pull("w") else {
+            panic!("expected work")
+        };
+        std::thread::sleep(Duration::from_millis(5));
+        let Handout::Task(second) = job.pull("w") else {
+            panic!("expected the task again")
+        };
+        assert_eq!((first.task, second.attempt), (second.task, 2));
+        assert!(!job
+            .completed_attempt("w", first.task, Some(first.attempt))
+            .unwrap());
+        assert!(!job.finished());
+        assert!(job
+            .completed_attempt("w", second.task, Some(second.attempt))
+            .unwrap());
+        assert!(job.finished());
+    }
+
+    /// A failure only counts from the holder: anyone else reporting one would
+    /// put a running task back in the queue.
+    #[test]
+    fn a_failure_from_a_worker_that_does_not_hold_the_task_is_refused() {
+        let mut job = job(4, 1);
+        let Handout::Task(taken) = job.pull("holder") else {
+            panic!("expected work")
+        };
+        assert!(!job.failed("intruder", taken.task, "made up"));
+        assert!(!job.ready().contains(&taken.task));
+        assert_eq!((job.status().failed, job.status().claimed), (0, 1));
+        assert!(job.failed("holder", taken.task, "real"));
+        assert!(job.ready().contains(&taken.task));
+    }
+
+    /// A task that fails wherever it runs used to be handed out forever. Now
+    /// it gets `max_attempts` handouts and then the job stops, naming it.
+    #[test]
+    fn a_task_that_keeps_failing_aborts_the_job_after_max_attempts() {
+        let (mut spec, decomposition) = probe_job(1, 1, ChainSpec::identity());
+        spec.max_attempts = 3;
+        let mut job = Job::new(spec, decomposition).unwrap();
+        let mut handouts = 0;
+        for _ in 0..10 {
+            match job.pull("w") {
+                Handout::Task(assignment) => {
+                    handouts += 1;
+                    assert_eq!(assignment.attempt, handouts);
+                    assert!(job.failed_attempt(
+                        "w",
+                        assignment.task,
+                        Some(assignment.attempt),
+                        "it always fails"
+                    ));
+                }
+                Handout::Finished => break,
+                Handout::Wait { .. } => panic!("nothing else to wait for"),
+            }
+        }
+        assert_eq!(handouts, 3);
+        let aborted = job.aborted().expect("the job gave up").clone();
+        assert_eq!(aborted.out_of_attempts, Some(0));
+        assert_eq!(aborted.worker, "w");
+        let message = aborted.message();
+        assert!(message.contains("task 0"), "{message}");
+        assert!(message.contains("it always fails"), "{message}");
+        assert!(job.over() && !job.finished());
+    }
+
+    /// The same limit when the attempts end by lease expiry.
+    #[test]
+    fn a_task_whose_claims_keep_expiring_aborts_the_job_after_max_attempts() {
+        let (mut spec, decomposition) = probe_job(1, 1, ChainSpec::identity());
+        spec.max_attempts = 2;
+        spec.lease = Some(Duration::from_millis(1));
+        let mut job = Job::new(spec, decomposition).unwrap();
+        let mut handouts = 0;
+        for _ in 0..10 {
+            match job.pull("silent") {
+                Handout::Task(_) => handouts += 1,
+                Handout::Finished => break,
+                Handout::Wait { .. } => {}
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert_eq!(handouts, 2);
+        let aborted = job.aborted().expect("the job gave up");
+        assert_eq!(aborted.out_of_attempts, Some(0));
+        assert!(aborted.why.contains("lease"), "{}", aborted.why);
     }
 
     /// A node loss stops the job, and the message says enough to act on.
@@ -1604,7 +1872,7 @@ mod tests {
             match per_run.pull(&id, &joined.worker).unwrap() {
                 Handout::Task(assignment) => {
                     per_run
-                        .completed(&id, &joined.worker, assignment.task)
+                        .completed(&id, &joined.worker, assignment.task, None)
                         .unwrap();
                 }
                 Handout::Wait { .. } => {}

@@ -787,3 +787,234 @@ fn the_rendezvous_record_carries_the_token_privately() {
     assert_eq!(summary.completed, 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ------------------------------------------------------ attempts and leases --
+
+/// The review's reproduction: a task whose every worker dies holding it (here,
+/// leaves holding it) is handed out `max_attempts` times and then fails,
+/// finally, instead of being reissued forever.
+#[test]
+fn a_task_whose_workers_keep_leaving_fails_after_max_attempts() {
+    let server = TaskServer::start(ServerConfig {
+        max_attempts: 3,
+        wait: Duration::from_millis(10),
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    server.submit(TaskEnvelope::new("poison", json!(null)));
+    server.close();
+    let mut attempts = Vec::new();
+    for i in 0..6 {
+        let w = format!("w{i}");
+        let mut c = client(&server);
+        join(&mut c, &w);
+        let reply = c
+            .post(path::PULL, &json!({"worker": w, "seq": 1, "want": 1}))
+            .unwrap();
+        if let Some(attempt) = reply["tasks"][0]["attempt"].as_u64() {
+            attempts.push(attempt);
+        } else {
+            assert_eq!(reply["state"], "finished", "{reply}");
+        }
+        c.post(
+            path::LEAVE,
+            &json!({"worker": w, "reason": "executor ended"}),
+        )
+        .unwrap();
+    }
+    assert_eq!(attempts, [1, 2, 3]);
+    let stats = server.stats();
+    assert_eq!(
+        (
+            stats.handed_out,
+            stats.failed,
+            stats.reissued,
+            stats.pending
+        ),
+        (3, 1, 2, 0)
+    );
+    assert!(server.is_finished());
+    let finals: Vec<_> = server
+        .drain_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            TaskEvent::Failed {
+                id,
+                attempt,
+                final_: true,
+                error,
+                ..
+            } => Some((id, attempt, error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finals.len(), 1, "{finals:?}");
+    assert_eq!((finals[0].0.as_str(), finals[0].1), ("poison", 3));
+    assert!(finals[0].2.contains("executor ended"), "{finals:?}");
+}
+
+/// The same limit when the attempts end by lease expiry.
+#[test]
+fn a_task_whose_leases_keep_expiring_fails_after_max_attempts() {
+    let server = TaskServer::start(ServerConfig {
+        max_attempts: 2,
+        lease: Some(Duration::from_millis(60)),
+        wait: Duration::from_millis(10),
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    server.submit(TaskEnvelope::new("sink", json!(null)));
+    server.close();
+    for i in 1..=2u64 {
+        let mut c = client(&server);
+        let w = format!("silent{i}");
+        join(&mut c, &w);
+        let reply = c
+            .post(path::PULL, &json!({"worker": w, "seq": 1, "want": 1}))
+            .unwrap();
+        assert_eq!(reply["tasks"][0]["attempt"], i);
+        // Never heard from again.
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !server.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let stats = server.stats();
+    assert_eq!((stats.handed_out, stats.failed, stats.reissued), (2, 1, 1));
+    assert!(server.is_finished());
+}
+
+/// A pull whose reply was lost is resent; the replay must renew the leases it
+/// stands for, or one lost reply costs every lease the worker holds.
+#[test]
+fn a_replayed_pull_renews_the_leases_of_its_worker() {
+    let server = server(Some(300));
+    server.submit(TaskEnvelope::new("kept", json!({"x": 1})));
+    server.submit(TaskEnvelope::new("held", json!({"x": 2})));
+    let mut c = client(&server);
+    join(&mut c, "w");
+    let first = c
+        .post(path::PULL, &json!({"worker": "w", "seq": 1, "want": 1}))
+        .unwrap();
+    assert_eq!(ids(&first).len(), 1);
+    let second_pull = json!({"worker": "w", "seq": 2, "want": 1, "held": ids(&first)});
+    let second = c.post(path::PULL, &second_pull).unwrap();
+    assert_eq!(ids(&second).len(), 1);
+    // The reply to seq 2 is "lost"; the worker resends it every 200 ms. The
+    // leases are 300 ms, so without renewal both would expire by 400 ms.
+    for _ in 0..4 {
+        std::thread::sleep(Duration::from_millis(200));
+        let replay = c.post(path::PULL, &second_pull).unwrap();
+        assert_eq!(replay, second);
+    }
+    let stats = server.stats();
+    assert_eq!(
+        (stats.reissued, stats.leased, stats.replayed),
+        (0, 2, 4),
+        "{stats:?}"
+    );
+}
+
+/// A task in a cached reply that has been taken back since is not replayed.
+#[test]
+fn a_replay_leaves_out_a_task_that_was_taken_back() {
+    let server = server(Some(80));
+    server.submit(TaskEnvelope::new("gone", json!({"x": 1})));
+    let mut c = client(&server);
+    join(&mut c, "late");
+    let pull = json!({"worker": "late", "seq": 1, "want": 1});
+    let first = c.post(path::PULL, &pull).unwrap();
+    assert_eq!(ids(&first), ["gone"]);
+    // Silent past the lease: the reaper takes the task back.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while server.stats().reissued == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(server.stats().reissued, 1);
+    let replay = c.post(path::PULL, &pull).unwrap();
+    assert!(ids(&replay).is_empty(), "{replay}");
+    assert_eq!(replay["state"], "wait");
+    assert_eq!(server.stats().leased, 0);
+}
+
+/// A result names the attempt it is for; one for an earlier attempt of a task
+/// the same worker now holds again is refused.
+#[test]
+fn a_result_for_an_earlier_attempt_is_refused() {
+    let server = server(Some(150));
+    server.submit(TaskEnvelope::new("again", json!({"x": 1})));
+    let mut c = client(&server);
+    join(&mut c, "w");
+    let first = c
+        .post(path::PULL, &json!({"worker": "w", "seq": 1, "want": 1}))
+        .unwrap();
+    assert_eq!(first["tasks"][0]["attempt"], 1);
+    std::thread::sleep(Duration::from_millis(500));
+    let second = c
+        .post(path::PULL, &json!({"worker": "w", "seq": 2, "want": 1}))
+        .unwrap();
+    assert_eq!(second["tasks"][0]["attempt"], 2);
+    c.post(
+        path::PULL,
+        &json!({"worker": "w", "seq": 3, "want": 0, "held": ["again"],
+            "completed": [{"id": "again", "attempt": 1, "result": {"stale": true}}]}),
+    )
+    .unwrap();
+    assert_eq!((server.stats().done, server.stats().rejected), (0, 1));
+    c.post(
+        path::PULL,
+        &json!({"worker": "w", "seq": 4, "want": 0,
+            "completed": [{"id": "again", "attempt": 2, "result": {"fresh": true}}]}),
+    )
+    .unwrap();
+    assert_eq!(server.stats().done, 1);
+}
+
+/// A lease too long for the clock to represent its end is no deadline, not a
+/// panic in the request handler.
+#[test]
+fn an_absurd_lease_does_not_overflow() {
+    let server = TaskServer::start(ServerConfig {
+        lease: Some(Duration::MAX),
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    server.submit(TaskEnvelope::new("x", json!(null)));
+    let mut c = client(&server);
+    join(&mut c, "w");
+    let reply = c
+        .post(path::PULL, &json!({"worker": "w", "seq": 1, "want": 1}))
+        .unwrap();
+    assert_eq!(ids(&reply), ["x"]);
+    c.post(
+        path::PULL,
+        &json!({"worker": "w", "seq": 2, "want": 0, "held": ["x"]}),
+    )
+    .unwrap();
+    assert_eq!(server.stats().leased, 1);
+}
+
+/// The token is checked on the head: a request without it is refused at once,
+/// however large a body it announces, and that body is never waited for.
+#[test]
+fn an_unauthenticated_request_is_refused_before_its_body_is_read() {
+    use std::io::{Read, Write};
+    let server = server(Some(5_000));
+    let mut stream = std::net::TcpStream::connect(server.addr()).unwrap();
+    stream
+        .write_all(
+            b"POST /tasks/join HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+              Content-Length: 8000000\r\n\r\n{\"protocol\":",
+        )
+        .unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let started = Instant::now();
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    assert!(reply.starts_with("HTTP/1.1 401 Unauthorized"), "{reply}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(server.stats().unauthorized, 1);
+}

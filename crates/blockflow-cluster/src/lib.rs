@@ -25,6 +25,7 @@
 // `blockflow::distributed`. What the two share is everything below the
 // handout decision, which is what this crate holds.
 
+pub mod auth;
 pub mod client;
 pub mod error;
 pub mod http;

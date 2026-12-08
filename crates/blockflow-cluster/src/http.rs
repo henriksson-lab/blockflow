@@ -59,21 +59,28 @@
 //
 // What is deliberately not here
 // -----------------------------
-// No chunked transfer encoding, no compression, no ranges, no TLS, no
-// authentication and no routing. Every response carries a `Content-Length`
-// because every body is already in memory; a caller that needed to stream one
-// would need a different shape, and neither caller does. Authentication is a
-// consequence of the bind policy in [`crate::net::check_bind`] rather than an
-// omission — a token on a loopback socket protects against nothing that reaching
-// the socket does not already imply.
+// No chunked transfer encoding, no compression, no ranges, no TLS and no
+// routing. Every response carries a `Content-Length` because every body is
+// already in memory; a caller that needed to stream one would need a different
+// shape, and neither caller does. Authentication is the caller's, through a
+// [`Gate`] that sees each request's head before its body is read (see
+// [`crate::auth`]); the progress view, which binds loopback, has none.
+//
+// What a peer can hold
+// --------------------
+// A connection is a thread, so a peer that opens connections and says nothing
+// could otherwise hold threads without bound. [`ServeOptions`] caps how many
+// connections are served at once (one past the cap is answered `503` unread),
+// closes a kept-alive connection idle past `idle_timeout`, and closes one whose
+// request has not finished arriving within `request_timeout` of its first byte.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
 
@@ -260,14 +267,72 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        401 => "Unauthorized",
         404 => "Not Found",
         409 => "Conflict",
+        413 => "Content Too Large",
         500 => "Internal Server Error",
+        503 => "Service Unavailable",
         _ => "Unknown",
     }
 }
 
 // -------------------------------------------------------------- serving --
+
+/// Decides, from a request's head alone, whether to answer it at all.
+///
+/// Called once the head has arrived and **before a byte of the body is
+/// read**, with a [`Request`] whose body is empty. `Some(response)` answers
+/// with that response and closes the connection (the body, unread, would
+/// otherwise be taken for the next request); `None` lets the request through.
+/// This is where a token is checked, so that a peer without one cannot make
+/// the server buffer up to [`MAX_BODY`] on its behalf.
+pub type Gate = dyn Fn(&Request) -> Option<Response> + Send + Sync;
+
+/// How much a server lets its peers hold.
+///
+/// One thread per connection is the design (see the header), so a connection
+/// is a thread: these bound how many a peer can make the server keep, and for
+/// how long a connection that is doing nothing keeps one.
+#[derive(Clone)]
+pub struct ServeOptions {
+    /// Connections served at once. One past this is answered `503` and closed
+    /// without being read. Every client of this crate holds a handful (a task
+    /// worker one, a block worker three, a browser up to six), so the default
+    /// is far above any real cohort and far below what exhausts a machine.
+    pub max_connections: usize,
+    /// How long a kept-alive connection may sit with no request on it before
+    /// it is closed. Clients reopen a closed connection before reusing it
+    /// (`Client` checks), so this costs a legitimate peer a reconnect.
+    pub idle_timeout: Duration,
+    /// How long a request may take to arrive once its first byte has: a peer
+    /// that trickles a head or a body is cut off at this.
+    pub request_timeout: Duration,
+    /// See [`Gate`]. `None` lets every request through.
+    pub gate: Option<Arc<Gate>>,
+}
+
+impl Default for ServeOptions {
+    fn default() -> Self {
+        Self {
+            max_connections: 1024,
+            idle_timeout: Duration::from_secs(300),
+            request_timeout: Duration::from_secs(60),
+            gate: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for ServeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServeOptions")
+            .field("max_connections", &self.max_connections)
+            .field("idle_timeout", &self.idle_timeout)
+            .field("request_timeout", &self.request_timeout)
+            .field("gate", &self.gate.is_some())
+            .finish()
+    }
+}
 
 /// A running server. Dropping it stops it.
 pub struct Server {
@@ -321,13 +386,22 @@ impl std::fmt::Debug for Server {
     }
 }
 
-/// Serve `listener` with `handler`, on a thread of this server's own.
+/// Serve `listener` with `handler`, on a thread of this server's own, with the
+/// default [`ServeOptions`] (no gate).
 ///
 /// Returns once the accept thread is running, so a caller may print the URL and
 /// then get on with its work. `handler` is called on the connection's thread,
 /// so two requests on two connections run it at once; it must be `Sync` for
 /// that reason and must not block on anything a peer controls.
 pub fn serve<H>(listener: TcpListener, handler: H) -> Result<Server>
+where
+    H: Fn(&Request) -> Response + Send + Sync + 'static,
+{
+    serve_with(listener, ServeOptions::default(), handler)
+}
+
+/// [`serve`], with limits and a gate of the caller's choosing.
+pub fn serve_with<H>(listener: TcpListener, options: ServeOptions, handler: H) -> Result<Server>
 where
     H: Fn(&Request) -> Response + Send + Sync + 'static,
 {
@@ -340,7 +414,7 @@ where
         let stop = stop.clone();
         std::thread::Builder::new()
             .name("blockflow-http-accept".to_string())
-            .spawn(move || accept_loop(listener, handler, stop))
+            .spawn(move || accept_loop(listener, handler, options, stop))
             .map_err(|err| Error::backend(format!("starting the accept thread: {err}")))?
     };
     Ok(Server {
@@ -352,33 +426,61 @@ where
 
 type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
+/// Decrements the live-connection count when a connection thread ends,
+/// however it ends.
+struct Live(Arc<AtomicUsize>);
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Accept, and give every connection a thread of its own **at accept**.
 ///
 /// The thread is taken before the connection is read, so a connection can never
 /// be waiting for one. That is the whole of the fix described in this file's
-/// header, and it is why there is no pool here to size.
+/// header, and it is why there is no pool here to size. What is sized is how
+/// many such threads may exist at once ([`ServeOptions::max_connections`]): one
+/// past it is told `503` and closed, unread, on this thread.
 ///
 /// **Blocking, not polled.** See the header for what polling here cost the
 /// distribution path. [`Server::shutdown`] wakes this by dialling the port it
 /// bound.
-fn accept_loop(listener: TcpListener, handler: Handler, stop: Arc<AtomicBool>) {
+fn accept_loop(
+    listener: TcpListener,
+    handler: Handler,
+    options: ServeOptions,
+    stop: Arc<AtomicBool>,
+) {
+    let live = Arc::new(AtomicUsize::new(0));
+    let options = Arc::new(options);
     let mut connections: Vec<JoinHandle<()>> = Vec::new();
     while !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok(_) if stop.load(Ordering::Acquire) => break,
             Ok((stream, _)) => {
-                let handler = handler.clone();
-                let stop = stop.clone();
-                match std::thread::Builder::new()
-                    .name("blockflow-http-connection".to_string())
-                    .spawn(move || connection_loop(stream, &handler, &stop))
-                {
-                    Ok(handle) => connections.push(handle),
-                    Err(err) => eprintln!("blockflow http: cannot serve a connection: {err}"),
-                }
                 // Reap what has finished, so a long-lived server does not
                 // accumulate handles for connections that closed hours ago.
                 connections.retain(|handle| !handle.is_finished());
+                if live.load(Ordering::Acquire) >= options.max_connections {
+                    refuse_busy(stream);
+                    continue;
+                }
+                live.fetch_add(1, Ordering::AcqRel);
+                let guard = Live(live.clone());
+                let handler = handler.clone();
+                let stop = stop.clone();
+                let options = options.clone();
+                match std::thread::Builder::new()
+                    .name("blockflow-http-connection".to_string())
+                    .spawn(move || {
+                        let _guard = guard;
+                        connection_loop(stream, &handler, &options, &stop)
+                    }) {
+                    Ok(handle) => connections.push(handle),
+                    Err(err) => eprintln!("blockflow http: cannot serve a connection: {err}"),
+                }
             }
             // The listener is gone; nothing this thread can do about it, and
             // spinning on the error would burn a core.
@@ -390,14 +492,32 @@ fn accept_loop(listener: TcpListener, handler: Handler, stop: Arc<AtomicBool>) {
     }
 }
 
-/// One connection, until it closes or the server stops.
-fn connection_loop(stream: TcpStream, handler: &Handler, stop: &AtomicBool) {
+/// Over the connection limit: say so and close, without reading anything.
+fn refuse_busy(mut stream: TcpStream) {
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let answer = Response::text(
+        503,
+        "text/plain; charset=utf-8",
+        "too many connections to this server; try again\n",
+    );
+    let _ = stream.write_all(&answer.encode(false));
+}
+
+/// One connection, until it closes, idles out or the server stops.
+fn connection_loop(
+    stream: TcpStream,
+    handler: &Handler,
+    options: &ServeOptions,
+    stop: &AtomicBool,
+) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(POLL));
+    let _ = stream.set_write_timeout(Some(options.request_timeout));
     let mut connection = Connection::new(stream);
+    let mut idle_since = Instant::now();
     while !stop.load(Ordering::Acquire) {
-        match connection.next_request() {
-            Ok(Some(request)) => {
+        match connection.next_request(options.gate.as_deref()) {
+            Ok(Step::Request(request)) => {
                 let keep_alive = request.keep_alive;
                 // A panic in a handler must not take the connection with it
                 // silently, and must not leave the peer waiting for an answer
@@ -423,13 +543,43 @@ fn connection_loop(stream: TcpStream, handler: &Handler, stop: &AtomicBool) {
                 if connection.answer(&answer, keep_alive).is_err() || !keep_alive {
                     break;
                 }
+                idle_since = Instant::now();
             }
-            // Nothing has arrived yet. The only reason this returns rather than
-            // blocking forever is so the stop flag gets looked at.
-            Ok(None) => continue,
+            // Refused on its head; the body was never read, so the connection
+            // cannot carry another request.
+            Ok(Step::Refused(answer)) => {
+                let _ = connection.answer(&answer, false);
+                break;
+            }
+            // Nothing complete has arrived yet. The only reason this returns
+            // rather than blocking forever is so the stop flag and the two
+            // timeouts get looked at.
+            Ok(Step::Waiting) => match connection.request_started {
+                Some(started) if started.elapsed() > options.request_timeout => break,
+                None if idle_since.elapsed() > options.idle_timeout => break,
+                _ => continue,
+            },
             Err(_) => break,
         }
     }
+}
+
+/// What [`Connection::next_request`] found.
+enum Step {
+    Request(Request),
+    /// The gate refused the request on its head.
+    Refused(Response),
+    Waiting,
+}
+
+/// A parsed head whose body has not all arrived.
+struct Head {
+    method: String,
+    url: String,
+    headers: Vec<(String, String)>,
+    length: usize,
+    keep_alive: bool,
+    body_at: usize,
 }
 
 /// A connection being read.
@@ -441,6 +591,11 @@ fn connection_loop(stream: TcpStream, handler: &Handler, stop: &AtomicBool) {
 struct Connection {
     stream: TcpStream,
     buffer: Vec<u8>,
+    /// The current request's head, once it has arrived and passed the gate.
+    head: Option<Head>,
+    /// When the first byte of the request being read arrived; `None` between
+    /// requests.
+    request_started: Option<Instant>,
 }
 
 impl Connection {
@@ -448,39 +603,96 @@ impl Connection {
         Self {
             stream,
             buffer: Vec::with_capacity(1024),
+            head: None,
+            request_started: None,
         }
     }
 
-    /// The next complete request, or `None` if none has arrived yet.
-    fn next_request(&mut self) -> std::io::Result<Option<Request>> {
-        loop {
-            if let Some(request) = self.take_request()? {
-                return Ok(Some(request));
-            }
-            let mut chunk = [0u8; 4096];
-            match self.stream.read(&mut chunk) {
-                Ok(0) => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "the peer closed the connection",
-                    ))
+    /// The next complete request, a refusal, or nothing yet.
+    ///
+    /// At most one read per call, so that a peer feeding a request a byte at
+    /// a time still comes back to [`connection_loop`] between bytes, where
+    /// the request timeout is looked at.
+    fn next_request(&mut self, gate: Option<&Gate>) -> std::io::Result<Step> {
+        if let Some(step) = self.take_request(gate)? {
+            return Ok(step);
+        }
+        let mut chunk = [0u8; 4096];
+        match self.stream.read(&mut chunk) {
+            Ok(0) => Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the peer closed the connection",
+            )),
+            Ok(read) => {
+                if self.buffer.is_empty() {
+                    self.request_started = Some(Instant::now());
                 }
-                Ok(read) => self.buffer.extend_from_slice(&chunk[..read]),
-                Err(ref err)
-                    if matches!(
-                        err.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return Ok(None)
-                }
-                Err(err) => return Err(err),
+                self.buffer.extend_from_slice(&chunk[..read]);
+                Ok(self.take_request(gate)?.unwrap_or(Step::Waiting))
             }
+            Err(ref err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(Step::Waiting)
+            }
+            Err(err) => Err(err),
         }
     }
 
-    /// Parse one request out of the buffer if a whole one is there.
-    fn take_request(&mut self) -> std::io::Result<Option<Request>> {
+    /// Parse the head once it is all there and put it to the gate; then, once
+    /// the body is all there, take the request out of the buffer.
+    fn take_request(&mut self, gate: Option<&Gate>) -> std::io::Result<Option<Step>> {
+        if self.head.is_none() {
+            let Some(head) = self.parse_head()? else {
+                return Ok(None);
+            };
+            if let Some(gate) = gate {
+                let peek = Request {
+                    method: head.method.clone(),
+                    url: head.url.clone(),
+                    headers: head.headers.clone(),
+                    body: Vec::new(),
+                    keep_alive: false,
+                };
+                if let Some(refusal) = gate(&peek) {
+                    return Ok(Some(Step::Refused(refusal)));
+                }
+            }
+            if head.length > MAX_BODY {
+                return Ok(Some(Step::Refused(Response::text(
+                    413,
+                    "text/plain; charset=utf-8",
+                    "a request body larger than this server accepts\n",
+                ))));
+            }
+            self.head = Some(head);
+        }
+        let head = self.head.as_ref().expect("set above");
+        if self.buffer.len() < head.body_at + head.length {
+            return Ok(None);
+        }
+        let head = self.head.take().expect("checked above");
+        let body = self.buffer[head.body_at..head.body_at + head.length].to_vec();
+        self.buffer.drain(..head.body_at + head.length);
+        // A pipelined next request has already started arriving.
+        self.request_started = if self.buffer.is_empty() {
+            None
+        } else {
+            Some(Instant::now())
+        };
+        Ok(Some(Step::Request(Request {
+            method: head.method,
+            url: head.url,
+            headers: head.headers,
+            body,
+            keep_alive: head.keep_alive,
+        })))
+    }
+
+    fn parse_head(&self) -> std::io::Result<Option<Head>> {
         let Some(head_end) = find(&self.buffer, b"\r\n\r\n") else {
             if self.buffer.len() > MAX_HEAD {
                 return Err(std::io::Error::new(
@@ -490,8 +702,14 @@ impl Connection {
             }
             return Ok(None);
         };
-        let head = String::from_utf8_lossy(&self.buffer[..head_end]).into_owned();
-        let mut lines = head.split("\r\n");
+        if head_end > MAX_HEAD {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "a request head larger than this server accepts",
+            ));
+        }
+        let text = String::from_utf8_lossy(&self.buffer[..head_end]).into_owned();
+        let mut lines = text.split("\r\n");
         let request_line = lines.next().unwrap_or_default();
         let mut parts = request_line.split_whitespace();
         let method = parts.next().unwrap_or("GET").to_string();
@@ -504,30 +722,26 @@ impl Connection {
             if let Some((name, value)) = line.split_once(':') {
                 headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
                 if name.eq_ignore_ascii_case("content-length") {
-                    length = value.trim().parse().unwrap_or(0);
+                    // Unparseable is refused rather than read as 0, which would
+                    // take the body for the next request.
+                    length = value.trim().parse().map_err(|_| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "a Content-Length that is not a number",
+                        )
+                    })?;
                 } else if name.eq_ignore_ascii_case("connection") {
                     connection_header = Some(value.trim().to_ascii_lowercase());
                 }
             }
         }
-        if length > MAX_BODY {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "a request body larger than this server accepts",
-            ));
-        }
-        let body_at = head_end + 4;
-        if self.buffer.len() < body_at + length {
-            return Ok(None);
-        }
-        let body = self.buffer[body_at..body_at + length].to_vec();
-        self.buffer.drain(..body_at + length);
-        Ok(Some(Request {
+        Ok(Some(Head {
             method,
             url,
             headers,
-            body,
+            length,
             keep_alive: keeps_alive(&version, connection_header.as_deref()),
+            body_at: head_end + 4,
         }))
     }
 
