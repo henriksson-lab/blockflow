@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use blockflow::collection::{ChannelMapping, SeriesRef};
-use blockflow::label_pyramid::{downsample_label_plane, refresh_label_registry};
+use blockflow::label_pyramid::{downsample_label_plane_with_transforms, refresh_label_registry};
 use blockflow::ome_zarr::ensure_zarr_group;
 use blockflow::time_series::{LabelStack, TimeSeriesImage};
 use blockflow::track::{
@@ -440,7 +440,12 @@ pub fn finalize(
     let linked = Instant::now();
 
     // Pyramids, frame by frame, space only.
-    build_pyramid(&job.stack, &job.work.join("tmp").join("pyramid"), params)?;
+    build_pyramid(
+        &job.stack,
+        &job.image,
+        &job.work.join("tmp").join("pyramid"),
+        params,
+    )?;
     let tracks_root = job.work.join("tracks-stack");
     if tracks_root.exists() {
         fs::remove_dir_all(&tracks_root).map_err(Error::backend)?;
@@ -465,6 +470,7 @@ pub fn finalize(
         })?;
         build_pyramid(
             &track_stack,
+            &job.image,
             &job.work.join("tmp").join("track-pyramid"),
             params,
         )?;
@@ -668,9 +674,18 @@ pub fn finalize(
     })
 }
 
-/// Levels `1..` of `stack`, each frame's plane from the level above it.
-fn build_pyramid(stack: &LabelStack, scratch: &Path, params: &Params) -> Result<()> {
+/// Levels `1..` of `stack`, each frame's plane from the level above it,
+/// each voxel placed where `image`'s level transforms (which the stack
+/// carries over) put it.
+fn build_pyramid(
+    stack: &LabelStack,
+    image: &TimeSeriesImage,
+    scratch: &Path,
+    params: &Params,
+) -> Result<()> {
     for level in 1..stack.n_levels() {
+        let finer = (image.spacing(level - 1)?, image.origin(level - 1)?);
+        let coarser = (image.spacing(level)?, image.origin(level)?);
         let blocks: Vec<[usize; 3]> = params
             .blocks
             .iter()
@@ -682,12 +697,14 @@ fn build_pyramid(stack: &LabelStack, scratch: &Path, params: &Params) -> Result<
         parallel((0..stack.n_frames()).collect(), params.frame_jobs, |t| {
             stack.clear_level_plane(level, t)?;
             let work = scratch.join(format!("{level}-{t}"));
-            let outcome = downsample_label_plane(
+            let outcome = downsample_label_plane_with_transforms(
                 stack.plane(level - 1, t)?,
                 stack.plane(level, t)?,
                 &work,
                 &blocks,
                 params.block_workers,
+                finer,
+                coarser,
             );
             let _ = fs::remove_dir_all(&work);
             outcome
