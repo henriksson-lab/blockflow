@@ -8,7 +8,7 @@
 //! rules after their component facts have been merged, rather than defining a
 //! second idea of which labels touch a border or which component is small.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use ndarray::{Array3, ArrayView3, ArrayViewMut3};
 
@@ -105,12 +105,19 @@ pub fn filter_labels_touching_border_on_axes_into(
     Ok(())
 }
 
-/// Fill zero-valued holes enclosed by each label inside that label's 2-D box.
+/// Fill zero-valued holes enclosed by a single label, in a 2-D label image.
 ///
-/// This is a label-preserving rule for post-watershed cleanup. It is different
-/// from binary hole filling: every label is considered independently, and only
-/// background that cannot reach the label's own bounding-box edge without
-/// crossing that label is assigned to the label.
+/// This is a label-preserving rule for post-watershed cleanup, and different
+/// from binary hole filling. **A hole of label `L` is a 4-connected background
+/// (0) region that does not touch the image border and whose every non-zero
+/// 4-neighbour is `L`**: background enclosed by `L` itself. It is filled with
+/// `L`; nothing non-zero is ever overwritten.
+///
+/// Background that touches two labels is no label's hole and stays 0: the gap
+/// between a ring and a smaller ring nested inside it, or the background
+/// around an object sitting inside another object's hole. The rule depends on
+/// no label order, so a nested object's hole goes to the nested object and
+/// never to the one enclosing it.
 pub fn fill_label_holes_2d_by_label_into(
     labels: ArrayView3<'_, u32>,
     mut out: ArrayViewMut3<'_, u32>,
@@ -126,90 +133,129 @@ pub fn fill_label_holes_2d_by_label_into(
         ));
     }
     out.assign(&labels);
-    let mut boxes = BTreeMap::<u32, ([usize; 2], [usize; 2])>::new();
-    for ((_, y, x), &label) in labels.indexed_iter() {
-        if label == 0 {
-            continue;
-        }
-        boxes
-            .entry(label)
-            .and_modify(|(min, max)| {
-                min[0] = min[0].min(y);
-                min[1] = min[1].min(x);
-                max[0] = max[0].max(y + 1);
-                max[1] = max[1].max(x + 1);
-            })
-            .or_insert(([y, x], [y + 1, x + 1]));
-    }
-    for (label, (min, max)) in boxes {
-        fill_label_holes_in_box(label, min, max, labels, out.view_mut());
-    }
-    Ok(())
+    let volume = [labels.shape()[0], labels.shape()[1], labels.shape()[2]];
+    let facts = label_hole_facts(labels, [0, 0, 0], volume, [0, 0, 0])?;
+    let fill: Vec<u32> = facts
+        .moments
+        .iter()
+        .zip(&facts.neighbours)
+        .map(|(moments, &neighbours)| hole_fill_label(moments, neighbours, volume))
+        .collect();
+    paint_label_holes(facts.background.view(), &fill, out)
 }
 
-fn fill_label_holes_in_box(
-    label: u32,
-    min: [usize; 2],
-    max: [usize; 2],
-    labels: ArrayView3<'_, u32>,
-    mut out: ArrayViewMut3<'_, u32>,
-) {
-    let height = max[0] - min[0];
-    let width = max[1] - min[1];
-    if height < 3 || width < 3 {
-        return;
+/// What the non-zero 4-neighbours of a background region are: none, exactly
+/// one label (`label + 1`), or more than one ([`HOLE_NEIGHBOURS_MANY`]).
+const HOLE_NEIGHBOURS_NONE: u64 = 0;
+const HOLE_NEIGHBOURS_MANY: u64 = u64::MAX;
+
+fn merge_hole_neighbours(a: u64, b: u64) -> u64 {
+    match (a, b) {
+        (HOLE_NEIGHBOURS_NONE, other) | (other, HOLE_NEIGHBOURS_NONE) => other,
+        (a, b) if a == b => a,
+        _ => HOLE_NEIGHBOURS_MANY,
     }
-    let mut outside = vec![false; height * width];
-    let mut queue = std::collections::VecDeque::<(usize, usize)>::new();
-    for y in 0..height {
-        for x in [0, width - 1] {
-            enqueue_label_background(label, min, labels, &mut outside, &mut queue, width, y, x);
+}
+
+/// The label a background region is filled with, 0 for none: the single
+/// label it touches, if it touches one and does not reach the image border in
+/// the plane (axes 1 and 2).
+fn hole_fill_label(moments: &super::detect::Moments, neighbours: u64, volume: [usize; 3]) -> u32 {
+    let Some((low, high)) = moments.bounds() else {
+        return 0;
+    };
+    let touches_border = (1..3).any(|axis| low[axis] == 0 || high[axis] + 1 == volume[axis]);
+    if touches_border || neighbours == HOLE_NEIGHBOURS_NONE || neighbours == HOLE_NEIGHBOURS_MANY {
+        return 0;
+    }
+    (neighbours - 1) as u32
+}
+
+/// A block's background regions and, per region, its non-zero neighbours.
+struct LabelHoleFacts {
+    /// Background regions of the core, one-based, 0 on labelled voxels.
+    background: Array3<u32>,
+    count: u32,
+    /// Per region, in global coordinates.
+    moments: Vec<super::detect::Moments>,
+    /// Per region, a `HOLE_NEIGHBOURS_*` code or `label + 1`.
+    neighbours: Vec<u64>,
+}
+
+/// Label the background of the core of `read` (the core starts `core_offset`
+/// into it and is `core_extent` wide; `core_start` is its global origin) by
+/// 4-connectivity in the plane, and record each region's non-zero in-plane
+/// neighbours, reading them from `read` where they lie outside the core.
+fn label_hole_facts(
+    read: ArrayView3<'_, u32>,
+    core_offset: [usize; 3],
+    core_extent: [usize; 3],
+    core_start: [usize; 3],
+) -> Result<LabelHoleFacts> {
+    let core = read.slice(ndarray::s![
+        core_offset[0]..core_offset[0] + core_extent[0],
+        core_offset[1]..core_offset[1] + core_extent[1],
+        core_offset[2]..core_offset[2] + core_extent[2]
+    ]);
+    let mask = core.mapv(|label| label != 0);
+    let mut background = Array3::<u32>::zeros(mask.raw_dim());
+    let count =
+        label_background_into_with(mask.view(), Connectivity::Faces, background.view_mut())?;
+    let moments = moments_of_labels(background.view(), count, core_start)?;
+    let mut neighbours = vec![HOLE_NEIGHBOURS_NONE; count as usize];
+    let shape = read.shape();
+    for ((z, y, x), &region) in background.indexed_iter() {
+        if region == 0 {
+            continue;
         }
-    }
-    for x in 0..width {
-        for y in [0, height - 1] {
-            enqueue_label_background(label, min, labels, &mut outside, &mut queue, width, y, x);
-        }
-    }
-    while let Some((y, x)) = queue.pop_front() {
-        for (ny, nx) in [
-            y.checked_sub(1).map(|ny| (ny, x)),
-            (y + 1 < height).then_some((y + 1, x)),
-            x.checked_sub(1).map(|nx| (y, nx)),
-            (x + 1 < width).then_some((y, x + 1)),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            enqueue_label_background(label, min, labels, &mut outside, &mut queue, width, ny, nx);
-        }
-    }
-    for y in 0..height {
-        for x in 0..width {
-            let global = [0, min[0] + y, min[1] + x];
-            if labels[global] == 0 && !outside[y * width + x] {
-                out[global] = label;
+        let at = [z + core_offset[0], y + core_offset[1], x + core_offset[2]];
+        for (axis, step) in [(1usize, -1isize), (1, 1), (2, -1), (2, 1)] {
+            let Some(coordinate) = at[axis].checked_add_signed(step) else {
+                continue;
+            };
+            if coordinate >= shape[axis] {
+                continue;
+            }
+            let mut neighbour = at;
+            neighbour[axis] = coordinate;
+            let label = read[neighbour];
+            if label != 0 {
+                let slot = &mut neighbours[region as usize - 1];
+                *slot = merge_hole_neighbours(*slot, u64::from(label) + 1);
             }
         }
     }
+    Ok(LabelHoleFacts {
+        background,
+        count,
+        moments,
+        neighbours,
+    })
 }
 
-fn enqueue_label_background(
-    label: u32,
-    min: [usize; 2],
-    labels: ArrayView3<'_, u32>,
-    outside: &mut [bool],
-    queue: &mut std::collections::VecDeque<(usize, usize)>,
-    width: usize,
-    y: usize,
-    x: usize,
-) {
-    let index = y * width + x;
-    if outside[index] || labels[[0, min[0] + y, min[1] + x]] == label {
-        return;
+/// Write `fill[region - 1]` over every voxel of a background region that has
+/// one; leave everything else as it is in `out`.
+fn paint_label_holes(
+    background: ArrayView3<'_, u32>,
+    fill: &[u32],
+    mut out: ArrayViewMut3<'_, u32>,
+) -> Result<()> {
+    for (slot, &region) in out.iter_mut().zip(background.iter()) {
+        if region == 0 {
+            continue;
+        }
+        let label = *fill.get(region as usize - 1).ok_or_else(|| {
+            Error::invalid(format!(
+                "label-hole filling: background region {region} has no entry in a {}-region \
+                 fill map",
+                fill.len()
+            ))
+        })?;
+        if label != 0 {
+            *slot = label;
+        }
     }
-    outside[index] = true;
-    queue.push_back((y, x));
+    Ok(())
 }
 
 const COMPONENT_MASK_MAGIC: u32 = 0x4d43_4d52;
@@ -667,19 +713,128 @@ pub fn append_filter_labels_by_size_phases(
     ))
 }
 
-/// Planned label-image border cleanup after object splitting.
-pub struct FilterLabelsTouchingBorderOnAxesOp {
+const BORDER_LABELS_MAGIC: u64 = 0x4c42_4f52_4445_0001;
+const BORDER_LABELS_SET_MAGIC: u64 = 0x4c42_4f52_5345_0001;
+const LABEL_HOLE_FACTS_MAGIC: u64 = 0x4c48_4f4c_4546_0001;
+const LABEL_HOLE_FILL_MAGIC: u32 = 0x4c48_4649;
+const LABEL_HOLE_FILL_VERSION: u32 = 1;
+
+/// Every non-zero label whose voxels in this block's core lie on a selected
+/// volume face, as one sorted label set per block.
+///
+/// The first half of [`append_filter_labels_touching_border_on_axes_phase`];
+/// [`FilterLabelsTouchingBorderOnAxesOp`] reduces the sets once.
+pub struct LabelsTouchingBorderOp {
     name: &'static str,
-    labels: ImageId,
+    stream: String,
+    lifecycle: Lifecycle,
     axes: [bool; 3],
 }
 
-impl FilterLabelsTouchingBorderOnAxesOp {
-    pub fn new(name: &'static str, labels: impl Into<ImageId>, axes: [bool; 3]) -> Self {
+impl LabelsTouchingBorderOp {
+    pub fn new(
+        name: &'static str,
+        stream: impl Into<String>,
+        lifecycle: Lifecycle,
+        axes: [bool; 3],
+    ) -> Self {
         Self {
             name,
-            labels: labels.into(),
+            stream: stream.into(),
+            lifecycle,
             axes,
+        }
+    }
+}
+
+impl FragmentOp for LabelsTouchingBorderOp {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn reach(&self, _axis: usize, _volume_len: usize) -> usize {
+        0
+    }
+
+    fn reads_pixels(&self) -> bool {
+        true
+    }
+
+    fn outputs(&self) -> Vec<FragmentOutput> {
+        vec![
+            FragmentOutput::new(self.stream.clone(), self.lifecycle, Coverage::EveryBlock)
+                .sized(SidecarSize::per_read_voxel(16, 8)),
+        ]
+    }
+
+    fn seam_fold(&self) -> Option<SeamFold> {
+        Some(SeamFold::PerBlock)
+    }
+
+    fn apply(&self, at: &BlockView<'_>) -> Result<BlockOutput> {
+        let BlockBuf::Array(pixels) = at.pixels()? else {
+            return Ok(BlockOutput::fragment(
+                self.stream.clone(),
+                encode_label_set(BORDER_LABELS_MAGIC, &[]),
+            ));
+        };
+        let labels = pixels.view::<u32>()?;
+        let volume = at.volume();
+        let mut touching = BTreeSet::new();
+        for ((z, y, x), &label) in labels.indexed_iter() {
+            if label == 0 {
+                continue;
+            }
+            let global = [
+                at.read.start[0] + z,
+                at.read.start[1] + y,
+                at.read.start[2] + x,
+            ];
+            let in_core = (0..3).all(|axis| {
+                global[axis] >= at.core.start[axis]
+                    && global[axis] < at.core.start[axis] + at.core.shape[axis]
+            });
+            if !in_core {
+                continue;
+            }
+            if (0..3).any(|axis| {
+                self.axes[axis] && (global[axis] == 0 || global[axis] + 1 == volume[axis])
+            }) {
+                touching.insert(label);
+            }
+        }
+        let touching: Vec<u32> = touching.into_iter().collect();
+        Ok(BlockOutput::fragment(
+            self.stream.clone(),
+            encode_label_set(BORDER_LABELS_MAGIC, &touching),
+        ))
+    }
+}
+
+/// Planned label-image border cleanup after object splitting: a barrier that
+/// reduces [`LabelsTouchingBorderOp`]'s per-block sets once and zeroes those
+/// labels block by block.
+pub struct FilterLabelsTouchingBorderOnAxesOp {
+    name: &'static str,
+    stream: String,
+    phase: usize,
+    labels: ImageId,
+}
+
+impl FilterLabelsTouchingBorderOnAxesOp {
+    /// `stream` is the one `phase` (a [`LabelsTouchingBorderOp`]) wrote, and
+    /// `labels` the image it read; the faces are the ones that op was given.
+    pub fn new(
+        name: &'static str,
+        stream: impl Into<String>,
+        phase: impl Into<Phase>,
+        labels: impl Into<ImageId>,
+    ) -> Self {
+        Self {
+            name,
+            stream: stream.into(),
+            phase: phase.into().index(),
+            labels: labels.into(),
         }
     }
 }
@@ -705,12 +860,33 @@ impl FragmentOp for FilterLabelsTouchingBorderOnAxesOp {
         Dtype::U32
     }
 
+    fn barrier(&self) -> bool {
+        true
+    }
+
+    fn inputs(&self) -> Vec<FragmentInput> {
+        vec![FragmentInput::own(self.stream.clone(), self.phase).with_reach([0, 0, 0])]
+    }
+
     fn source_inputs(&self, _volume: [usize; 3]) -> Vec<SourceInput> {
-        vec![SourceInput::new(self.labels, Reach::all()).holding(Dtype::U32)]
+        vec![SourceInput::voxelwise(self.labels).holding(Dtype::U32)]
+    }
+
+    fn gathers(&self) -> bool {
+        false
     }
 
     fn seam_fold(&self) -> Option<SeamFold> {
         Some(SeamFold::Unordered)
+    }
+
+    fn reduce(&self, at: &PhaseView<'_>) -> Result<Vec<u8>> {
+        let mut border = BTreeSet::new();
+        for (_key, bytes) in at.fragments(&self.stream)? {
+            border.extend(decode_label_set(BORDER_LABELS_MAGIC, &bytes)?);
+        }
+        let border: Vec<u32> = border.into_iter().collect();
+        Ok(encode_label_set(BORDER_LABELS_SET_MAGIC, &border))
     }
 
     fn apply(&self, _at: &BlockView<'_>) -> Result<BlockOutput> {
@@ -726,25 +902,16 @@ impl FragmentOp for FilterLabelsTouchingBorderOnAxesOp {
             return Ok(BlockOutput::nothing());
         };
         let labels = pixels.view::<u32>()?;
-        if labels.shape() != at.volume() {
-            return Err(Error::invalid(format!(
-                "{} needs a whole-volume label source shaped {:?}, got {:?}",
-                self.name,
-                at.volume(),
-                labels.shape()
-            )));
-        }
-        let border = label_set_touching_border_on_axes(labels, self.axes);
-        let mut out = Voxels::zeros(Dtype::U32, at.read.shape3())?;
+        let border: HashSet<u32> = decode_label_set(BORDER_LABELS_SET_MAGIC, at.reduced)?
+            .into_iter()
+            .collect();
+        let mut out = Voxels::zeros(
+            Dtype::U32,
+            [labels.shape()[0], labels.shape()[1], labels.shape()[2]],
+        )?;
         {
             let mut out = out.view_mut::<u32>()?;
-            for ((z, y, x), slot) in out.indexed_iter_mut() {
-                let global = [
-                    at.read.start[0] + z,
-                    at.read.start[1] + y,
-                    at.read.start[2] + x,
-                ];
-                let label = labels[global];
+            for (slot, &label) in out.iter_mut().zip(labels.iter()) {
                 *slot = if label == 0 || border.contains(&label) {
                     0
                 } else {
@@ -756,28 +923,133 @@ impl FragmentOp for FilterLabelsTouchingBorderOnAxesOp {
     }
 }
 
+/// Zero every non-zero label of the phase input that touches a selected volume
+/// face: two phases, a per-block scan of the faces and a barrier that reduces
+/// the label set once and rewrites each block. No block reads more than its
+/// own core.
 pub fn append_filter_labels_touching_border_on_axes_phase(
     plan: &mut PlanBuilder,
     axes: [bool; 3],
 ) -> Result<Phase> {
     let labels = ImageId::from(plan.n_phases());
+    let stream = format!("filter-labels-touching-border.{}", plan.n_phases());
+    let scan = plan.fragments(LabelsTouchingBorderOp::new(
+        "filter-labels-touching-border scan",
+        stream.clone(),
+        Lifecycle::DeleteOnExit,
+        axes,
+    ))?;
     plan.fragments(FilterLabelsTouchingBorderOnAxesOp::new(
         "filter-labels-touching-border",
+        stream,
+        scan,
         labels,
-        axes,
     ))
 }
 
-/// Planned 2-D per-label hole filling over a label image.
+/// Per block, the background regions of a 2-D label image's core with their
+/// seam faces, bounds and non-zero in-plane neighbours: the facts
+/// [`FillLabelHoles2dByLabelOp`] merges into [`fill_label_holes_2d_by_label_into`]'s
+/// holes. Reads a one-voxel in-plane halo for the neighbours across a seam.
+pub struct LabelHoleFactsOp {
+    name: &'static str,
+    stream: String,
+    lifecycle: Lifecycle,
+}
+
+impl LabelHoleFactsOp {
+    pub fn new(name: &'static str, stream: impl Into<String>, lifecycle: Lifecycle) -> Self {
+        Self {
+            name,
+            stream: stream.into(),
+            lifecycle,
+        }
+    }
+}
+
+impl FragmentOp for LabelHoleFactsOp {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// One voxel in the plane, none across it: a 2-D image has one plane.
+    fn reach(&self, axis: usize, _volume_len: usize) -> usize {
+        usize::from(axis != 0)
+    }
+
+    fn reads_pixels(&self) -> bool {
+        true
+    }
+
+    fn outputs(&self) -> Vec<FragmentOutput> {
+        vec![
+            FragmentOutput::new(self.stream.clone(), self.lifecycle, Coverage::EveryBlock).sized(
+                SidecarSize::Terms {
+                    fixed: (3 + 12) * 4 + 16,
+                    per_core_voxel: 0.0,
+                    // The component report's twenty words a region plus two for
+                    // its neighbour code; `regions <= read voxels`.
+                    per_read_voxel: 22.0 * 4.0,
+                    per_face_voxel: 4.0,
+                    tight: true,
+                },
+            ),
+        ]
+    }
+
+    fn seam_fold(&self) -> Option<SeamFold> {
+        Some(SeamFold::PerBlock)
+    }
+
+    fn apply(&self, at: &BlockView<'_>) -> Result<BlockOutput> {
+        if at.volume()[0] != 1 {
+            return Err(Error::invalid(format!(
+                "{} fills holes in 2-D label images (one plane); the volume is {:?}",
+                self.name,
+                at.volume()
+            )));
+        }
+        let BlockBuf::Array(pixels) = at.pixels()? else {
+            return Ok(BlockOutput::fragment(
+                self.stream.clone(),
+                encode_hole_facts(&RegionMoments::empty(), &[]),
+            ));
+        };
+        let labels = pixels.view::<u32>()?;
+        let (offset, extent) = super::components::core_within_read(at)?;
+        let facts = label_hole_facts(labels, offset, extent, core_start(at.core))?;
+        let report = RegionMoments::of(facts.background.view(), facts.count, facts.moments)?;
+        Ok(BlockOutput::fragment(
+            self.stream.clone(),
+            encode_hole_facts(&report, &facts.neighbours),
+        ))
+    }
+}
+
+/// Planned 2-D per-label hole filling over a label image: a barrier that
+/// merges [`LabelHoleFactsOp`]'s per-block background regions across seams
+/// once, decides each region's fill label by
+/// [`fill_label_holes_2d_by_label_into`]'s rule, and paints block by block.
 pub struct FillLabelHoles2dByLabelOp {
     name: &'static str,
+    stream: String,
+    phase: usize,
     labels: ImageId,
 }
 
 impl FillLabelHoles2dByLabelOp {
-    pub fn new(name: &'static str, labels: impl Into<ImageId>) -> Self {
+    /// `stream` is the one `phase` (a [`LabelHoleFactsOp`]) wrote, and
+    /// `labels` the image it read.
+    pub fn new(
+        name: &'static str,
+        stream: impl Into<String>,
+        phase: impl Into<Phase>,
+        labels: impl Into<ImageId>,
+    ) -> Self {
         Self {
             name,
+            stream: stream.into(),
+            phase: phase.into().index(),
             labels: labels.into(),
         }
     }
@@ -804,12 +1076,67 @@ impl FragmentOp for FillLabelHoles2dByLabelOp {
         Dtype::U32
     }
 
+    fn barrier(&self) -> bool {
+        true
+    }
+
+    fn inputs(&self) -> Vec<FragmentInput> {
+        vec![FragmentInput::own(self.stream.clone(), self.phase).with_reach([0, 0, 0])]
+    }
+
     fn source_inputs(&self, _volume: [usize; 3]) -> Vec<SourceInput> {
-        vec![SourceInput::new(self.labels, Reach::all()).holding(Dtype::U32)]
+        vec![SourceInput::voxelwise(self.labels).holding(Dtype::U32)]
+    }
+
+    fn gathers(&self) -> bool {
+        false
     }
 
     fn seam_fold(&self) -> Option<SeamFold> {
         Some(SeamFold::Unordered)
+    }
+
+    fn reduce(&self, at: &PhaseView<'_>) -> Result<Vec<u8>> {
+        let mut reports = BTreeMap::new();
+        for (key, bytes) in at.fragments(&self.stream)? {
+            reports.insert(key.block, decode_hole_facts(&bytes)?);
+        }
+        let counts = at.grid.blocks_per_axis();
+        let index = LabelIndex::build(&reports, counts, |(report, _)| report.labels)?;
+        let moments = index.gather(
+            &reports,
+            |(report, _)| &report.moments,
+            super::detect::Moments::EMPTY,
+        );
+        let neighbours = index.gather(
+            &reports,
+            |(_, neighbours)| neighbours.as_slice(),
+            HOLE_NEIGHBOURS_NONE,
+        );
+        let mut sets = Union::new(index.total());
+        walk_seams_with(
+            &reports,
+            counts,
+            &index,
+            Connectivity::Faces,
+            |(report, _)| &report.faces,
+            |a, b| sets.union(a, b),
+        )?;
+        let mut root_moments = vec![super::detect::Moments::EMPTY; index.total()];
+        let mut root_neighbours = vec![HOLE_NEIGHBOURS_NONE; index.total()];
+        for node in 0..index.total() {
+            let root = sets.find(node);
+            root_moments[root].merge(&moments[node])?;
+            root_neighbours[root] = merge_hole_neighbours(root_neighbours[root], neighbours[node]);
+        }
+        let volume = at.grid.volume();
+        let root_fill: Vec<u32> = root_moments
+            .iter()
+            .zip(&root_neighbours)
+            .map(|(moments, &neighbours)| hole_fill_label(moments, neighbours, volume))
+            .collect();
+        let fill = index.per_block_of(&mut sets, &root_fill);
+        Ok(encode_hole_fill(&fill, counts))
     }
 
     fn apply(&self, _at: &BlockView<'_>) -> Result<BlockOutput> {
@@ -825,38 +1152,183 @@ impl FragmentOp for FillLabelHoles2dByLabelOp {
             return Ok(BlockOutput::nothing());
         };
         let labels = pixels.view::<u32>()?;
-        if labels.shape() != at.volume() {
-            return Err(Error::invalid(format!(
-                "{} needs a whole-volume label source shaped {:?}, got {:?}",
-                self.name,
-                at.volume(),
-                labels.shape()
-            )));
-        }
-        let mut filled = Array3::<u32>::zeros(labels.raw_dim());
-        fill_label_holes_2d_by_label_into(labels, filled.view_mut())?;
-        let mut out = Voxels::zeros(Dtype::U32, at.read.shape3())?;
+        let shape = [labels.shape()[0], labels.shape()[1], labels.shape()[2]];
+        // The same core and the same labelling as `LabelHoleFactsOp`, so the
+        // region numbers are the ones the reduction answered for.
+        let facts = label_hole_facts(labels, [0, 0, 0], shape, core_start(at.core))?;
+        let fill = decode_hole_fill_for(at.reduced, at.grid.blocks_per_axis(), at.index)?;
+        let mut out = Voxels::zeros(Dtype::U32, shape)?;
         {
             let mut out = out.view_mut::<u32>()?;
-            for ((z, y, x), slot) in out.indexed_iter_mut() {
-                let global = [
-                    at.read.start[0] + z,
-                    at.read.start[1] + y,
-                    at.read.start[2] + x,
-                ];
-                *slot = filled[global];
-            }
+            out.assign(&labels);
+            paint_label_holes(facts.background.view(), &fill, out)?;
         }
         Ok(BlockOutput::nothing().with_pixels(BlockBuf::Array(out)))
     }
 }
 
+/// Fill each 2-D label's enclosed holes ([`fill_label_holes_2d_by_label_into`])
+/// in the phase input: a per-block scan of background regions, then a barrier
+/// that merges them across seams once and paints each block. No block reads
+/// more than its core and a one-voxel in-plane halo.
 pub fn append_fill_label_holes_2d_by_label_phase(plan: &mut PlanBuilder) -> Result<Phase> {
     let labels = ImageId::from(plan.n_phases());
+    let stream = format!("fill-label-holes-2d-by-label.{}", plan.n_phases());
+    let facts = plan.fragments(LabelHoleFactsOp::new(
+        "fill-label-holes-2d-by-label scan",
+        stream.clone(),
+        Lifecycle::DeleteOnExit,
+    ))?;
     plan.fragments(FillLabelHoles2dByLabelOp::new(
         "fill-label-holes-2d-by-label",
+        stream,
+        facts,
         labels,
     ))
+}
+
+fn core_start(core: &crate::region::Region) -> [usize; 3] {
+    [core.start[0], core.start[1], core.start[2]]
+}
+
+fn encode_label_set(magic: u64, labels: &[u32]) -> Vec<u8> {
+    let mut words = Vec::with_capacity(2 + labels.len());
+    words.push(magic);
+    words.push(labels.len() as u64);
+    words.extend(labels.iter().map(|&label| u64::from(label)));
+    encode_words(&words)
+}
+
+fn decode_label_set(magic: u64, bytes: &[u8]) -> Result<Vec<u32>> {
+    let words = decode_words(bytes, "label set")?;
+    if words.len() < 2 || words[0] != magic {
+        return Err(Error::invalid(
+            "label set: missing header or wrong magic".to_string(),
+        ));
+    }
+    if words[1] != (words.len() - 2) as u64 {
+        return Err(Error::invalid(format!(
+            "label set: declares {} labels but holds {}",
+            words[1],
+            words.len() - 2
+        )));
+    }
+    words[2..]
+        .iter()
+        .map(|&word| {
+            u32::try_from(word)
+                .ok()
+                .filter(|&label| label != 0)
+                .ok_or_else(|| Error::invalid(format!("label set: {word} is not a uint32 label")))
+        })
+        .collect()
+}
+
+fn encode_hole_facts(report: &RegionMoments, neighbours: &[u64]) -> Vec<u8> {
+    let region = report.encode();
+    let mut bytes = Vec::with_capacity(16 + region.len() + 8 * neighbours.len());
+    bytes.extend_from_slice(&LABEL_HOLE_FACTS_MAGIC.to_le_bytes());
+    bytes.extend_from_slice(&(region.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&region);
+    for &code in neighbours {
+        bytes.extend_from_slice(&code.to_le_bytes());
+    }
+    bytes
+}
+
+fn decode_hole_facts(bytes: &[u8]) -> Result<(RegionMoments, Vec<u64>)> {
+    let word = |at: usize| -> Option<u64> {
+        let slice = bytes.get(at..at + 8)?;
+        Some(u64::from_le_bytes(slice.try_into().expect("eight bytes")))
+    };
+    if word(0) != Some(LABEL_HOLE_FACTS_MAGIC) {
+        return Err(Error::invalid(
+            "label-hole facts: missing header or wrong magic",
+        ));
+    }
+    let region_len = word(8)
+        .and_then(|len| usize::try_from(len).ok())
+        .ok_or_else(|| Error::invalid("label-hole facts: truncated header"))?;
+    let region_end = 16usize
+        .checked_add(region_len)
+        .filter(|&end| end <= bytes.len())
+        .ok_or_else(|| Error::invalid("label-hole facts: region report runs past the end"))?;
+    let report = RegionMoments::decode(&bytes[16..region_end])?;
+    let rest = &bytes[region_end..];
+    if rest.len() != 8 * report.labels as usize {
+        return Err(Error::invalid(format!(
+            "label-hole facts: {} regions but {} bytes of neighbour codes",
+            report.labels,
+            rest.len()
+        )));
+    }
+    let neighbours = rest
+        .chunks_exact(8)
+        .map(|chunk| u64::from_le_bytes(chunk.try_into().expect("eight bytes")))
+        .collect();
+    Ok((report, neighbours))
+}
+
+/// `[magic, version, lattice x 3, region count per block..., fill labels...]`,
+/// little-endian `u32`, blocks in row-major order.
+fn encode_hole_fill(fill: &BTreeMap<[usize; 3], Vec<u32>>, counts: [usize; 3]) -> Vec<u8> {
+    let mut words = vec![
+        LABEL_HOLE_FILL_MAGIC,
+        LABEL_HOLE_FILL_VERSION,
+        counts[0] as u32,
+        counts[1] as u32,
+        counts[2] as u32,
+    ];
+    words.extend(fill.values().map(|row| row.len() as u32));
+    for row in fill.values() {
+        words.extend_from_slice(row);
+    }
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+}
+
+fn decode_hole_fill_for(bytes: &[u8], counts: [usize; 3], block: [usize; 3]) -> Result<Vec<u32>> {
+    if !bytes.len().is_multiple_of(4) {
+        return Err(Error::invalid("label-hole fill map: not whole words"));
+    }
+    let words: Vec<u32> = bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes(chunk.try_into().expect("four bytes")))
+        .collect();
+    const HEAD: usize = 5;
+    if words.len() < HEAD
+        || words[0] != LABEL_HOLE_FILL_MAGIC
+        || words[1] != LABEL_HOLE_FILL_VERSION
+    {
+        return Err(Error::invalid(
+            "label-hole fill map: missing header, wrong magic or version",
+        ));
+    }
+    let recorded = [words[2] as usize, words[3] as usize, words[4] as usize];
+    if recorded != counts {
+        return Err(Error::invalid(format!(
+            "label-hole fill map was reduced over a {recorded:?} lattice and is read by a block \
+             of a {counts:?} one"
+        )));
+    }
+    let blocks = counts[0] * counts[1] * counts[2];
+    if (0..3).any(|axis| block[axis] >= counts[axis]) || words.len() < HEAD + blocks {
+        return Err(Error::invalid(format!(
+            "label-hole fill map has no row for block {block:?}"
+        )));
+    }
+    let position = (block[0] * counts[1] + block[1]) * counts[2] + block[2];
+    let lengths = &words[HEAD..HEAD + blocks];
+    let start = HEAD
+        + blocks
+        + lengths[..position]
+            .iter()
+            .map(|&n| n as usize)
+            .sum::<usize>();
+    let end = start + lengths[position] as usize;
+    words
+        .get(start..end)
+        .map(<[u32]>::to_vec)
+        .ok_or_else(|| Error::invalid("label-hole fill map: truncated"))
 }
 
 fn encode_words(words: &[u64]) -> Vec<u8> {
@@ -2304,6 +2776,156 @@ mod tests {
 
         for (inner, outer) in [(-1.0, 2.0), (2.0, 2.0), (0.0, f64::NAN)] {
             assert!(RingLabelsOp::new("ring labels", inner, outer).is_err());
+        }
+    }
+
+    /// A ring of `outer` (Chebyshev radius 4) around a ring of `inner`
+    /// (radius 2) with a one-pixel hole at the centre, plus a second object
+    /// touching the image border.
+    fn nested_rings(outer: u32, inner: u32) -> Array3<u32> {
+        let n = 11;
+        let mut labels = Array3::<u32>::zeros((1, n, n + 2));
+        for y in 0..n {
+            for x in 0..n {
+                let d = (y as i32 - 5).abs().max((x as i32 - 5).abs());
+                if d == 4 {
+                    labels[[0, y, x]] = outer;
+                }
+                if d == 2 {
+                    labels[[0, y, x]] = inner;
+                }
+            }
+        }
+        // A "C" open to the right image border: its inside is not a hole.
+        for y in 3..8 {
+            labels[[0, y, n]] = 9;
+        }
+        labels[[0, 3, n + 1]] = 9;
+        labels[[0, 7, n + 1]] = 9;
+        labels
+    }
+
+    fn fill_holes(labels: &Array3<u32>) -> Array3<u32> {
+        let mut out = Array3::<u32>::zeros(labels.raw_dim());
+        fill_label_holes_2d_by_label_into(labels.view(), out.view_mut()).unwrap();
+        out
+    }
+
+    /// A5: the hole of a nested label goes to the nested label, whatever the
+    /// label ids, and background between two labels is nobody's hole.
+    #[test]
+    fn a_nested_labels_hole_is_its_own_whatever_the_ids() {
+        for (outer, inner) in [(2u32, 1u32), (1, 2)] {
+            let labels = nested_rings(outer, inner);
+            let out = fill_holes(&labels);
+            assert_eq!(out[[0, 5, 5]], inner, "outer {outer} inner {inner}");
+            // Between the rings: touches both, stays background.
+            assert_eq!(out[[0, 5, 2]], 0);
+            assert_eq!(out[[0, 2, 2]], 0);
+            // Outside everything.
+            assert_eq!(out[[0, 0, 0]], 0);
+            // Inside the open "C": reaches the border.
+            assert_eq!(out[[0, 5, 12]], 0);
+            // Nothing non-zero changes.
+            for (index, &label) in labels.indexed_iter() {
+                if label != 0 {
+                    assert_eq!(out[index], label);
+                }
+            }
+        }
+        // A plain ring's hole is filled.
+        let mut ring = Array3::<u32>::zeros((1, 5, 5));
+        for y in 1..4 {
+            for x in 1..4 {
+                ring[[0, y, x]] = 3;
+            }
+        }
+        ring[[0, 2, 2]] = 0;
+        assert_eq!(fill_holes(&ring)[[0, 2, 2]], 3);
+    }
+
+    fn run_planned(
+        labels: &Array3<u32>,
+        block: [usize; 3],
+        append: impl FnOnce(&mut PlanBuilder) -> Result<Phase>,
+    ) -> Array3<u32> {
+        use crate::env::ArrayEnvironment;
+        use crate::geometry::BlockGrid;
+        use crate::strategy::{execute_phases, Hints};
+        let volume = [labels.shape()[0], labels.shape()[1], labels.shape()[2]];
+        let mut plan = PlanBuilder::new(volume, Dtype::U32, BlockGrid::new(volume, block).unwrap());
+        append(&mut plan).unwrap();
+        let assembly = plan.finish().unwrap();
+        let env = ArrayEnvironment::for_decomposition(
+            labels.clone().into(),
+            &assembly.decomposition,
+            [1, 4, 4],
+        )
+        .unwrap();
+        execute_phases(
+            "cleanup",
+            &assembly.workflow,
+            &assembly.decomposition,
+            &Hints::default(),
+            &env,
+            &[],
+            &assembly.work(),
+        )
+        .unwrap();
+        env.output().view::<u32>().unwrap().to_owned()
+    }
+
+    /// B8: the planned border filter and hole fill read only each block's
+    /// core (plus a one-voxel halo for the hole scan) and agree with the
+    /// whole-image functions on every lattice, holes cut by seams included.
+    #[test]
+    fn planned_border_filter_and_hole_fill_are_blockwise_and_match() {
+        let mut labels = nested_rings(2, 1);
+        // A label on the top border, to be filtered.
+        labels[[0, 0, 4]] = 5;
+        labels[[0, 0, 5]] = 5;
+        let shape = labels.raw_dim();
+        let mut want_filtered = Array3::<u32>::zeros(shape);
+        filter_labels_touching_border_on_axes_into(
+            labels.view(),
+            [false, true, true],
+            want_filtered.view_mut(),
+        )
+        .unwrap();
+        assert_eq!(want_filtered[[0, 0, 4]], 0);
+        assert_eq!(want_filtered[[0, 5, 11]], 0);
+        assert_eq!(want_filtered[[0, 1, 5]], 2);
+        let want_filled = fill_holes(&labels);
+        for block in [[1usize, 11, 13], [1, 4, 5], [1, 3, 2], [1, 5, 6]] {
+            let filtered = run_planned(&labels, block, |plan| {
+                append_filter_labels_touching_border_on_axes_phase(plan, [false, true, true])
+            });
+            assert_eq!(filtered, want_filtered, "border filter, block {block:?}");
+            let filled = run_planned(&labels, block, append_fill_label_holes_2d_by_label_phase);
+            assert_eq!(filled, want_filled, "hole fill, block {block:?}");
+        }
+        // Neither op asks for the whole volume any more.
+        let volume = [1, 11, 13];
+        let scan = LabelHoleFactsOp::new("scan", "s", Lifecycle::DeleteOnExit);
+        assert_eq!(
+            (0..3)
+                .map(|axis| scan.reach(axis, volume[axis]))
+                .collect::<Vec<_>>(),
+            vec![0, 1, 1]
+        );
+        let mut plan = PlanBuilder::new(
+            volume,
+            Dtype::U32,
+            crate::geometry::BlockGrid::new(volume, [1, 4, 5]).unwrap(),
+        );
+        let scan = plan
+            .fragments(LabelHoleFactsOp::new("scan", "s", Lifecycle::DeleteOnExit))
+            .unwrap();
+        let fill = FillLabelHoles2dByLabelOp::new("fill", "s", scan, 0);
+        let filter = FilterLabelsTouchingBorderOnAxesOp::new("filter", "s", scan, 0);
+        for sources in [fill.source_inputs(volume), filter.source_inputs(volume)] {
+            assert_eq!(sources.len(), 1);
+            assert!(sources[0].reach.is_none());
         }
     }
 

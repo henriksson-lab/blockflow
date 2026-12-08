@@ -430,8 +430,8 @@ pub use cleanup::{
     object_distance_prune_set, prune_by_object_distance_into, remove_small_holes_into,
     remove_small_objects_into, ring_labels_into, ApplyComponentMaskOp, ApplyLabelSizeFilterOp,
     ApplyObjectDistancePruneOp, ApplyRemoveSmallHolesOp, ExpandLabelsOp, FillLabelHoles2dByLabelOp,
-    FilterLabelsTouchingBorderOnAxesOp, LabelBackgroundRegionsOp, LabelSizeCountsOp,
-    ObjectDistanceSamplesOp, RingLabelsOp,
+    FilterLabelsTouchingBorderOnAxesOp, LabelBackgroundRegionsOp, LabelHoleFactsOp,
+    LabelSizeCountsOp, LabelsTouchingBorderOp, ObjectDistanceSamplesOp, RingLabelsOp,
 };
 /// The only thing in `components` a *caller* chooses rather than a builder of
 /// ops uses. The rest of that module stays behind its own path, because it is
