@@ -29,6 +29,26 @@
 // length along `s`. The same σ therefore damps stripes longer than about
 // `1 / σ` pixels at every level.
 //
+// Margins
+// -------
+// The transform and the band FFTs are periodic over the padded plane. Mirror
+// padding makes the plane continuous across its own edges, but where the
+// padding wraps around it joins the reflection of one edge to the
+// reflection of the other, and those differ by however much the image does
+// (a gradient across the plane, for one). The jump spreads over the support
+// of the coarsest band, and so into the plane unless the margin keeps it
+// away. Measured on a smooth 200 x 150 scene with a gradient of 0.5 per
+// pixel and column stripes (input RMS error 3.39), RMS error out at margins
+// 0 / 8 / 16 / 32 / 128: db4, 4 levels 2.49 / 0.72 / 0.72 / 0.68 / 0.68;
+// db2, 4 levels 3.54 / 1.49 / 0.89 / 0.74 / 0.74; db4, 2 levels 1.92 / 1.70 /
+// 1.70 / 1.70 / 1.70. The error settles once the margin is about two
+// coarsest-band samples, `2^(levels + 1)`, whatever the order, so
+// [`WaveletFourierParams`] raises a smaller margin to that. (Extending the
+// plane symmetrically to twice its size removes the jump at any margin, but
+// doubles the work per axis.) The levels are limited to `log2` of the
+// plane's shorter side plus its margins, so the padding stays a bounded
+// multiple of the plane.
+//
 // Limits: the stripes must be parallel to a plane axis, and stripes wider than
 // `2^levels` pixels stay in the untouched approximation. Even a one-pixel
 // stripe leaves `2^-levels` of its energy there, so `L` levels remove at most
@@ -67,7 +87,8 @@ impl WaveletFourierParams {
     ///   pixels wide are treated.
     /// * `sigma`: damping width in cycles per pixel, `> 0`. Smaller removes
     ///   only longer stripes.
-    /// * `margin`: mirror margin per plane axis, pixels.
+    /// * `margin`: mirror margin per plane axis, pixels. Raised to at least
+    ///   [`Self::min_margin`] where it is less (see the module header).
     pub fn new(
         along: usize,
         order: usize,
@@ -107,6 +128,18 @@ impl WaveletFourierParams {
     pub fn levels(&self) -> usize {
         self.levels
     }
+
+    /// The least margin used: `2^(levels + 1)` pixels, two samples of the
+    /// coarsest band.
+    pub fn min_margin(&self) -> usize {
+        2usize << self.levels
+    }
+
+    /// The margin used per plane axis: the one given, raised to
+    /// [`Self::min_margin`].
+    pub fn margin(&self) -> [usize; 2] {
+        self.margin.map(|m| m.max(self.min_margin()))
+    }
 }
 
 /// The padded length along one axis: at least `least`, a multiple of
@@ -139,9 +172,29 @@ impl WaveletFourier {
             )));
         }
         let p = *params;
+        // The coarsest band must hold at least one sample of the plane and
+        // its given margins; beyond that, levels only grow the padding (by
+        // the minimum margin) without treating wider stripes.
+        let side = (0..2)
+            .map(|a| shape[a] + 2 * p.margin[a])
+            .min()
+            .unwrap_or(0);
+        let most = side.ilog2() as usize;
+        if p.levels > most {
+            return Err(Error::InvalidArgument(format!(
+                "{} wavelet levels need a plane side (plus twice its margin) of at least {}; \
+                 this {} x {} plane with margins {:?} allows at most {most}",
+                p.levels,
+                1usize << p.levels,
+                shape[0],
+                shape[1],
+                p.margin
+            )));
+        }
+        let margin = p.margin();
         let padded_shape = [
-            padded_length(shape[0] + 2 * p.margin[0], p.levels),
-            padded_length(shape[1] + 2 * p.margin[1], p.levels),
+            padded_length(shape[0] + 2 * margin[0], p.levels),
+            padded_length(shape[1] + 2 * margin[1], p.levels),
         ];
         let mut planner = FftPlanner::new();
         let plans = (0..p.levels)
@@ -217,11 +270,11 @@ impl PlaneDestriper for WaveletFourier {
             out.shape(),
             "wavelet-Fourier destripe (output)",
         )?;
-        mirror_pad(input, self.params.margin, &mut self.padded);
+        let [m0, m1] = self.params.margin();
+        mirror_pad(input, [m0, m1], &mut self.padded);
         forward_2d(&mut self.padded, self.params.levels, &self.wavelet)?;
         self.damp_bands();
         inverse_2d(&mut self.padded, self.params.levels, &self.wavelet)?;
-        let [m0, m1] = self.params.margin;
         out.assign(
             &self
                 .padded

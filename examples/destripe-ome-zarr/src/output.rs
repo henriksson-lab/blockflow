@@ -9,6 +9,9 @@
 //! non-finite values stored as 0. Each coarser level is averaged from the
 //! stored, already rounded, level above. The group's `zarr.json` is written
 //! last, so a half-written image is not a valid OME image.
+//!
+//! Writing and averaging go in z-slabs sized to the memory given to
+//! [`Pyramid::create`], down to one plane per slab.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +19,7 @@ use std::sync::Arc;
 use blockflow::zarr_env::Compression;
 use blockflow::zarr_layout::StorageLayout;
 use blockflow::{AttachedImage, Dtype, Error, Result};
-use ndarray::{s, Array3};
+use ndarray::{s, Array3, ArrayView3};
 use serde_json::{json, Value};
 use zarrs::array::{Array as ZarrArray, ArraySubset};
 use zarrs::filesystem::FilesystemStore;
@@ -62,19 +65,47 @@ pub struct Pyramid {
     shapes: Vec<[usize; 5]>,
     /// Per-step `z, y, x` decimation.
     factors: Vec<[usize; 3]>,
+    /// Bytes the slabs of [`Pyramid::write_volume`] may hold at once.
+    memory: u64,
 }
 
-/// `[z, 2, 2]` steps while either in-plane side is at least 128, halving z
-/// too while it is at least 64.
+/// Steps while either in-plane side is at least 128: each halves y and x
+/// (an in-plane side already down to 1 stays 1, so no level has an empty
+/// axis) and z while z is at least 64.
 pub fn factors_for(shape: [usize; 3]) -> Vec<[usize; 3]> {
     let mut factors = Vec::new();
     let mut extent = shape;
     while extent[1] >= 128 || extent[2] >= 128 {
-        let z = if extent[0] >= 64 { 2 } else { 1 };
-        factors.push([z, 2, 2]);
-        extent = [extent[0] / z, extent[1] / 2, extent[2] / 2];
+        let f = [
+            if extent[0] >= 64 { 2 } else { 1 },
+            if extent[1] >= 2 { 2 } else { 1 },
+            if extent[2] >= 2 { 2 } else { 1 },
+        ];
+        factors.push(f);
+        extent = [0, 1, 2].map(|a| extent[a] / f[a]);
     }
     factors
+}
+
+/// Bytes held per output plane of level `k + 1` while it is averaged: its
+/// `fz` source planes of level `k` as stored and as f64, and itself as f64
+/// and as stored (at most 4 bytes). Level 0's planes (`fz = 1`, `plane` the
+/// level's own) are read as f64 and converted once, which this also covers.
+fn bytes_per_plane(plane: usize, fz: usize, coarse_plane: usize) -> u64 {
+    (fz * plane * (8 + 4) + coarse_plane * (8 + 4)) as u64
+}
+
+/// Planes per slab: as many as `memory` holds at `per_plane` bytes each, at
+/// least one and at most `depth`, rounded down to whole chunks of `chunk`
+/// planes when there is room for one.
+fn slab_planes(memory: u64, per_plane: u64, chunk: usize, depth: usize) -> usize {
+    let fit = (memory / per_plane.max(1)).min(depth as u64) as usize;
+    let fit = fit.max(1);
+    if fit >= chunk {
+        fit / chunk * chunk
+    } else {
+        fit
+    }
 }
 
 fn chunk_of(shape: [usize; 5]) -> Vec<usize> {
@@ -88,8 +119,14 @@ fn chunk_of(shape: [usize; 5]) -> Vec<usize> {
 }
 
 impl Pyramid {
-    /// Create every level's array under the new directory `root`.
-    pub fn create(root: &Path, shape: [usize; 5], out: OutType) -> Result<Self> {
+    /// Create every level's array under the new directory `root`. `memory`
+    /// bounds the bytes [`Self::write_volume`] holds at once.
+    pub fn create(root: &Path, shape: [usize; 5], out: OutType, memory: u64) -> Result<Self> {
+        if shape.contains(&0) {
+            return Err(Error::invalid(format!(
+                "cannot write an empty image of shape {shape:?}"
+            )));
+        }
         std::fs::create_dir(root).map_err(|e| {
             Error::invalid(format!(
                 "cannot create {} (it must be new): {e}",
@@ -124,6 +161,7 @@ impl Pyramid {
             out,
             shapes,
             factors,
+            memory,
         })
     }
 
@@ -134,7 +172,7 @@ impl Pyramid {
         ZarrArray::open(store, "/").map_err(Error::backend)
     }
 
-    fn store(&self, level: usize, at: [usize; 5], values: &Array3<f64>) -> Result<()> {
+    fn store(&self, level: usize, at: [usize; 5], values: ArrayView3<'_, f64>) -> Result<()> {
         let array = self.array(level)?;
         let (nz, ny, nx) = values.dim();
         let subset = ArraySubset::new_with_start_shape(
@@ -203,17 +241,28 @@ impl Pyramid {
     pub fn write_volume(&self, t: usize, c: usize, source: &Path) -> Result<()> {
         let s0 = self.shapes[0];
         let image = AttachedImage::at(source);
-        let rows = chunk_of(s0)[2];
+        let plane = s0[3] * s0[4];
+        let rows = slab_planes(
+            self.memory,
+            bytes_per_plane(plane, 1, 0),
+            chunk_of(s0)[2],
+            s0[2],
+        );
         let mut z = 0;
         while z < s0[2] {
             let n = rows.min(s0[2] - z);
             let slab = image.clone().window([z, 0, 0], [n, s0[3], s0[4]]).read()?;
-            self.store(0, [t, c, z, 0, 0], &slab.view::<f64>()?.to_owned())?;
+            self.store(0, [t, c, z, 0, 0], slab.view::<f64>()?)?;
             z += n;
         }
         for (k, f) in self.factors.iter().enumerate() {
-            let below = self.shapes[k + 1];
-            let rows = chunk_of(below)[2];
+            let (above, below) = (self.shapes[k], self.shapes[k + 1]);
+            let rows = slab_planes(
+                self.memory,
+                bytes_per_plane(above[3] * above[4], f[0], below[3] * below[4]),
+                chunk_of(below)[2],
+                below[2],
+            );
             let mut z = 0;
             while z < below[2] {
                 let n = rows.min(below[2] - z);
@@ -227,7 +276,8 @@ impl Pyramid {
                     .mean()
                     .unwrap_or(0.0)
                 });
-                self.store(k + 1, [t, c, z, 0, 0], &coarse)?;
+                drop(fine);
+                self.store(k + 1, [t, c, z, 0, 0], coarse.view())?;
                 z += n;
             }
         }
@@ -295,5 +345,36 @@ impl Pyramid {
             serde_json::to_vec_pretty(&group).map_err(Error::backend)?,
         )
         .map_err(Error::backend)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_level_has_an_empty_axis() {
+        for shape in [[12, 1000, 1], [1, 1, 600], [100, 3, 900], [1, 128, 128]] {
+            let mut extent = shape;
+            for f in factors_for(shape) {
+                extent = [0, 1, 2].map(|a| extent[a] / f[a]);
+                assert!(extent.iter().all(|&n| n >= 1), "{shape:?} -> {extent:?}");
+            }
+            assert!(
+                extent[1] < 128 && extent[2] < 128,
+                "{shape:?} -> {extent:?}"
+            );
+        }
+        assert_eq!(factors_for([100, 300, 1]), [[2, 2, 1], [1, 2, 1]]);
+    }
+
+    #[test]
+    fn slabs_fit_the_memory() {
+        // whole chunks when they fit, fewer planes when they do not, never 0
+        assert_eq!(slab_planes(1000, 10, 64, 500), 64);
+        assert_eq!(slab_planes(1000, 10, 16, 500), 96);
+        assert_eq!(slab_planes(1000, 10, 64, 40), 40);
+        assert_eq!(slab_planes(250, 10, 64, 500), 25);
+        assert_eq!(slab_planes(5, 10, 64, 500), 1);
     }
 }

@@ -43,7 +43,13 @@
 // The kernel
 // ----------
 // `ψ` is defined by its Fourier transform, so it needs no sampling and any
-// angle is exact. It sums to one. `f_a`, `f_c` are the frequency components
+// angle is exact. It sums to one. Like every convolution here it is periodic
+// over the padded plane. For the symmetric kernel that is harmless for
+// stripes longer than the plane (the mirror padding continues them). A
+// one-sided kernel would carry a shadow leaving the plane's far edge round
+// into its near edge, so the padding along each axis spans at least
+// [`WRAP_LENGTHS`] decay lengths (times the axis's share of the direction):
+// a one-sided kernel of length 100 at angle 0 pads axis 0 by 300 pixels. `f_a`, `f_c` are the frequency components
 // along and across the stripe direction at `angle`.
 // * [`StripeKernel::Gaussian`]: `ψ̂ = exp(-2π² (σ_a² f_a² + σ_c² f_c²))`,
 //   symmetric. For stripes that extend both ways from wherever they are
@@ -58,10 +64,19 @@
 //
 // Scale
 // -----
-// The total variation scales with the intensity and the Gaussian prior with
-// its square, so `α` is not dimensionless. For intensities of order `s`,
-// `α ≈ 1/s` is a reasonable start. In the multiplicative domain the values
-// are logarithms, `s ≈ 1`.
+// Each plane is divided by its standard deviation `s` before the solve and
+// the stripes found multiplied by it after, so `α` is dimensionless for
+// both priors and the result does not depend on the intensity scale. Without
+// it, the total variation scales with `s` and the Gaussian prior with `s²`,
+// so `α` meant `1/s` times something; and the primal step is bounded per
+// iteration (the dual is projected onto the unit ball), so a fixed number of
+// iterations reached less of a stripe the larger `s` was. Measured on a
+// 200 x 150 scene with a gradient and column stripes (input RMS error 3.39,
+// relative to the scale), Laplace prior 0.1, 300 iterations, at intensity
+// scales 1 / 100 / 1000: 0.50 / 2.91 / 3.33 before, 0.51 at each after.
+// `α` is relative to each plane's own spread: planes of very different
+// contrast in one volume are weighted differently. A constant plane is
+// returned unchanged.
 
 use ndarray::{Array2, ArrayView2, ArrayViewMut2, Zip};
 use rustfft::num_complex::Complex;
@@ -149,7 +164,8 @@ impl VariationalParams {
     /// * `kernel`: the stripe kernel's shape and size.
     /// * `prior`: the noise prior and its weight `α > 0`.
     /// * `iterations`: Chambolle–Pock iterations, `>= 1`.
-    /// * `margin`: mirror margin per plane axis, pixels.
+    /// * `margin`: mirror margin per plane axis, pixels; raised to at least
+    ///   [`MIN_MARGIN`].
     pub fn new(
         angle: f64,
         kernel: StripeKernel,
@@ -186,7 +202,46 @@ impl VariationalParams {
     pub fn iterations(&self) -> usize {
         self.iterations
     }
+
+    /// The margin used per plane axis: the one given, raised to
+    /// [`MIN_MARGIN`].
+    pub fn margin(&self) -> [usize; 2] {
+        self.margin.map(|m| m.max(MIN_MARGIN))
+    }
+
+    /// The padding per plane axis, both sides together: twice the margin,
+    /// and for a one-sided kernel at least [`WRAP_LENGTHS`] decay lengths
+    /// along the axis, so that a shadow leaving one edge has faded before it
+    /// wraps round to the other.
+    fn padding(&self) -> [usize; 2] {
+        let margin = self.margin();
+        let direction = [self.angle.cos().abs(), self.angle.sin().abs()];
+        [0, 1].map(|a| {
+            let wrap = match self.kernel {
+                StripeKernel::OneSided { length, .. } => {
+                    (WRAP_LENGTHS * length * direction[a]).ceil() as usize
+                }
+                StripeKernel::Gaussian { .. } => 0,
+            };
+            (2 * margin[a]).max(wrap)
+        })
+    }
 }
+
+/// The least mirror margin used, pixels. The periodic solve sees the jump
+/// where the padding wraps (see [`super::mirror_pad`]) as an edge that stripes
+/// may explain. Measured on a 200 x 150 smooth scene with a gradient and
+/// column stripes (input RMS error 3.39; Laplace prior 0.1, 300 iterations),
+/// RMS error out at margins 0 / 2 / 4 / 8 / 16 / 32: 2.16 / 0.94 / 1.03 /
+/// 0.56 / 0.51 / 0.52.
+pub const MIN_MARGIN: usize = 16;
+
+/// The decay lengths of a one-sided kernel the padding spans along each axis
+/// (times the axis's share of the stripe direction): what wraps round has
+/// decayed to `exp(-3)`, 5 %. Measured on a 128 x 96 plane with one shadow
+/// (length 60) leaving its bottom edge: RMS error in the top 40 rows 0.032
+/// with the margins' 32 rows of padding, 0.013 with these 180.
+pub const WRAP_LENGTHS: f64 = 3.0;
 
 pub(crate) fn cost_per_voxel(p: &VariationalParams) -> f64 {
     // Six transforms per iteration, each about a sixth of the wedge's two.
@@ -216,9 +271,10 @@ impl Variational {
             )));
         }
         let p = *params;
+        let padding = p.padding();
         let padded = [
-            next_smooth_length(shape[0] + 2 * p.margin[0]),
-            next_smooth_length(shape[1] + 2 * p.margin[1]),
+            next_smooth_length(shape[0] + padding[0]),
+            next_smooth_length(shape[1] + padding[1]),
         ];
         let transform = RealTransform2::new(padded)?;
         let [rows, width] = transform.spectrum_shape();
@@ -320,6 +376,19 @@ impl Variational {
     }
 }
 
+/// The plane's standard deviation, or `0` when it is constant or not finite
+/// (the solve then has nothing to remove, or nothing it could remove well).
+fn spread(plane: ArrayView2<'_, f64>) -> f64 {
+    let n = plane.len() as f64;
+    let mean = plane.sum() / n;
+    let sd = (plane.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n).sqrt();
+    if sd.is_finite() && sd > 0.0 {
+        sd
+    } else {
+        0.0
+    }
+}
+
 /// Periodic forward differences of `u` along both axes.
 fn gradient(u: &Array2<f64>) -> (Array2<f64>, Array2<f64>) {
     let (n0, n1) = u.dim();
@@ -336,9 +405,17 @@ impl PlaneDestriper for Variational {
     ) -> Result<()> {
         shapes_agree(input.shape(), &self.shape, "variational destripe (plane)")?;
         shapes_agree(input.shape(), out.shape(), "variational destripe (output)")?;
+        // Work on the plane over its standard deviation (see "Scale" above).
+        let scale = spread(input);
+        if scale == 0.0 {
+            out.assign(&input);
+            return Ok(());
+        }
         let [p0, p1] = self.transform.shape();
         let mut u0 = Array2::zeros((p0, p1));
-        mirror_pad(input, self.params.margin, &mut u0);
+        let [m0, m1] = self.params.margin();
+        mirror_pad(input, [m0, m1], &mut u0);
+        u0.mapv_inplace(|v| v / scale);
         let (b0, b1) = gradient(&u0);
 
         let mut lambda = Array2::<f64>::zeros((p0, p1));
@@ -391,11 +468,10 @@ impl PlaneDestriper for Variational {
 
         let mut stripes = Array2::zeros((p0, p1));
         self.smear(&lambda, &mut stripes)?;
-        let [m0, m1] = self.params.margin;
         Zip::from(&mut out)
             .and(&input)
             .and(&stripes.slice(ndarray::s![m0..m0 + self.shape[0], m1..m1 + self.shape[1]]))
-            .for_each(|o, &v, &s| *o = v - s);
+            .for_each(|o, &v, &s| *o = v - scale * s);
         Ok(())
     }
 }

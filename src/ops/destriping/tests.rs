@@ -159,9 +159,9 @@ fn an_unstriped_scene_is_changed_little() {
 /// Shadows that start at an "absorber" and fade over ~60 pixels, at 30°.
 /// They are outside the wedge's and the wavelet's model (infinite and
 /// axis-aligned) and inside the variational one's. Measured (rms error, 0.479
-/// before): one-sided kernel, sparse prior 0.123; the same kernel pointing
-/// the wrong way 0.154; the best symmetric Gaussian kernel 0.232; the wedge
-/// worse than all of them.
+/// before): one-sided kernel, sparse prior 0.100; the same kernel pointing
+/// the wrong way 0.136; the best symmetric Gaussian kernel 0.243; the wedge
+/// 0.405.
 #[test]
 fn the_variational_method_handles_short_angled_shadows() {
     let dim = (1, 192, 192);
@@ -397,4 +397,175 @@ fn parameters_are_checked() {
     assert!(
         VariationalParams::new(0.0, g(5.0, 1.0), StripePrior::Gaussian(1.0), 0, [0, 0]).is_err()
     );
+}
+
+/// A smooth scene with a strong gradient (0.5 per pixel down, 0.3 across)
+/// and full-length column stripes: where the padding wraps, a mirror pad
+/// jumps by the gradient across the plane.
+fn gradient_scene() -> (Array3<f64>, Array3<f64>) {
+    let dim = (1, 200, 150);
+    let clean = Array3::from_shape_fn(dim, |(_, i, j)| {
+        50.0 + 0.5 * i as f64
+            + 0.3 * j as f64
+            + 5.0 * ((i as f64) / 23.0).sin() * ((j as f64) / 31.0).cos()
+    });
+    let stripes = column_stripes(dim.2, 2, 16.0);
+    let striped = Array3::from_shape_fn(dim, |(z, i, j)| clean[[z, i, j]] + stripes[j]);
+    (clean, striped)
+}
+
+/// Review D1. Before the minimum, db4 at 4 levels gave an RMS error of 2.49
+/// at margin 0 on this scene (input 3.39) and 0.68 at margin 32 or more; the
+/// variational method (Laplace prior) 2.16 at margin 0 and 0.51 at 16. Now a
+/// margin below the minimum is raised to it, so margin 0 is margin 32 (16).
+#[test]
+fn a_margin_below_the_minimum_is_raised_to_it() {
+    let (clean, striped) = gradient_scene();
+    let before = rms(&striped, &clean);
+    let wavelet = |m: usize| {
+        DestripeMethod::WaveletFourier(WaveletFourierParams::new(0, 4, 4, 0.004, [m, m]).unwrap())
+    };
+    let variational = |m: usize| {
+        DestripeMethod::Variational(
+            VariationalParams::new(
+                0.0,
+                StripeKernel::Gaussian {
+                    along: 200.0,
+                    across: 0.5,
+                },
+                StripePrior::Laplace(0.1),
+                300,
+                [m, m],
+            )
+            .unwrap(),
+        )
+    };
+    let go = |m: &DestripeMethod| run(&striped, PlaneAxes::Yx, StripeDomain::Additive, m);
+    match wavelet(0) {
+        DestripeMethod::WaveletFourier(p) => assert_eq!(p.margin(), [32, 32]),
+        _ => unreachable!(),
+    }
+    for (name, at_zero, at_min) in [
+        ("wavelet", wavelet(0), wavelet(32)),
+        (
+            "variational",
+            variational(0),
+            variational(variational::MIN_MARGIN),
+        ),
+    ] {
+        let zero = go(&at_zero);
+        assert_eq!(zero, go(&at_min), "{name}");
+        let after = rms(&zero, &clean);
+        assert!(
+            after * 4.0 < before,
+            "{name}: before {before}, after {after}"
+        );
+    }
+}
+
+/// Review D3: the levels are bounded by the plane, so no level count
+/// allocates a plane many times the input's size.
+#[test]
+fn levels_beyond_the_plane_are_refused() {
+    let p =
+        |levels, margin| WaveletFourierParams::new(0, 4, levels, 0.01, [margin, margin]).unwrap();
+    // 20 + 2 * 0 = 20 holds 2^4 but not 2^5
+    assert!(wavelet_fourier::WaveletFourier::new([20, 40], &p(4, 0)).is_ok());
+    assert!(wavelet_fourier::WaveletFourier::new([20, 40], &p(5, 0)).is_err());
+    assert!(wavelet_fourier::WaveletFourier::new([20, 40], &p(16, 0)).is_err());
+    // a given margin counts: 20 + 2 * 6 = 32
+    assert!(wavelet_fourier::WaveletFourier::new([20, 40], &p(5, 6)).is_ok());
+}
+
+/// Review D2: the variational method divides each plane by its standard
+/// deviation, so the same parameters give the same result, relative to the
+/// scale, at any intensity scale. Before, with a Laplace prior of 0.1 and 300
+/// iterations, the RMS error relative to the scale was 0.50 / 2.91 / 3.33 at
+/// scales 1 / 100 / 1000 (input 3.39): the solve had not converged.
+#[test]
+fn the_variational_result_does_not_depend_on_intensity_scale() {
+    let (clean, striped) = gradient_scene();
+    let before = rms(&striped, &clean);
+    for prior in [StripePrior::Laplace(0.1), StripePrior::Gaussian(3.0)] {
+        let method = DestripeMethod::Variational(
+            VariationalParams::new(
+                0.0,
+                StripeKernel::Gaussian {
+                    along: 200.0,
+                    across: 0.5,
+                },
+                prior,
+                300,
+                [16, 16],
+            )
+            .unwrap(),
+        );
+        let errors: Vec<f64> = [1.0, 100.0, 1000.0]
+            .iter()
+            .map(|&scale| {
+                let out = run(
+                    &striped.mapv(|v| v * scale),
+                    PlaneAxes::Yx,
+                    StripeDomain::Additive,
+                    &method,
+                );
+                rms(&out, &clean.mapv(|v| v * scale)) / scale
+            })
+            .collect();
+        for e in &errors {
+            assert!(
+                (e - errors[0]).abs() < 1e-9 * before,
+                "{prior:?}: {errors:?}"
+            );
+        }
+        assert!(
+            errors[0] * 1.5 < before,
+            "{prior:?}: before {before}, {errors:?}"
+        );
+    }
+    // a constant plane is returned as it is
+    let flat = Array3::from_elem((1, 40, 30), 7.0);
+    let method = variational(0.0, 20.0, 5);
+    assert_eq!(
+        run(&flat, PlaneAxes::Yx, StripeDomain::Additive, &method),
+        flat
+    );
+}
+
+/// Review D4: a one-sided shadow leaving the plane's far edge must not wrap
+/// round into its near edge. With only the margins' 32 rows of padding the
+/// RMS error in the top 40 rows was 0.032; with three decay lengths of
+/// padding 0.013.
+#[test]
+fn a_one_sided_shadow_does_not_wrap_round() {
+    let dim = (1, 128, 96);
+    let clean = scene(dim, 21);
+    let field = Array3::from_shape_fn(dim, |(_, i, j)| {
+        let along = i as f64 - 100.0;
+        let across = j as f64 - 48.0;
+        if along >= 0.0 {
+            -15.0 * (-along / 60.0).exp() * (-across * across / 0.8).exp()
+        } else {
+            0.0
+        }
+    });
+    let striped = &clean + &field;
+    let method = DestripeMethod::Variational(
+        VariationalParams::new(
+            0.0,
+            StripeKernel::OneSided {
+                length: 60.0,
+                across: 0.5,
+            },
+            StripePrior::Laplace(0.1),
+            300,
+            [16, 16],
+        )
+        .unwrap(),
+    );
+    let out = run(&striped, PlaneAxes::Yx, StripeDomain::Additive, &method);
+    let top = |a: &Array3<f64>| a.slice(s![.., 0..40, ..]).to_owned();
+    let near = rms(&top(&out), &top(&clean));
+    assert!(near < 0.02, "top rows {near}");
+    assert!(rms(&out, &clean) * 3.0 < rms(&striped, &clean));
 }
