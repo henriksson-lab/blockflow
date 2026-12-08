@@ -116,16 +116,51 @@ pub fn build_label_pyramid_for_levels(
         &shapes,
         block_candidates,
         workers,
-        |index, input, output| match (
-            level_transform(&levels[index - 1].coordinate_transformations),
-            level_transform(&levels[index].coordinate_transformations),
-        ) {
-            (Some(finer), Some(coarser)) => {
-                LevelSampling::from_transforms(input, output, finer, coarser)
-            }
-            _ => LevelSampling::from_shapes(input, output),
-        },
+        |index, input, output| sampling_between(&levels[index - 1], &levels[index], input, output),
     )
+}
+
+/// How level `coarser` samples level `finer`: by their transforms, or by the
+/// shape rule when either has no usable `scale`.
+fn sampling_between(
+    finer: &OmeVolumeLevel,
+    coarser: &OmeVolumeLevel,
+    input: [usize; 3],
+    output: [usize; 3],
+) -> Result<LevelSampling> {
+    match (
+        level_transform(&finer.coordinate_transformations),
+        level_transform(&coarser.coordinate_transformations),
+    ) {
+        (Some(finer), Some(coarser)) => {
+            LevelSampling::from_transforms(input, output, finer, coarser)
+        }
+        _ => LevelSampling::from_shapes(input, output),
+    }
+}
+
+/// For every level of `levels`, per axis, the level-0 index each voxel holds
+/// once [`build_label_pyramid_for_levels`] has built the pyramid: the level
+/// samplings composed down to level 0. Writers that paint coarse levels
+/// directly use this to agree voxel for voxel with a rebuilt pyramid.
+pub(crate) fn level_zero_sources(levels: &[OmeVolumeLevel]) -> Result<Vec<[Vec<usize>; 3]>> {
+    let mut maps: Vec<[Vec<usize>; 3]> = Vec::with_capacity(levels.len());
+    for (index, level) in levels.iter().enumerate() {
+        if index == 0 {
+            maps.push(level.shape.map(|extent| (0..extent).collect()));
+            continue;
+        }
+        let below = &levels[index - 1];
+        let sampling = sampling_between(below, level, below.shape, level.shape)?;
+        let previous = &maps[index - 1];
+        let map: [Vec<usize>; 3] = std::array::from_fn(|axis| {
+            (0..level.shape[axis])
+                .map(|o| previous[axis][sampling.index(axis, o)])
+                .collect()
+        });
+        maps.push(map);
+    }
+    Ok(maps)
 }
 
 fn build_levels(
@@ -539,6 +574,10 @@ impl BlockOp for LabelLevelOp {
 /// must be a whole number of `target`'s chunks (or cover an axis entirely),
 /// which `prepare` checks and refuses by name. `work` is private scratch for
 /// this one plane.
+///
+/// Without transforms the factor is inferred from the extents (see the module
+/// docs); [`downsample_label_plane_with_transforms`] places each voxel by the
+/// levels' transforms instead.
 pub fn downsample_label_plane(
     input: AttachedImage,
     target: AttachedImage,
@@ -546,9 +585,51 @@ pub fn downsample_label_plane(
     block_candidates: &[[usize; 3]],
     workers: usize,
 ) -> Result<()> {
+    downsample_plane(input, target, work, block_candidates, workers, None)
+}
+
+/// [`downsample_label_plane`] with each target voxel placed where the levels'
+/// spatial transforms say: `finer` and `coarser` are `(scale, translation)`
+/// in `[z, y, x]` order for the input's and the target's level (as
+/// [`crate::time_series::TimeSeriesImage::spacing`] and
+/// [`crate::time_series::TimeSeriesImage::origin`] give them).
+pub fn downsample_label_plane_with_transforms(
+    input: AttachedImage,
+    target: AttachedImage,
+    work: &Path,
+    block_candidates: &[[usize; 3]],
+    workers: usize,
+    finer: ([f64; 3], [f64; 3]),
+    coarser: ([f64; 3], [f64; 3]),
+) -> Result<()> {
+    downsample_plane(
+        input,
+        target,
+        work,
+        block_candidates,
+        workers,
+        Some((finer, coarser)),
+    )
+}
+
+type LevelTransforms = (([f64; 3], [f64; 3]), ([f64; 3], [f64; 3]));
+
+fn downsample_plane(
+    input: AttachedImage,
+    target: AttachedImage,
+    work: &Path,
+    block_candidates: &[[usize; 3]],
+    workers: usize,
+    transforms: Option<LevelTransforms>,
+) -> Result<()> {
     let (_, input_shape) = input.metadata()?;
     let (_, output_shape) = target.metadata()?;
-    let sampling = LevelSampling::from_shapes(input_shape, output_shape)?;
+    let sampling = match transforms {
+        Some((finer, coarser)) => {
+            LevelSampling::from_transforms(input_shape, output_shape, finer, coarser)?
+        }
+        None => LevelSampling::from_shapes(input_shape, output_shape)?,
+    };
     let chain = Chain::op(LabelLevelOp::new(sampling));
     let workflow = Workflow::new(chain, input_shape, Dtype::U64);
     let env = ZarrEnvironment::attach(work, &[input])?.with_output_target(target)?;

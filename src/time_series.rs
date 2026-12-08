@@ -225,6 +225,17 @@ impl TimeSeriesImage {
         ])
     }
 
+    /// Physical position `[z, y, x]` of voxel 0 at `level`, from its
+    /// translation transform; `0` for an absent axis or an absent transform.
+    pub fn origin(&self, level: usize) -> Result<[f64; 3]> {
+        let translation = self.translation(level)?;
+        Ok([
+            self.z.map_or(0.0, |z| translation[z]),
+            translation[self.y],
+            translation[self.x],
+        ])
+    }
+
     /// The acquired timeline: one [`Frame`] per stored time index. Elapsed
     /// seconds come from the `t` scale and unit when the unit is a time unit.
     pub fn timeline(&self) -> Result<Vec<Frame>> {
