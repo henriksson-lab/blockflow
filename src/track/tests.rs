@@ -499,6 +499,10 @@ fn validation_holds_linkers_to_their_capabilities() {
     let (ctc, labels) = export::ctc_tracks(&tracks).unwrap();
     assert_eq!(ctc, "1 0 0 0\n2 1 1 1\n3 1 1 1\n");
     assert_eq!(labels, BTreeMap::from([(1, 1), (2, 2), (3, 3)]));
+    // Gap-free, the splitting export writes the same file.
+    let split = export::ctc_tracks_split(&set, &tracks).unwrap();
+    assert_eq!(split.text, ctc);
+    assert_eq!(split.labels, BTreeMap::from([(1, 1), (2, 2), (3, 3)]));
 }
 
 #[test]
@@ -785,6 +789,40 @@ fn gap_closing_bridges_a_missed_detection() {
     let tracks = graph.tracks(&set, 0.0).unwrap();
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].detections, vec![1, 2, 4, 5]);
+}
+
+/// B9: a CTC label must be present in every frame of its `B..=E`, so a
+/// gap-closed track is two CTC tracks, the later one the earlier one's child —
+/// and a daughter of the gapped track hangs off its *last* segment.
+#[test]
+fn ctc_export_splits_a_gap_closed_track() {
+    // The cell is not detected at t=2, then divides at t=5.
+    let d = vec![
+        det(1, 0, 50.0, 50.0),
+        det(2, 1, 50.0, 51.0),
+        det(4, 3, 50.0, 53.0),
+        det(5, 4, 50.0, 54.0),
+        det(6, 5, 46.0, 54.0),
+        det(7, 5, 54.0, 54.0),
+    ];
+    let set = DetectionSet::new(geometry(), frames(6), d).unwrap();
+    let candidates = generate_candidates(&set, &CandidateParams::distance(6.0)).unwrap();
+    let graph = segment_linker(Some(2), true, false)
+        .link(&set, &candidates)
+        .unwrap();
+    let tracks = graph.tracks(&set, 0.0).unwrap();
+    assert_eq!(tracks.len(), 3, "{tracks:?}");
+    assert_eq!(tracks[0].detections, vec![1, 2, 4, 5]);
+    // The track-only export cannot split, so it refuses rather than write a
+    // label that is missing from frame 2.
+    assert!(export::ctc_tracks(&tracks).is_err());
+    let ctc = export::ctc_tracks_split(&set, &tracks).unwrap();
+    assert_eq!(ctc.text, "1 0 1 0\n2 3 4 1\n3 5 5 2\n4 5 5 2\n");
+    assert_eq!(
+        ctc.labels,
+        BTreeMap::from([(1, 1), (2, 1), (4, 2), (5, 2), (6, 3), (7, 4)])
+    );
+    assert_eq!(ctc.segments[1].track_id, tracks[0].track_id);
 }
 
 #[test]
