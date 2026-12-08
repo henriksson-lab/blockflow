@@ -129,8 +129,8 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
   on failure (or copy instead of move).
 - [x] **B10d. Sidecar `put` renames without fsync** (66a5a1a) (`src/sidecar.rs:866`).
   Fix: fsync the file before the rename.
-- [ ] **A11b. Sparse-mask writers place coarse voxels by shape ratio.** `label_publish.rs` `write_level`, `edit_level`. Found while fixing A11. Fix: place by the level transforms.
-- [ ] **B10e. `publish_label_to` table swap failing after the label is installed leaves it half-published.** Found while fixing B10c. Fix: all-or-nothing.
+- [x] **A11b. Sparse-mask writers place coarse voxels by shape ratio.** (b8e0120, 22f7e48) `label_publish.rs` `write_level`, `edit_level`. Found while fixing A11. Fix: place by the level transforms.
+- [x] **B10e. `publish_label_to` table swap failing after the label is installed leaves it half-published.** (b8e0120) Found while fixing B10c. Fix: all-or-nothing.
 
 ## Group cluster: distributed execution
 
