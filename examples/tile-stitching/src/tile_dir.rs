@@ -391,3 +391,42 @@ impl TileSetFile {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Upper-case axis names (with a channel axis), OME-Zarr 0.4 on Zarr v2,
+    /// and a multiscale-wide transform composed after each dataset's.
+    #[test]
+    fn a_tile_frame_composes_multiscale_transforms_and_finds_axes_by_name() {
+        let root = std::env::temp_dir().join(format!("tile-frame-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("0")).unwrap();
+        std::fs::create_dir_all(root.join("1")).unwrap();
+        let attrs = json!({"multiscales": [{"version": "0.4",
+            "axes": [{"name": "C"}, {"name": "Z"}, {"name": "Y"}, {"name": "X"}],
+            "datasets": [
+                {"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 2, 1, 1]}]},
+                {"path": "1", "coordinateTransformations": [{"type": "scale", "scale": [1, 2, 2, 2]},
+                    {"type": "translation", "translation": [0, 0, 0.5, 0.5]}]}
+            ],
+            "coordinateTransformations": [{"type": "translation", "translation": [0, 10, 20, 30]}]
+        }]});
+        std::fs::write(root.join(".zattrs"), attrs.to_string()).unwrap();
+        for (level, shape) in [("0", [1, 4, 8, 8]), ("1", [1, 4, 4, 4])] {
+            std::fs::write(
+                root.join(level).join(".zarray"),
+                json!({"zarr_format": 2, "shape": shape}).to_string(),
+            )
+            .unwrap();
+        }
+        let frame = tile_frame(&root, 1).unwrap();
+        assert_eq!(frame.scale0, [2.0, 1.0, 1.0]);
+        assert_eq!(frame.translation0, Some([10.0, 20.0, 30.0]));
+        assert_eq!(frame.scale, [2.0, 2.0, 2.0]);
+        assert_eq!(frame.translation, Some([10.0, 20.5, 30.5]));
+        assert!(tile_frame(&root, 2).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
