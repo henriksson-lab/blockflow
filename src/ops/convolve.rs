@@ -422,6 +422,27 @@ impl Kernel {
         Reach::asymmetric([sides(0), sides(1), sides(2)])
     }
 
+    /// What this kernel needs read, per side and per axis, in the given sense
+    /// **and under the given boundary convention**: [`Self::reach_spec`]
+    /// widened by [`Boundary::read_sides`].
+    ///
+    /// The two differ only for [`Boundary::Reflect`] and an asymmetric kernel.
+    /// There a core voxel next to the high face reads, through the mirror, up to
+    /// `hi - 1` samples below itself, which a block whose core starts close to
+    /// that face does not hold if only `lo` was declared below — a well-formed
+    /// wrong value at the face, exactly where the convention was asked for.
+    pub fn read_spec(&self, sense: Sense, boundary: Boundary) -> Reach {
+        let sides = |axis: usize| {
+            let (lo, hi) = self.element.sides(axis);
+            let (lo, hi) = match sense {
+                Sense::Correlate => (lo, hi),
+                Sense::Convolve => (hi, lo),
+            };
+            boundary.read_sides(lo, hi)
+        };
+        Reach::asymmetric([sides(0), sides(1), sides(2)])
+    }
+
     /// The wider side, per axis: the symmetric bound, unchanged by the sense
     /// because a swap does not change a maximum.
     pub fn reach(&self, axis: usize) -> usize {
@@ -730,10 +751,10 @@ impl BlockOp for ConvolveOp {
         self.kernel.reach(axis)
     }
 
-    /// The kernel's two sides per axis, **swapped under [`Sense::Convolve`]**.
-    /// See [`Kernel::reach_spec`].
+    /// The kernel's two sides per axis, **swapped under [`Sense::Convolve`]**
+    /// and widened under [`Boundary::Reflect`]. See [`Kernel::read_spec`].
     fn reach_spec(&self, _volume: [usize; 3]) -> Reach {
-        self.kernel.reach_spec(self.sense)
+        self.kernel.read_spec(self.sense, self.boundary)
     }
 
     /// Every element type a buffer holds. What it accumulates into is its own
@@ -1119,19 +1140,26 @@ pub fn cost_report(shape: [usize; 3], repetitions: usize) -> String {
 /// other setting cannot meet the bar is not an axis, it is a trap" — applies to
 /// an axis whose two settings disagree at all.
 ///
-/// **A transform is not local, and one consequence is measured.** Every sample
-/// of a tile's window feeds every one of that tile's outputs, including the
-/// samples that only exist to fill positions past a volume face — positions the
-/// tile computes and throws away. So the *boundary convention* perturbs the
-/// interior of an edge tile in the last place, where a direct gather leaves it
-/// bit-identical: at a reach of one voxel [`Boundary::Clamp`] and
-/// [`Boundary::Reflect`] resolve every index the answer depends on to the same
-/// sample, and `ConvolveOp` therefore gives identical bits under the two while
-/// this op does not. `tests/transform_convolution.rs` asserts both halves.
-/// **It is not a decomposition hazard** — the window is a function of the global
-/// tile and of the volume's faces, and every lattice agrees on both — but it is
-/// what "the same function" costs once the arithmetic stops being local.
+/// **A transform is not local, and two consequences are handled here.** Every
+/// sample of a tile's window feeds every one of that tile's outputs in the
+/// arithmetic, including samples that only exist to fill positions past a
+/// volume face.
 ///
+/// * Positions further outside the volume than the kernel reaches feed no
+///   output inside it, so [`fill_window`] writes zero there rather than a
+///   sample resolved at the buffer's edge, which would depend on where a
+///   block's halo ends. The window is then a function of the global tile and
+///   the volume alone, and every lattice computes the same bits.
+/// * **A non-finite sample would poison the whole tile** — one NaN makes every
+///   coefficient NaN — so the answer would change with the tile size.
+///   Non-finite samples are masked to zero before the transform, and every
+///   output whose own stencil reads one is recomputed by direct gather
+///   ([`patch_non_finite`]). Outputs are therefore non-finite exactly where
+///   [`ConvolveOp`]'s are, whatever the tile.
+///
+/// The halo is [`Boundary::read_sides`] of the kernel's sides, as for
+/// [`ConvolveOp`]: a lopsided kernel reflected at a face reads further than its
+/// short side.
 /// **[`crate::op::BlockOp::constant_maps_to`] is therefore `None`.** A uniform
 /// block really does map to the weighted sum of the constant, but not to the
 /// bit this op would compute, and a short circuit that produces something a
@@ -1145,8 +1173,17 @@ pub struct TransformConvolveOp {
     tile: [usize; 3],
     lo: [usize; 3],
     hi: [usize; 3],
+    /// What a tile's valid outputs need read below and above them: `lo`/`hi`
+    /// widened by [`Boundary::read_sides`]. The window is still `lo`/`hi`
+    /// wide; this is only the halo the plan has to fetch.
+    read_lo: [usize; 3],
+    read_hi: [usize; 3],
     length: [usize; 3],
     transform: RealTransform3,
+    /// The kernel as `(window offset, weight)` per member, in the element's
+    /// order: the direct gather a tile falls back to at outputs whose stencil
+    /// holds a non-finite sample. See [`patch_non_finite`].
+    taps: Vec<([usize; 3], f64)>,
     /// The **conjugated** spectrum of the kernel, laid out at the origin of a
     /// zeroed volume of [`Self::length`].
     ///
@@ -1189,6 +1226,10 @@ impl TransformConvolveOp {
             lo[axis] = low;
             hi[axis] = high;
         }
+        let read: [(usize, usize); 3] =
+            std::array::from_fn(|axis| boundary.read_sides(lo[axis], hi[axis]));
+        let read_lo = read.map(|(low, _)| low);
+        let read_hi = read.map(|(_, high)| high);
         let mut length = [0usize; 3];
         for axis in 0..3 {
             let window = tile[axis]
@@ -1205,18 +1246,8 @@ impl TransformConvolveOp {
         }
         let mut dense =
             Array3::<f64>::zeros((lo[0] + hi[0] + 1, lo[1] + hi[1] + 1, lo[2] + hi[2] + 1));
-        for (offset, &weight) in kernel
-            .element()
-            .offsets()
-            .iter()
-            .zip(kernel.weights().iter())
-        {
-            let placed = sense.displace(*offset);
-            let index = [
-                (placed[0] + lo[0] as isize) as usize,
-                (placed[1] + lo[1] as isize) as usize,
-                (placed[2] + lo[2] as isize) as usize,
-            ];
+        let taps = window_taps(&kernel, sense, lo);
+        for &(index, weight) in &taps {
             dense[index] = weight;
         }
         let mut transform = RealTransform3::new(length)?;
@@ -1233,8 +1264,11 @@ impl TransformConvolveOp {
             tile,
             lo,
             hi,
+            read_lo,
+            read_hi,
             length,
             transform,
+            taps,
             kernel_spectrum,
             cost: TRANSFORM_CONVOLVE_COST,
         })
@@ -1314,7 +1348,7 @@ impl TransformConvolveOp {
         run_tiles(
             at,
             self.tile,
-            (self.lo, self.hi),
+            (self.read_lo, self.read_hi),
             &mut out,
             || {
                 let transform = self.transform.clone();
@@ -1328,11 +1362,19 @@ impl TransformConvolveOp {
             },
             |(transform, window, spectrum, result), origin, landing, mut piece| {
                 self.read_window(&input, at, origin, window);
+                let non_finite = mask_non_finite(window);
                 transform.forward_zero_padded(window.view(), spectrum)?;
                 for (value, factor) in spectrum.iter_mut().zip(self.kernel_spectrum.iter()) {
                     *value *= *factor;
                 }
                 transform.inverse(spectrum, result)?;
+                if !non_finite.is_empty() {
+                    for &(position, value) in &non_finite {
+                        window[position] = value;
+                    }
+                    let positions: Vec<[usize; 3]> = non_finite.iter().map(|n| n.0).collect();
+                    patch_non_finite(result, &self.taps, landing, &positions, |at| window[at]);
+                }
                 piece.assign(&result.slice(landing_slice(landing)));
                 Ok(())
             },
@@ -1356,20 +1398,109 @@ pub(crate) fn fill_window<T>(
     T: Copy + Into<f64>,
 {
     let extent = [input.shape()[0], input.shape()[1], input.shape()[2]];
-    let source: [Vec<usize>; 3] = std::array::from_fn(|axis| {
+    // A position further outside the volume than the kernel reaches feeds no
+    // output inside the volume, and resolving it at the buffer's edge would
+    // read a sample that depends on where the block's halo happens to end. It
+    // is zero instead, so a window is a function of the volume and the tile
+    // alone and every lattice computes the same bits.
+    let source: [Vec<Option<usize>>; 3] = std::array::from_fn(|axis| {
         (0..tile[axis] + lo[axis] + hi[axis])
             .map(|step| {
                 let global = origin[axis] as isize - lo[axis] as isize + step as isize;
-                boundary.index(global - at.offset[axis] as isize, extent[axis])
+                let feeds_the_volume = global >= -(lo[axis] as isize)
+                    && global < (at.volume[axis] + hi[axis]) as isize;
+                feeds_the_volume
+                    .then(|| boundary.index(global - at.offset[axis] as isize, extent[axis]))
             })
             .collect()
     });
     for (a, &i) in source[0].iter().enumerate() {
         for (b, &j) in source[1].iter().enumerate() {
             for (c, &k) in source[2].iter().enumerate() {
-                window[[a, b, c]] = input[[i, j, k]].into();
+                window[[a, b, c]] = match (i, j, k) {
+                    (Some(i), Some(j), Some(k)) => input[[i, j, k]].into(),
+                    _ => 0.0,
+                };
             }
         }
+    }
+}
+
+/// The kernel's members as `(offset into a window, weight)`, in the element's
+/// order, for a window that starts `lo` below the tile.
+pub(crate) fn window_taps(kernel: &Kernel, sense: Sense, lo: [usize; 3]) -> Vec<([usize; 3], f64)> {
+    kernel
+        .element()
+        .offsets()
+        .iter()
+        .zip(kernel.weights().iter())
+        .map(|(offset, &weight)| {
+            let placed = sense.displace(*offset);
+            let index: [usize; 3] =
+                std::array::from_fn(|axis| (placed[axis] + lo[axis] as isize) as usize);
+            (index, weight)
+        })
+        .collect()
+}
+
+/// Zero every non-finite sample of `window`, returning where they were and
+/// what they held.
+///
+/// **A transform spreads a non-finite sample over its whole tile**: one NaN in
+/// the window makes every coefficient NaN, and with it every output of the
+/// tile, so the result would depend on the tile size. The direct gather makes
+/// an output non-finite only when its own stencil reads one. Masking the
+/// samples out of the transform and then [`patch_non_finite`]-ing the outputs
+/// whose stencil holds one gives the gather's answer.
+pub(crate) fn mask_non_finite(window: &mut Array3<f64>) -> Vec<([usize; 3], f64)> {
+    let mut found = Vec::new();
+    for ((a, b, c), value) in window.indexed_iter_mut() {
+        if !value.is_finite() {
+            found.push(([a, b, c], *value));
+            *value = 0.0;
+        }
+    }
+    found
+}
+
+/// Recompute, by direct gather over `value_at`, every output in `landing`
+/// whose stencil reads one of the `non_finite` window positions.
+///
+/// `result[i]` is the output at window offset `i` and reads `value_at(i + m)`
+/// for each tap `(m, w)`, which is the correlation the transform computes.
+/// The gather visits the taps in the element's order, as `ConvolveOp` does, so
+/// a non-finite output is the same infinity or NaN the gather would give.
+pub(crate) fn patch_non_finite(
+    result: &mut Array3<f64>,
+    taps: &[([usize; 3], f64)],
+    landing: [[usize; 2]; 3],
+    non_finite: &[[usize; 3]],
+    value_at: impl Fn([usize; 3]) -> f64,
+) {
+    let mut marked: Vec<[usize; 3]> = Vec::new();
+    for position in non_finite {
+        for (tap, _) in taps {
+            let Some(output) = (0..3)
+                .map(|axis| position[axis].checked_sub(tap[axis]))
+                .collect::<Option<Vec<usize>>>()
+            else {
+                continue;
+            };
+            if (0..3)
+                .all(|axis| output[axis] >= landing[axis][0] && output[axis] < landing[axis][1])
+            {
+                marked.push([output[0], output[1], output[2]]);
+            }
+        }
+    }
+    marked.sort_unstable();
+    marked.dedup();
+    for output in marked {
+        let mut sum = 0.0;
+        for &(tap, weight) in taps {
+            sum += weight * value_at(std::array::from_fn(|axis| output[axis] + tap[axis]));
+        }
+        result[output] = sum;
     }
 }
 
@@ -1617,14 +1748,14 @@ impl TransformConvolveOp {
     /// alignment slack.
     fn halo(&self, axis: usize) -> (usize, usize) {
         (
-            self.tile[axis] - 1 + self.lo[axis],
-            self.tile[axis] - 1 + self.hi[axis],
+            self.tile[axis] - 1 + self.read_lo[axis],
+            self.tile[axis] - 1 + self.read_hi[axis],
         )
     }
 
     /// The same statement as [`Self::halo`], made so a lattice can discount it.
     fn axis_reach(&self, axis: usize) -> AxisReach {
-        AxisReach::aligned(self.tile[axis], self.lo[axis], self.hi[axis])
+        AxisReach::aligned(self.tile[axis], self.read_lo[axis], self.read_hi[axis])
     }
 }
 
@@ -2049,6 +2180,159 @@ mod tests {
         .unwrap();
         assert_eq!(through_strides, through_slices);
         assert!(through_slices.iter().any(|&value| value != 0.0));
+    }
+
+    /// Run `op` over `input` on a lattice of `block` and return the output.
+    fn blocked(op: impl BlockOp + 'static, input: &Array3<f64>, block: [usize; 3]) -> Array3<f64> {
+        use crate::assemble::PlanBuilder;
+        use crate::env::ArrayEnvironment;
+        use crate::geometry::BlockGrid;
+        use crate::op::Chain;
+        use crate::strategy::{execute_phases, Hints};
+        let volume = [input.shape()[0], input.shape()[1], input.shape()[2]];
+        let mut plan = PlanBuilder::new(volume, Dtype::F64, BlockGrid::new(volume, block).unwrap());
+        plan.pixels(Chain::op(op)).unwrap();
+        let assembly = plan.finish().unwrap();
+        let env = ArrayEnvironment::for_decomposition(
+            input.clone().into(),
+            &assembly.decomposition,
+            [4, 4, 4],
+        )
+        .unwrap();
+        execute_phases(
+            "convolve-seams",
+            &assembly.workflow,
+            &assembly.decomposition,
+            &Hints::default(),
+            &env,
+            &[],
+            &assembly.work(),
+        )
+        .unwrap();
+        env.output().view::<f64>().unwrap().to_owned()
+    }
+
+    fn whole(op: &dyn BlockOp, input: &Array3<f64>) -> Array3<f64> {
+        let volume = [input.shape()[0], input.shape()[1], input.shape()[2]];
+        let mut out = Voxels::zeros(Dtype::F64, volume).unwrap();
+        op.apply(&input.clone().into(), &mut out, &Anchor::whole(volume))
+            .unwrap();
+        out.view::<f64>().unwrap().to_owned()
+    }
+
+    /// **A3: a reflected asymmetric kernel reads through the mirror further
+    /// than its short side.** With `lo = 1, hi = 3` on the last axis, a core
+    /// voxel at the high face reads `hi - 1 = 2` samples below itself; a
+    /// lattice whose last core there is one voxel wide used to hold only `lo`
+    /// of them and returned a different value than the whole volume. Both the
+    /// gather and the transform op, in both senses.
+    #[test]
+    fn a_reflected_asymmetric_kernel_is_decomposition_invariant() {
+        let volume = [7usize, 6, 9];
+        let input = field(volume);
+        let weights: Vec<f64> = (0..3 * 2 * 5).map(|i| (i as f64 * 0.37).sin()).collect();
+        let kernel = Kernel::from_sides([2, 0, 1], [0, 1, 3], weights).unwrap();
+        for sense in [Sense::Correlate, Sense::Convolve] {
+            for block in [[4usize, 4, 4], [3, 6, 2], [7, 6, 4]] {
+                let gather = ConvolveOp::new("c", kernel.clone(), sense, Boundary::Reflect);
+                let want = whole(&gather, &input);
+                assert_eq!(blocked(gather, &input, block), want, "{sense:?} {block:?}");
+                for tile in [[4usize, 4, 4], [2, 3, 5]] {
+                    let transform = TransformConvolveOp::new(
+                        "t",
+                        kernel.clone(),
+                        sense,
+                        Boundary::Reflect,
+                        tile,
+                    )
+                    .unwrap();
+                    let want = whole(&transform, &input);
+                    let got = blocked(transform, &input, block);
+                    assert_eq!(got, want, "{sense:?} {block:?} tile {tile:?}");
+                }
+            }
+        }
+        assert_eq!(
+            kernel
+                .read_spec(Sense::Correlate, Boundary::Reflect)
+                .at(2, 3, 9),
+            (2, 3)
+        );
+        assert_eq!(
+            kernel
+                .read_spec(Sense::Convolve, Boundary::Reflect)
+                .at(2, 3, 9),
+            (3, 2)
+        );
+        assert_eq!(
+            kernel
+                .read_spec(Sense::Correlate, Boundary::Clamp)
+                .at(2, 3, 9),
+            (1, 3)
+        );
+    }
+
+    /// **B10b: a non-finite sample poisons only the outputs whose stencil
+    /// reads it**, whatever the tile, exactly as the direct gather does —
+    /// where a transform used to spread one NaN over its whole tile, so the
+    /// tile size changed which outputs were NaN. Also through a transform bank.
+    #[test]
+    fn a_non_finite_sample_stays_local_whatever_the_tile() {
+        use super::super::transform_bank::{BankGroup, TransformBankOp};
+        use std::sync::Arc;
+        let volume = [7usize, 6, 9];
+        let mut input = field(volume);
+        input[[3, 2, 4]] = f64::NAN;
+        input[[0, 5, 8]] = f64::INFINITY;
+        input[[6, 0, 0]] = f64::NEG_INFINITY;
+        let weights: Vec<f64> = (0..3 * 2 * 5).map(|i| (i as f64 * 0.37).sin()).collect();
+        let kernel = Kernel::from_sides([2, 0, 1], [0, 1, 3], weights).unwrap();
+        let same = |got: &Array3<f64>, want: &Array3<f64>, what: &str| {
+            for ((index, &g), &w) in got.indexed_iter().zip(want.iter()) {
+                if w.is_finite() {
+                    assert!(
+                        (g - w).abs() <= 1e-9 * (1.0 + w.abs()),
+                        "{what} at {index:?}: {g} vs {w}"
+                    );
+                } else {
+                    assert!(
+                        g.to_bits() == w.to_bits() || (g.is_nan() && w.is_nan()),
+                        "{what} at {index:?}: {g} vs {w}"
+                    );
+                }
+            }
+        };
+        for sense in [Sense::Correlate, Sense::Convolve] {
+            for boundary in [Boundary::Clamp, Boundary::Reflect] {
+                let want = whole(
+                    &ConvolveOp::new("c", kernel.clone(), sense, boundary),
+                    &input,
+                );
+                assert!(want.iter().any(|v| v.is_finite()));
+                assert!(want.iter().any(|v| v.is_nan()));
+                for tile in [[4usize, 4, 4], [2, 3, 5], [7, 6, 9]] {
+                    let what = format!("{sense:?} {boundary:?} tile {tile:?}");
+                    let op = TransformConvolveOp::new("t", kernel.clone(), sense, boundary, tile)
+                        .unwrap();
+                    same(&whole(&op, &input), &want, &what);
+                    same(&blocked(op, &input, [3, 4, 4]), &want, &what);
+                    let bank = TransformBankOp::new(
+                        "b",
+                        vec![Arc::new(|v| v)],
+                        vec![BankGroup {
+                            terms: vec![(0, kernel.clone())],
+                            combine: Arc::new(|v: &[f64]| v[0]),
+                        }],
+                        Arc::new(f64::max),
+                        sense,
+                        boundary,
+                        tile,
+                    )
+                    .unwrap();
+                    same(&whole(&bank, &input), &want, &format!("bank {what}"));
+                }
+            }
+        }
     }
 
     #[test]
