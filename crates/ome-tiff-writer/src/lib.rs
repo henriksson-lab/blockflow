@@ -3,9 +3,10 @@
 //!
 //! * BigTIFF, tiled, zstd (50000) or deflate (8) tiles, one IFD per (z, c)
 //!   plane in XYCZT order; the XY pyramid is SubIFDs (NewSubfileType 1), one per
-//!   zarr level: SubIFD k of plane z is zarr level k, plane z >> k (the zarr
-//!   pyramid is 3-D; its planes are reused, so level-k tile data is written
-//!   once per 2^k planes and shared by offset).
+//!   zarr level: SubIFD k of plane z is the zarr level-k plane covering z, from
+//!   the level's z scale relative to level 0 (the zarr pyramid is 3-D; its
+//!   planes are reused, so level-k tile data is written once and shared by
+//!   offset across the planes it covers).
 //! * Tiles are cut and compressed in parallel (rayon) per slab (one inner-chunk
 //!   depth of z, one tile row of y), and a single writer appends them in order;
 //!   reading/compression and writing overlap through a bounded channel.
@@ -44,10 +45,104 @@ pub struct Source {
     pub dir: PathBuf,
     pub levels: Vec<ZArray>,
     pub attrs: Value,
+    /// Level-0 voxel size, composed from the dataset's and the multiscale's
+    /// `scale`/`translation` transforms (looked up by type).
     pub scale_zyx: [f64; 3],
     pub origin_zyx: [f64; 3],
+    /// The spatial axes' units as declared (`None` when absent).
+    pub units_zyx: [Option<String>; 3],
+    /// Per level, how many level-0 planes one plane spans along z (1 when
+    /// the pyramid does not downsample z).
+    pub z_factors: Vec<f64>,
     pub channels: Vec<String>,
     pub name: String,
+}
+
+/// `(scale, translation)` over `rank` axes of a dataset's transforms followed
+/// by the multiscale's, with `sequence`s flattened and types looked up by name.
+/// The dataset must declare a scale; vectors must match the rank.
+fn compose(dataset: &Value, multiscale: &Value, rank: usize) -> Result<(Vec<f64>, Vec<f64>)> {
+    fn walk(t: &Value, out: &mut Vec<(bool, Vec<f64>)>) -> Result<()> {
+        match t["type"].as_str() {
+            Some(kind @ ("scale" | "translation")) => {
+                let v = t[kind]
+                    .as_array()
+                    .ok_or(Error(format!("{kind} transform without values")))?
+                    .iter()
+                    .map(|x| x.as_f64().filter(|x| x.is_finite()))
+                    .collect::<Option<Vec<f64>>>()
+                    .ok_or(Error(format!("{kind} transform with a non-number")))?;
+                out.push((kind == "scale", v));
+            }
+            Some("identity") => {}
+            Some("sequence") => {
+                for n in t["transformations"].as_array().into_iter().flatten() {
+                    walk(n, out)?;
+                }
+            }
+            other => return err(format!("unsupported coordinate transform {other:?}")),
+        }
+        Ok(())
+    }
+    let mut own = vec![];
+    for t in dataset["coordinateTransformations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        walk(t, &mut own)?;
+    }
+    if !own.iter().any(|(is_scale, _)| *is_scale) {
+        return err("a dataset has no scale transform");
+    }
+    let mut global = vec![];
+    for t in multiscale["coordinateTransformations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        walk(t, &mut global)?;
+    }
+    let (mut scale, mut translation) = (vec![1.0; rank], vec![0.0; rank]);
+    for (is_scale, v) in own.iter().chain(&global) {
+        if v.len() != rank {
+            return err(format!(
+                "a transform has {} entries for {rank} axes",
+                v.len()
+            ));
+        }
+        for a in 0..rank {
+            if *is_scale {
+                if v[a] <= 0.0 {
+                    return err("non-positive scale");
+                }
+                scale[a] *= v[a];
+                translation[a] *= v[a];
+            } else {
+                translation[a] += v[a];
+            }
+        }
+    }
+    Ok((scale, translation))
+}
+
+/// The OME-XML `UnitsLength` symbol for an NGFF length unit.
+pub fn ome_xml_length_unit(unit: &str) -> Option<&'static str> {
+    Some(match unit {
+        "angstrom" => "Å",
+        "picometer" => "pm",
+        "nanometer" => "nm",
+        "micrometer" | "micron" | "µm" | "um" => "µm",
+        "millimeter" => "mm",
+        "centimeter" => "cm",
+        "meter" => "m",
+        "kilometer" => "km",
+        "inch" => "in",
+        "foot" => "ft",
+        "yard" => "yd",
+        "mile" => "mi",
+        _ => return None,
+    })
 }
 
 impl Source {
@@ -55,17 +150,51 @@ impl Source {
         let g = read_json(&dir.join("zarr.json"))?;
         let attrs = g["attributes"].clone();
         let ms = &attrs["ome"]["multiscales"][0];
+        // Axes by name, not position: this writer needs t, c, z, y, x in order.
+        let names: Vec<String> = ms["axes"]
+            .as_array()
+            .ok_or(Error("no multiscales axes".into()))?
+            .iter()
+            .map(|a| {
+                a["name"]
+                    .as_str()
+                    .or(a.as_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        if names != ["t", "c", "z", "y", "x"] {
+            return err(format!("expected t, c, z, y, x axes; found {names:?}"));
+        }
+        let units_zyx: [Option<String>; 3] =
+            std::array::from_fn(|a| ms["axes"][2 + a]["unit"].as_str().map(String::from));
         let mut levels = vec![];
+        let mut frames = vec![];
         for d in ms["datasets"]
             .as_array()
             .ok_or(Error("no multiscales datasets".into()))?
         {
-            levels.push(ZArray::open(dir.join(d["path"].as_str().unwrap()))?);
+            let path = d["path"]
+                .as_str()
+                .ok_or(Error("a dataset has no path".into()))?;
+            levels.push(ZArray::open(dir.join(path))?);
+            frames.push(compose(d, ms, 5).map_err(|e| Error(format!("level {path}: {}", e.0)))?);
         }
-        let t0 = &ms["datasets"][0]["coordinateTransformations"];
-        let sc = &t0[0]["scale"];
-        let tr = &t0[1]["translation"];
-        let f = |v: &Value, i: usize| v[i].as_f64().unwrap_or(0.0);
+        if levels.is_empty() {
+            return err("no multiscales datasets");
+        }
+        for l in &levels {
+            if l.ndim() != 5 || l.shape[0] != 1 {
+                return err("expected TCZYX arrays with T = 1");
+            }
+            if l.dtype != levels[0].dtype {
+                return err("pyramid levels differ in data type");
+            }
+        }
+        let z_factors = frames
+            .iter()
+            .map(|(scale, _)| scale[2] / frames[0].0[2])
+            .collect();
         let nc = levels[0].shape[1];
         let channels = (0..nc)
             .map(|c| {
@@ -75,20 +204,26 @@ impl Source {
                     .unwrap_or(format!("C{c}"))
             })
             .collect();
-        for l in &levels {
-            if l.ndim() != 5 || l.shape[0] != 1 {
-                return err("expected TCZYX arrays with T = 1");
-            }
-        }
+        let (scale, origin) = &frames[0];
         Ok(Source {
             dir: dir.to_path_buf(),
             levels,
-            scale_zyx: [f(sc, 2), f(sc, 3), f(sc, 4)],
-            origin_zyx: [f(tr, 2), f(tr, 3), f(tr, 4)],
+            scale_zyx: [scale[2], scale[3], scale[4]],
+            origin_zyx: [origin[2], origin[3], origin[4]],
+            units_zyx,
+            z_factors,
             channels,
             name: ms["name"].as_str().unwrap_or("image").to_string(),
             attrs,
         })
+    }
+
+    /// The level-`k` plane holding level-0 plane `z`: the one whose extent
+    /// (`z_factors[k]` level-0 planes) contains it, clamped to the level.
+    pub fn level_plane(&self, k: usize, z: usize) -> usize {
+        let f = self.z_factors[k].max(f64::MIN_POSITIVE);
+        let plane = ((z as f64 + 0.5) / f).floor() as usize;
+        plane.min(self.levels[k].shape[2] - 1)
     }
 }
 
@@ -143,11 +278,25 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
         "<Image ID=\"Image:0\" Name=\"{}\">",
         esc(&src.name)
     ));
+    let (pixel_type, bits) = match src.levels[0].dtype {
+        assembly_render::zarr::Dtype::U8 => ("uint8", 8),
+        assembly_render::zarr::Dtype::U16 => ("uint16", 16),
+    };
+    // A physical size is written only with a length unit OME-XML knows; an
+    // unstated unit would otherwise read as the default, µm.
+    let mut physical = String::new();
+    for (axis, letter) in [(2, "X"), (1, "Y"), (0, "Z")] {
+        if let Some(symbol) = src.units_zyx[axis].as_deref().and_then(ome_xml_length_unit) {
+            physical.push_str(&format!(
+                " PhysicalSize{letter}=\"{}\" PhysicalSize{letter}Unit=\"{}\"",
+                src.scale_zyx[axis],
+                esc(symbol)
+            ));
+        }
+    }
     o.push_str(&format!(
-        "<Pixels ID=\"Pixels:0\" DimensionOrder=\"XYCZT\" Type=\"uint16\" SignificantBits=\"16\" BigEndian=\"false\" Interleaved=\"false\" \
-         SizeX=\"{x}\" SizeY=\"{y}\" SizeZ=\"{z}\" SizeC=\"{c}\" SizeT=\"1\" PhysicalSizeX=\"{}\" PhysicalSizeXUnit=\"µm\" \
-         PhysicalSizeY=\"{}\" PhysicalSizeYUnit=\"µm\" PhysicalSizeZ=\"{}\" PhysicalSizeZUnit=\"µm\">",
-        src.scale_zyx[2], src.scale_zyx[1], src.scale_zyx[0]
+        "<Pixels ID=\"Pixels:0\" DimensionOrder=\"XYCZT\" Type=\"{pixel_type}\" SignificantBits=\"{bits}\" BigEndian=\"false\" Interleaved=\"false\" \
+         SizeX=\"{x}\" SizeY=\"{y}\" SizeZ=\"{z}\" SizeC=\"{c}\" SizeT=\"1\"{physical}>"
     ));
     for (i, n) in src.channels.iter().enumerate() {
         o.push_str(&format!(
@@ -180,12 +329,16 @@ pub fn ome_xml(src: &Source, parts: &[Part], this: usize) -> String {
     );
     let mut kv = vec![
         ("source_zarr".to_string(), src.dir.display().to_string()),
-        ("origin_um_x".into(), src.origin_zyx[2].to_string()),
-        ("origin_um_y".into(), src.origin_zyx[1].to_string()),
-        ("origin_um_z".into(), src.origin_zyx[0].to_string()),
+        ("origin_x".into(), src.origin_zyx[2].to_string()),
+        ("origin_y".into(), src.origin_zyx[1].to_string()),
+        ("origin_z".into(), src.origin_zyx[0].to_string()),
+        (
+            "origin_unit".into(),
+            src.units_zyx[2].clone().unwrap_or_else(|| "none".into()),
+        ),
         (
             "pyramid".into(),
-            "SubIFD k = zarr level k, plane z >> k (XY sizes of level k)".into(),
+            "SubIFD k = zarr level k, the plane covering z (XY sizes of level k)".into(),
         ),
     ];
     if let Some(ar) = src.attrs.get("assembly_render") {
@@ -318,7 +471,8 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
     f.write_all(&[b'I', b'I', 43, 0, 8, 0, 0, 0])?;
     f.write_all(&0u64.to_le_bytes())?;
     let mut pos: u64 = 16;
-    let zero = compress(opt.compression, &vec![0u8; t * t * 2])?;
+    let bytes_per_sample = src.levels[0].dtype.size();
+    let zero = compress(opt.compression, &vec![0u8; t * t * bytes_per_sample])?;
     let zero_at = (pos, zero.len() as u64);
     f.write_all(&zero)?;
     pos += zero.len() as u64;
@@ -331,7 +485,10 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
             for k in 0..nl {
                 let a = &src.levels[k];
                 let (zk, yk, xk) = (a.shape[2], a.shape[3], a.shape[4]);
-                let (zlo, zhi) = (part.z0 >> k, ((part.z1 - 1) >> k).min(zk - 1));
+                let (zlo, zhi) = (
+                    src.level_plane(k, part.z0),
+                    src.level_plane(k, part.z1 - 1).min(zk - 1),
+                );
                 let iz = a.inner[2].max(1);
                 let ty = yk.div_ceil(t);
                 let txn = xk.div_ceil(t);
@@ -370,8 +527,11 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
                                     if !any {
                                         return Ok(None);
                                     }
-                                    let raw: Vec<u8> =
-                                        tile.iter().flat_map(|v| v.to_le_bytes()).collect();
+                                    let raw: Vec<u8> = if bytes_per_sample == 1 {
+                                        tile.iter().map(|&v| v as u8).collect()
+                                    } else {
+                                        tile.iter().flat_map(|v| v.to_le_bytes()).collect()
+                                    };
                                     compress(opt.compression, &raw).map(Some)
                                 })
                                 .collect::<Result<_>>()?;
@@ -433,7 +593,7 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
             let mut subs = vec![];
             for k in 1..nl {
                 let a = &src.levels[k];
-                let zk = (z >> k).min(a.shape[2] - 1);
+                let zk = src.level_plane(k, z);
                 let tiles = table
                     .get(&(k, zk, c))
                     .ok_or(Error(format!("missing tiles level {k} z {zk} c {c}")))?;
@@ -444,6 +604,7 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
                     a.shape[4],
                     a.shape[3],
                     t,
+                    8 * bytes_per_sample as u16,
                     comp_tag,
                     tiles,
                     None,
@@ -461,7 +622,17 @@ fn write_part(src: &Source, parts: &[Part], this: usize, opt: &Options) -> Resul
                 None
             };
             let (off, next_ptr) = write_ifd(
-                &mut f, &mut pos, 0, a.shape[4], a.shape[3], t, comp_tag, tiles, d, &subs,
+                &mut f,
+                &mut pos,
+                0,
+                a.shape[4],
+                a.shape[3],
+                t,
+                8 * bytes_per_sample as u16,
+                comp_tag,
+                tiles,
+                d,
+                &subs,
             )?;
             match prev_next_ptr {
                 None => first_main = off,
@@ -495,6 +666,7 @@ fn write_ifd(
     w: usize,
     h: usize,
     tile: usize,
+    bits: u16,
     comp: u16,
     tiles: &Tiles,
     desc: Option<&str>,
@@ -523,7 +695,7 @@ fn write_ifd(
     e.push((254, 4, 1, long(subfile)));
     e.push((256, 4, 1, long(w as u32)));
     e.push((257, 4, 1, long(h as u32)));
-    e.push((258, 3, 1, short(16)));
+    e.push((258, 3, 1, short(bits)));
     e.push((259, 3, 1, short(comp)));
     e.push((262, 3, 1, short(1)));
     if let Some(d) = desc {
@@ -577,4 +749,130 @@ fn write_ifd(
     f.write_all(&ifd)?;
     *pos += ifd.len() as u64;
     Ok((ifd_at, next_ptr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn array(dir: &Path, shape: [usize; 5], dtype: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("zarr.json"),
+            json!({
+                "zarr_format": 3, "node_type": "array", "shape": shape, "data_type": dtype,
+                "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": shape}},
+                "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+                "fill_value": 0,
+                "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Multiscale-level transforms, transforms in non-canonical order,
+    /// uppercase axis names, nanometres, uint8 and an XY-only pyramid.
+    #[test]
+    fn metadata_is_read_by_type_and_name_with_units_dtype_and_z_factor() {
+        let dir = std::env::temp_dir().join(format!("ome-tiff-writer-meta-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let axes = ["T", "C", "Z", "Y", "X"]
+            .iter()
+            .map(|n| match *n {
+                "T" => json!({"name": n, "type": "time"}),
+                "C" => json!({"name": n, "type": "channel"}),
+                _ => json!({"name": n, "type": "space", "unit": "nanometer"}),
+            })
+            .collect::<Vec<_>>();
+        std::fs::write(
+            dir.join("zarr.json"),
+            json!({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {"version": "0.5",
+            "multiscales": [{"axes": axes,
+                "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 2, 2, 2]}],
+                "datasets": [
+                    {"path": "0", "coordinateTransformations": [
+                        {"type": "sequence", "transformations": [
+                            {"type": "scale", "scale": [1, 1, 300, 100, 100]},
+                            {"type": "translation", "translation": [0, 0, 5, 6, 7]}]}]},
+                    {"path": "1", "coordinateTransformations": [
+                        {"type": "scale", "scale": [1, 1, 300, 200, 200]}]}
+                ]}]}}})
+            .to_string(),
+        )
+        .unwrap();
+        array(&dir.join("0"), [1, 1, 8, 16, 16], "uint8");
+        array(&dir.join("1"), [1, 1, 8, 8, 8], "uint8");
+        let src = Source::open(&dir).unwrap();
+        assert_eq!(src.scale_zyx, [600.0, 200.0, 200.0]);
+        assert_eq!(src.origin_zyx, [10.0, 12.0, 14.0]);
+        assert_eq!(src.z_factors, vec![1.0, 1.0]);
+        assert_eq!(
+            src.level_plane(1, 5),
+            5,
+            "an XY-only level keeps every plane"
+        );
+        let part = Part {
+            path: dir.join("x.ome.tif"),
+            z0: 0,
+            z1: 8,
+            uuid: "u".into(),
+        };
+        let xml = ome_xml(&src, &[part], 0);
+        assert!(xml.contains("Type=\"uint8\""), "{xml}");
+        assert!(
+            xml.contains("PhysicalSizeZ=\"600\" PhysicalSizeZUnit=\"nm\""),
+            "{xml}"
+        );
+
+        // A dataset without a scale is refused rather than read as zero.
+        let mut group = read_json(&dir.join("zarr.json")).unwrap();
+        group["attributes"]["ome"]["multiscales"][0]["datasets"][1]["coordinateTransformations"] =
+            json!([{"type": "identity"}]);
+        std::fs::write(dir.join("zarr.json"), group.to_string()).unwrap();
+        assert!(Source::open(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_z_halving_level_maps_planes_by_its_scale() {
+        let dir = std::env::temp_dir().join(format!("ome-tiff-writer-z-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let axes = ["t", "c", "z", "y", "x"]
+            .iter()
+            .map(|n| json!({"name": n}))
+            .collect::<Vec<_>>();
+        std::fs::write(
+            dir.join("zarr.json"),
+            json!({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {
+                "multiscales": [{"axes": axes, "datasets": [
+                    {"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1, 1]}]},
+                    {"path": "1", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 2, 2, 2]}]}
+                ]}]}}})
+            .to_string(),
+        )
+        .unwrap();
+        array(&dir.join("0"), [1, 1, 8, 16, 16], "uint16");
+        array(&dir.join("1"), [1, 1, 4, 8, 8], "uint16");
+        let src = Source::open(&dir).unwrap();
+        assert_eq!((src.level_plane(1, 5), src.level_plane(1, 7)), (2, 3));
+        let xml = ome_xml(
+            &src,
+            &[Part {
+                path: dir.join("x.ome.tif"),
+                z0: 0,
+                z1: 8,
+                uuid: "u".into(),
+            }],
+            0,
+        );
+        assert!(
+            !xml.contains("PhysicalSize"),
+            "unitless axes get no physical size"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
