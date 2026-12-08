@@ -1293,6 +1293,34 @@ mod publish_tests {
         assert_eq!(micrometres_per_unit("millimeter"), Some(1e3));
     }
 
+    /// A 2-D image whose channel axis is last (and named in upper case) is
+    /// selected by name, not by assuming `[c, y, x]` (the 2-D StarDist and
+    /// Cellpose examples open their input this way).
+    #[test]
+    fn a_channel_last_plane_is_selected_by_axis_name() {
+        let root = TestRoot(
+            std::env::temp_dir().join(format!("blockflow-ome-yxc-{}", std::process::id())),
+        );
+        let image = root.0.join("image.ome.zarr");
+        write(
+            &image.join("zarr.json"),
+            &json!({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {
+            "multiscales": [{"axes": [
+                {"name": "Y", "type": "space", "unit": "micrometer"},
+                {"name": "X", "type": "space", "unit": "micrometer"},
+                {"name": "C", "type": "channel"}
+            ], "datasets": [{"path": "0", "coordinateTransformations": [
+                {"type": "scale", "scale": [0.5, 0.25, 1.0]}
+            ]}]}]}}}),
+        );
+        v3_array(&image.join("0"), &[4, 6, 3]);
+        let pyramid = OmeVolumePyramid::open(&image, 2, 0).unwrap();
+        assert_eq!(pyramid.levels()[0].shape, [1, 4, 6]);
+        assert_eq!(pyramid.voxel_size(), [1.0, 0.5, 0.25]);
+        assert!(!pyramid.has_z());
+        assert!(OmeVolumePyramid::open(&image, 3, 0).is_err());
+    }
+
     /// OME-Zarr 0.4 on Zarr v2: `.zattrs` and `.zarray`, read through to voxels.
     #[test]
     fn zarr_v2_ome_0_4_images_open() {

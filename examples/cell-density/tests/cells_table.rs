@@ -188,10 +188,39 @@ fn the_geometry_is_read_from_the_image() {
         }]}}
     });
     std::fs::write(dir.join("zarr.json"), metadata.to_string()).unwrap();
+    std::fs::create_dir_all(dir.join("0")).unwrap();
+    std::fs::write(
+        dir.join("0/zarr.json"),
+        json!({"zarr_format": 3, "node_type": "array", "shape": [1, 10, 20, 30]}).to_string(),
+    )
+    .unwrap();
     let geometry = image_geometry(&dir, [10, 20, 30]).unwrap();
     assert_eq!(geometry.scale_zyx, [1.6, 1.625, 1.625]);
     assert_eq!(geometry.translation_zyx, [8.0, 4.0, 2.0]);
     assert_eq!(geometry.unit, "micrometer");
+
+    // Uppercase axis names and a multiscale-wide transform composed after the
+    // dataset's: p = 2 * (s * i + t) + g.
+    let mut upper = metadata.clone();
+    let multiscale = &mut upper["attributes"]["ome"]["multiscales"][0];
+    for (axis, name) in ["C", "Z", "Y", "X"].into_iter().enumerate() {
+        multiscale["axes"][axis]["name"] = json!(name);
+    }
+    multiscale["coordinateTransformations"] = json!([
+        {"type": "scale", "scale": [1.0, 2.0, 2.0, 2.0]},
+        {"type": "translation", "translation": [0.0, 1.0, 1.0, 1.0]}
+    ]);
+    std::fs::write(dir.join("zarr.json"), upper.to_string()).unwrap();
+    let composed = image_geometry(&dir, [10, 20, 30]).unwrap();
+    assert_eq!(composed.scale_zyx, [3.2, 3.25, 3.25]);
+    assert_eq!(composed.translation_zyx, [17.0, 9.0, 5.0]);
+
+    // A dataset without a scale is refused, not read as one.
+    let mut unscaled = metadata.clone();
+    unscaled["attributes"]["ome"]["multiscales"][0]["datasets"][0]["coordinateTransformations"] =
+        json!([{"type": "translation", "translation": [0.0, 8.0, 4.0, 2.0]}]);
+    std::fs::write(dir.join("zarr.json"), unscaled.to_string()).unwrap();
+    assert!(image_geometry(&dir, [10, 20, 30]).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 

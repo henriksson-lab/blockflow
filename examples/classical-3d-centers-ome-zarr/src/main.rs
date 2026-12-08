@@ -92,7 +92,9 @@ fn run() -> Result<()> {
     validate(&args)?;
     let started = Instant::now();
     let pyramid = OmeVolumePyramid::open(&args.zarr, args.channel, args.time)?;
-    let voxel_size = pyramid.voxel_size();
+    // The sigma and distance options are in µm; the spacing is converted from
+    // the axes' units (refused when they are missing or not lengths).
+    let voxel_size = pyramid.voxel_size_um()?;
     let sigma = voxel_size.map(|spacing| args.sigma_um / spacing);
     let response = match args.method {
         Method::Gaussian => {

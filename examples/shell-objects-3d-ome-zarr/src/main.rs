@@ -217,7 +217,7 @@ fn main() -> Result<()> {
     let volume = pyramid.levels()[0].shape;
     let voxel_size: [f64; 3] = match &args.voxel_size {
         Some(v) => [v[0], v[1], v[2]],
-        None => pyramid.voxel_size(),
+        None => pyramid.voxel_size_um()?,
     };
     let work = pyramid
         .image_root()
@@ -896,7 +896,7 @@ fn fit_pass(
         let micrometres = args
             .voxel_size
             .as_ref()
-            .map_or(pyramid.voxel_size()[2], |v| v[2]);
+            .map_or_else(|| pyramid.voxel_size_um().map(|v| v[2]), |v| Ok(v[2]))?;
         // overlapping objects split their voxels as the painter does
         let near = builder.fragments(NearbyShapesOp::new(
             "shell neighbours",

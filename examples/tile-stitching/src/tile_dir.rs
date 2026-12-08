@@ -28,6 +28,7 @@
 use std::path::{Path, PathBuf};
 
 use blockflow::error::{Error, Result};
+use blockflow::ome_zarr::OmeImage;
 use serde_json::{json, Value};
 
 use crate::io::{Neighbours, TileEntry, TileSetFile};
@@ -112,98 +113,29 @@ fn digits_end(bytes: &[u8], start: usize) -> usize {
     end
 }
 
-/// The group's `multiscales[0]`, NGFF 0.5 (`attributes.ome`) or 0.4.
-fn multiscale(group: &Value) -> Option<&Value> {
-    group
-        .pointer("/attributes/ome/multiscales/0")
-        .or_else(|| group.pointer("/attributes/multiscales/0"))
-        .or_else(|| group.pointer("/multiscales/0"))
-}
-
-fn read_group(root: &Path) -> Result<Value> {
-    let path = if root.join("zarr.json").exists() {
-        root.join("zarr.json")
-    } else {
-        root.join(".zattrs")
-    };
-    let bytes = std::fs::read(&path)
-        .map_err(|error| Error::invalid(format!("reading {}: {error}", path.display())))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| Error::invalid(format!("parsing {}: {error}", path.display())))
-}
-
-/// The spatial `(z, y, x)` entries of one transformation of `kind` in a
-/// dataset's (or multiscale's) `coordinateTransformations`, by the axes'
-/// names.
-fn spatial(transforms: Option<&Value>, kind: &str, axes: &[String]) -> Option<[f64; 3]> {
-    let row = transforms?
-        .as_array()?
-        .iter()
-        .find(|row| row["type"] == kind)?;
-    let values = row[kind].as_array()?;
-    if values.len() != axes.len() {
-        return None;
-    }
-    let pick = |name: &str| -> Option<f64> {
-        let index = axes.iter().position(|axis| axis == name)?;
-        values[index].as_f64()
-    };
-    Some([pick("z")?, pick("y")?, pick("x")?])
-}
-
-/// A tile's frame at level 0 and at `level`, from its group metadata. A
-/// multiscale-wide transformation is composed onto each dataset's.
+/// A tile's frame at level 0 and at `level`, from blockflow's shared OME-Zarr
+/// reader: Zarr v3 or v2, axes by name in any case, each dataset's transforms
+/// composed with the multiscale-wide ones (`p = g_s * (s * i + t) + g_t`).
+/// A translation is `None` when neither the dataset nor the multiscale
+/// declares one.
 pub fn tile_frame(root: &Path, level: usize) -> Result<TileFrame> {
-    let group = read_group(root)?;
-    let multiscale = multiscale(&group)
-        .ok_or_else(|| Error::invalid(format!("{} has no OME-Zarr multiscales", root.display())))?;
-    let axes = multiscale["axes"]
-        .as_array()
-        .map(|axes| {
-            axes.iter()
-                .map(|axis| {
-                    axis["name"]
-                        .as_str()
-                        .or_else(|| axis.as_str())
-                        .unwrap_or("")
-                        .to_string()
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let datasets = multiscale["datasets"]
-        .as_array()
-        .ok_or_else(|| Error::invalid(format!("{} lists no datasets", root.display())))?;
-    let global = multiscale.get("coordinateTransformations");
-    let global_scale = spatial(global, "scale", &axes).unwrap_or([1.0; 3]);
-    let global_translation = spatial(global, "translation", &axes);
+    let image = OmeImage::open(root)?;
+    let axes = ["z", "y", "x"].map(|name| image.axis(name));
+    let [Some(z), Some(y), Some(x)] = axes else {
+        return Err(Error::invalid(format!(
+            "{} has no z, y and x axes",
+            root.display()
+        )));
+    };
     let frame_of = |index: usize| -> Result<([f64; 3], Option<[f64; 3]>)> {
-        let dataset = datasets.get(index).ok_or_else(|| {
-            Error::invalid(format!(
-                "{} has {} levels and level {index} was asked for",
-                root.display(),
-                datasets.len()
-            ))
-        })?;
-        let transforms = dataset.get("coordinateTransformations");
-        let scale = spatial(transforms, "scale", &axes).ok_or_else(|| {
-            Error::invalid(format!(
-                "level {index} of {} has no z/y/x scale",
-                root.display()
-            ))
-        })?;
-        let translation = spatial(transforms, "translation", &axes);
-        // Global after per-dataset: p = g_s * (s * i + t) + g_t.
-        let composed_scale = std::array::from_fn(|a| global_scale[a] * scale[a]);
-        let composed_translation = match (translation, global_translation) {
-            (None, None) => None,
-            (t, g) => {
-                let t = t.unwrap_or([0.0; 3]);
-                let g = g.unwrap_or([0.0; 3]);
-                Some(std::array::from_fn(|a| global_scale[a] * t[a] + g[a]))
-            }
-        };
-        Ok((composed_scale, composed_translation))
+        let dataset = image
+            .dataset(index)
+            .map_err(|error| Error::invalid(format!("{}: {error}", root.display())))?;
+        let pick = |values: &[f64]| [values[z], values[y], values[x]];
+        Ok((
+            pick(&dataset.scale),
+            dataset.has_translation.then(|| pick(&dataset.translation)),
+        ))
     };
     let (scale0, translation0) = frame_of(0)?;
     let (scale, translation) = frame_of(level)?;

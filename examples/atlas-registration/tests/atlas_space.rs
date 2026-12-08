@@ -173,7 +173,8 @@ fn write_step(dir: &Path, fixed: Side, moving: Side, a: [f64; 3], t: [f64; 3]) {
     .unwrap();
 }
 
-/// A bare OME-Zarr group declaring `unit` on its axes (no arrays).
+/// A bare OME-Zarr group declaring `unit` on its axes, with level 0's array
+/// metadata but no chunks.
 fn write_unit_only(root: &Path, unit: &str, scale: [f64; 3], translation: [f64; 3]) {
     fs::create_dir_all(root).unwrap();
     let axes: Vec<_> = ["z", "y", "x"]
@@ -185,6 +186,13 @@ fn write_unit_only(root: &Path, unit: &str, scale: [f64; 3], translation: [f64; 
         "coordinateTransformations": [{"type": "scale", "scale": scale},
                                       {"type": "translation", "translation": translation}]}]}]}}});
     fs::write(root.join("zarr.json"), serde_json::to_vec(&json).unwrap()).unwrap();
+    fs::create_dir_all(root.join("0")).unwrap();
+    let array = serde_json::json!({"zarr_format": 3, "node_type": "array", "shape": [1, 1, 1]});
+    fs::write(
+        root.join("0/zarr.json"),
+        serde_json::to_vec(&array).unwrap(),
+    )
+    .unwrap();
 }
 
 fn sample_side(dir: &Path, unit: Option<&'static str>) -> Side {
