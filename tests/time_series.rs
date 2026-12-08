@@ -502,3 +502,37 @@ fn ngff_06_irregular_times_are_consumed_and_preserved_by_labels() {
         .unwrap();
     assert_eq!(saved, [0.0, 7.0, 31.0]);
 }
+
+/// The spacing and timeline compose the multiscale-wide transforms after the
+/// dataset's, axes are found ignoring case, and a level without a scale is
+/// refused rather than read as one.
+#[test]
+fn multiscale_transforms_compose_and_a_missing_scale_is_refused() {
+    let scratch = ScratchDir::new("time-series", "compose");
+    let image_root = scratch.path().join("image");
+    movie(&image_root);
+    let path = image_root.join("zarr.json");
+    let original: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut group = original.clone();
+    let multiscale = &mut group["attributes"]["ome"]["multiscales"][0];
+    for (axis, name) in ["T", "C", "Y", "X"].into_iter().enumerate() {
+        multiscale["axes"][axis]["name"] = json!(name);
+    }
+    multiscale["coordinateTransformations"] = json!([
+        {"type": "scale", "scale": [2.0, 1.0, 4.0, 4.0]},
+        {"type": "translation", "translation": [10.0, 0.0, 1.0, 1.0]}
+    ]);
+    fs::write(&path, serde_json::to_vec(&group).unwrap()).unwrap();
+    let source = TimeSeriesImage::open(&image_root).unwrap();
+    assert_eq!(source.n_frames(), T);
+    assert_eq!(source.spacing(0).unwrap(), [1.0, 2.0, 2.0]);
+    let timeline = source.timeline().unwrap();
+    assert_eq!(timeline[0].elapsed_seconds, Some(10.0));
+    assert_eq!(timeline[2].elapsed_seconds, Some(130.0));
+
+    let mut unscaled = original;
+    unscaled["attributes"]["ome"]["multiscales"][0]["datasets"][0]["coordinateTransformations"] =
+        json!([]);
+    fs::write(&path, serde_json::to_vec(&unscaled).unwrap()).unwrap();
+    assert!(TimeSeriesImage::open(&image_root).is_err());
+}

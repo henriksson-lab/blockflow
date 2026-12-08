@@ -1223,6 +1223,28 @@ fn dtype_from_zarr(data_type: &DataType, path: &str) -> Result<Dtype> {
 fn compression_of(array: &Stored, path: &str) -> Result<Compression> {
     let metadata = serde_json::to_value(array.metadata())
         .map_err(|error| Error::backend(format!("{path}: {error}")))?;
+    if metadata
+        .get("zarr_format")
+        .and_then(serde_json::Value::as_u64)
+        == Some(2)
+    {
+        // Zarr v2 (OME-Zarr 0.4): one numcodecs `compressor`, or none. Its
+        // configuration keys are the v3 codec's; `zlib` is described as gzip.
+        let codecs = match metadata.get("compressor") {
+            None | Some(serde_json::Value::Null) => Vec::new(),
+            Some(compressor) => {
+                let mut configuration = compressor.clone();
+                let id = configuration
+                    .as_object_mut()
+                    .and_then(|object| object.remove("id"))
+                    .and_then(|id| id.as_str().map(str::to_owned))
+                    .unwrap_or_default();
+                let name = if id == "zlib" { "gzip".into() } else { id };
+                vec![serde_json::json!({"name": name, "configuration": configuration})]
+            }
+        };
+        return compression_of_codecs(&codecs, path);
+    }
     let codecs = metadata
         .get("codecs")
         .and_then(serde_json::Value::as_array)

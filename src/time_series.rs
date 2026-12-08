@@ -28,6 +28,7 @@ use serde_json::{json, Map, Value};
 use zarrs::array::{Array as ZarrArray, ArraySubset};
 use zarrs::filesystem::FilesystemStore;
 
+use crate::ome_zarr::OmeImage;
 use crate::track::Frame;
 use crate::zarr_env::{Compression, SpatialAxis};
 use crate::zarr_layout::StorageLayout;
@@ -39,7 +40,13 @@ pub struct TimeLevel {
     pub path: String,
     /// The stored array's full shape, in source axis order.
     pub shape: Vec<usize>,
+    /// `[{"type":"scale",..},{"type":"translation",..}]` over every source
+    /// axis: the level's composed frame (dataset then multiscale transforms).
     pub coordinate_transformations: Value,
+    /// The composed scale, one entry per source axis.
+    pub scale: Vec<f64>,
+    /// The composed translation, one entry per source axis.
+    pub translation: Vec<f64>,
 }
 
 /// A multiscale image with a time axis, opened from its metadata.
@@ -63,29 +70,20 @@ impl TimeSeriesImage {
     /// as optional axes; `y` and `x` are required, spatial axes must be in
     /// `z, y, x` order, and any other axis must have length one.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
-        let root = root.into();
-        let metadata = read_json(&root.join("zarr.json"))?;
-        let multiscale = metadata
-            .pointer("/attributes/ome/multiscales/0")
-            .or_else(|| metadata.pointer("/attributes/multiscales/0"))
-            .ok_or_else(|| {
-                Error::invalid(format!("{} has no OME multiscales entry", root.display()))
-            })?;
+        let image = OmeImage::open(root.into())?;
+        let root = image.root().to_path_buf();
+        let multiscale = image.multiscale();
         let axes = multiscale_axes(multiscale)
             .ok_or_else(|| {
                 Error::invalid("OME multiscales entry has no axes or coordinate system")
             })?
             .clone();
-        let names = axes
+        let names: Vec<String> = image
+            .axes()
             .iter()
-            .map(|axis| {
-                axis.as_str()
-                    .or_else(|| axis.get("name").and_then(Value::as_str))
-                    .map(str::to_ascii_lowercase)
-                    .ok_or_else(|| Error::invalid("OME axis has no name"))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let find = |name: &str| names.iter().position(|n| n == name);
+            .map(|axis| axis.name.to_ascii_lowercase())
+            .collect();
+        let find = |name: &str| image.axis(name);
         let (Some(y), Some(x)) = (find("y"), find("x")) else {
             return Err(Error::invalid(format!(
                 "OME image {} needs y and x axes; it has {names:?}",
@@ -99,54 +97,27 @@ impl TimeSeriesImage {
             )));
         }
         let mut levels = Vec::new();
-        for dataset in multiscale
-            .get("datasets")
-            .and_then(Value::as_array)
-            .ok_or_else(|| Error::invalid("OME multiscales entry has no datasets"))?
-        {
-            let path = dataset
-                .get("path")
-                .and_then(Value::as_str)
-                .ok_or_else(|| Error::invalid("multiscale dataset has no path"))?
-                .to_owned();
-            let array = read_json(&root.join(&path).join("zarr.json"))?;
-            let shape = array
-                .get("shape")
-                .and_then(Value::as_array)
-                .ok_or_else(|| Error::invalid(format!("OME level {path} has no shape")))?
-                .iter()
-                .map(|v| {
-                    v.as_u64()
-                        .map(|v| v as usize)
-                        .ok_or_else(|| Error::invalid(format!("OME level {path} has a bad shape")))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            if shape.len() != names.len() {
-                return Err(Error::invalid(format!(
-                    "OME level {path} has rank {} but {} axes",
-                    shape.len(),
-                    names.len()
-                )));
-            }
+        for dataset in image.datasets() {
+            let path = &dataset.path;
+            let shape = &dataset.shape;
             for (axis, name) in names.iter().enumerate() {
                 if !["t", "c", "z", "y", "x"].contains(&name.as_str()) && shape[axis] != 1 {
                     return Err(Error::invalid(format!(
-                        "OME axis {name} has length {}; only t, c, z, y, x may be longer than one",
+                        "OME axis {name} of level {path} has length {}; only t, c, z, y, x may be longer than one",
                         shape[axis]
                     )));
                 }
             }
             levels.push(TimeLevel {
-                path,
-                shape,
-                coordinate_transformations: dataset
-                    .get("coordinateTransformations")
-                    .cloned()
-                    .unwrap_or(Value::Array(Vec::new())),
+                path: path.clone(),
+                shape: shape.clone(),
+                coordinate_transformations: json!([
+                    {"type": "scale", "scale": dataset.scale},
+                    {"type": "translation", "translation": dataset.translation}
+                ]),
+                scale: dataset.scale.clone(),
+                translation: dataset.translation.clone(),
             });
-        }
-        if levels.is_empty() {
-            return Err(Error::invalid("OME image has no levels"));
         }
         let t = find("t");
         let c = find("c");
@@ -160,11 +131,8 @@ impl TimeSeriesImage {
                 }
             }
         }
-        let ngff_06 = metadata
-            .pointer("/attributes/ome/version")
-            .and_then(Value::as_str)
-            == Some("0.6");
-        let mut image = Self {
+        let ngff_06 = image.version() == Some("0.6");
+        let mut image_series = Self {
             root,
             axes,
             names,
@@ -177,8 +145,8 @@ impl TimeSeriesImage {
             timeline: Vec::new(),
             ngff_06,
         };
-        image.timeline = image.read_timeline(multiscale)?;
-        Ok(image)
+        image_series.timeline = image_series.read_timeline(image.multiscale())?;
+        Ok(image_series)
     }
 
     pub fn root(&self) -> &Path {
@@ -214,8 +182,9 @@ impl TimeSeriesImage {
         ])
     }
 
-    /// Physical voxel size `[z, y, x]` at `level`, from its scale transform;
-    /// `1` for an absent axis or an absent transform.
+    /// Physical voxel size `[z, y, x]` at `level`, from its composed scale
+    /// (dataset and multiscale transforms); `1` for an absent z axis. A level
+    /// without a scale is refused when the image is opened.
     pub fn spacing(&self, level: usize) -> Result<[f64; 3]> {
         let scale = self.scale(level)?;
         Ok([
@@ -285,44 +254,11 @@ impl TimeSeriesImage {
     }
 
     fn scale(&self, level: usize) -> Result<Vec<f64>> {
-        let rank = self.names.len();
-        let scale = find_transform_values(&self.level(level)?.coordinate_transformations, "scale")
-            .map(|values| {
-                values
-                    .iter()
-                    .map(|v| v.as_f64().unwrap_or(1.0))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_else(|| vec![1.0; rank]);
-        if scale.len() != rank {
-            return Err(Error::invalid(format!(
-                "scale transform has {} entries for {rank} axes",
-                scale.len()
-            )));
-        }
-        Ok(scale)
+        Ok(self.level(level)?.scale.clone())
     }
 
     fn translation(&self, level: usize) -> Result<Vec<f64>> {
-        let rank = self.names.len();
-        let values = find_transform_values(
-            &self.level(level)?.coordinate_transformations,
-            "translation",
-        )
-        .map(|values| {
-            values
-                .iter()
-                .map(|value| value.as_f64().unwrap_or(0.0))
-                .collect()
-        })
-        .unwrap_or_else(|| vec![0.0; rank]);
-        if values.len() != rank {
-            return Err(Error::invalid(format!(
-                "translation transform has {} entries for {rank} axes",
-                values.len()
-            )));
-        }
-        Ok(values)
+        Ok(self.level(level)?.translation.clone())
     }
 
     fn read_timeline(&self, multiscale: &Value) -> Result<Vec<Frame>> {
@@ -402,18 +338,6 @@ fn multiscale_axes(multiscale: &Value) -> Option<&Vec<Value>> {
                 .pointer("/coordinateSystems/0/axes")
                 .and_then(Value::as_array)
         })
-}
-
-fn find_transform_values<'a>(transforms: &'a Value, kind: &str) -> Option<&'a Vec<Value>> {
-    transforms.as_array()?.iter().find_map(|transform| {
-        if transform.get("type").and_then(Value::as_str) == Some(kind) {
-            transform.get(kind)?.as_array()
-        } else if transform.get("type").and_then(Value::as_str) == Some("sequence") {
-            find_transform_values(transform.get("transformations")?, kind)
-        } else {
-            None
-        }
-    })
 }
 
 fn time_coordinate_path(multiscale: &Value, time_axis: usize) -> Option<&str> {

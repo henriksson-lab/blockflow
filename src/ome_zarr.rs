@@ -35,34 +35,120 @@ pub fn ensure_zarr_group(root: &Path) -> Result<()> {
     .map_err(Error::backend)
 }
 
-#[derive(Clone, Debug)]
-pub struct OmeVolumeLevel {
+/// One axis of an OME multiscale image, as declared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OmeAxis {
+    /// The name as written (compare with [`OmeAxis::is`], which ignores case).
+    pub name: String,
+    /// The axis `type` (`space`, `time`, `channel`, ...), when declared.
+    pub kind: Option<String>,
+    /// The axis `unit` as written (`micrometer`, `nanometer`, `second`, ...),
+    /// when declared. Convert lengths with [`micrometres_per_unit`].
+    pub unit: Option<String>,
+}
+
+impl OmeAxis {
+    /// Whether this axis is called `name`, ignoring ASCII case.
+    pub fn is(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+    }
+
+    /// NGFF axis JSON for this axis under `name`, keeping its type and unit.
+    pub fn to_json(&self, name: &str) -> Value {
+        let mut axis = Map::new();
+        axis.insert("name".into(), Value::String(name.into()));
+        if let Some(kind) = &self.kind {
+            axis.insert("type".into(), Value::String(kind.clone()));
+        }
+        if let Some(unit) = &self.unit {
+            axis.insert("unit".into(), Value::String(unit.clone()));
+        }
+        Value::Object(axis)
+    }
+}
+
+/// Micrometres in one `unit`, for the NGFF (UDUNITS-2) length units and their
+/// common abbreviations; `None` for anything else, including time units.
+pub fn micrometres_per_unit(unit: &str) -> Option<f64> {
+    Some(match unit.trim() {
+        "angstrom" | "Å" => 1e-4,
+        "picometer" | "picometre" | "pm" => 1e-6,
+        "nanometer" | "nanometre" | "nm" => 1e-3,
+        "micrometer" | "micrometre" | "micron" | "µm" | "μm" | "um" => 1.0,
+        "millimeter" | "millimetre" | "mm" => 1e3,
+        "centimeter" | "centimetre" | "cm" => 1e4,
+        "decimeter" | "decimetre" | "dm" => 1e5,
+        "meter" | "metre" | "m" => 1e6,
+        "kilometer" | "kilometre" | "km" => 1e9,
+        "inch" | "in" => 25_400.0,
+        "foot" | "ft" => 304_800.0,
+        "yard" => 914_400.0,
+        "mile" => 1_609_344_000.0,
+        _ => return None,
+    })
+}
+
+/// One level (dataset) of an OME multiscale image.
+///
+/// `scale` and `translation` are the *composed* physical frame of the level,
+/// one entry per source axis: the dataset's own transforms followed by the
+/// multiscale-wide ones, with `sequence`s flattened, so that
+/// `physical = index * scale + translation`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OmeDataset {
     pub path: String,
-    pub shape: [usize; 3],
-    pub coordinate_transformations: Value,
+    /// The stored array's shape, in source axis order.
+    pub shape: Vec<usize>,
+    pub scale: Vec<f64>,
+    pub translation: Vec<f64>,
+    /// Whether any translation was declared (on the dataset or the
+    /// multiscale); `translation` is zero when none was.
+    pub has_translation: bool,
 }
 
+/// The metadata of one OME-Zarr multiscale image: the one shared reader.
+///
+/// Opens Zarr v3 (`zarr.json`, OME-Zarr 0.5 and the 0.6 coordinate-system
+/// form) and Zarr v2 (`.zattrs`/`.zarray`, OME-Zarr 0.4), either as the image
+/// group itself or as the first series of a `bioformats2raw` collection.
+/// Axes are found by name ignoring case ([`Self::axis`]). Each level's frame is
+/// composed from dataset-level and multiscale-level `coordinateTransformations`
+/// looked up by type, never by position. A level without a scale, or with a
+/// scale or translation shorter than the axes, is refused rather than defaulted.
 #[derive(Clone, Debug)]
-pub struct OmeVolumePyramid {
+pub struct OmeImage {
     root: PathBuf,
-    // usize::MAX denotes an absent z axis exposed as a singleton.
-    spatial_axes: [usize; 3],
-    fixed: Vec<(usize, usize)>,
-    levels: Vec<OmeVolumeLevel>,
+    zarr_format: u8,
+    version: Option<String>,
+    multiscale: Value,
+    axes: Vec<OmeAxis>,
+    datasets: Vec<OmeDataset>,
 }
 
-impl OmeVolumePyramid {
-    /// Select one channel and time point from the first OME multiscale image.
-    /// Missing `c` or `t` axes are accepted only for index zero. Any other
-    /// non-spatial axis must have length one. A missing z axis is a singleton
-    /// plane; y and x remain required.
-    pub fn open(root: impl Into<PathBuf>, channel: usize, time: usize) -> Result<Self> {
-        let container_root = root.into();
-        let (root, metadata) = locate_image_group(&container_root)?;
-        let multiscale = metadata
-            .pointer("/attributes/ome/multiscales/0")
-            .or_else(|| metadata.pointer("/attributes/multiscales/0"))
-            .ok_or_else(|| Error::invalid("root metadata has no OME multiscales entry"))?;
+impl OmeImage {
+    /// Read the first multiscale image at `container`.
+    pub fn open(container: impl AsRef<Path>) -> Result<Self> {
+        let container = container.as_ref();
+        let root = resolve_ome_image_group(container)?;
+        let (zarr_format, attributes) = if root.join("zarr.json").is_file() {
+            let metadata = read_json(&root.join("zarr.json"))?;
+            let attributes = metadata.get("attributes").cloned().unwrap_or(Value::Null);
+            (3, attributes)
+        } else {
+            (2, read_json(&root.join(".zattrs"))?)
+        };
+        let multiscale = attributes
+            .pointer("/ome/multiscales/0")
+            .or_else(|| attributes.pointer("/multiscales/0"))
+            .cloned()
+            .ok_or_else(|| {
+                Error::invalid(format!("{} has no OME multiscales entry", root.display()))
+            })?;
+        let version = attributes
+            .pointer("/ome/version")
+            .or_else(|| multiscale.get("version"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let axes = multiscale
             .get("axes")
             .and_then(Value::as_array)
@@ -75,13 +161,382 @@ impl OmeVolumePyramid {
                 Error::invalid("OME multiscales entry has no axes or coordinate system")
             })?
             .iter()
-            .map(|axis| {
-                axis.as_str()
-                    .or_else(|| axis.get("name").and_then(Value::as_str))
-                    .map(str::to_ascii_lowercase)
-                    .ok_or_else(|| Error::invalid("OME axis has no name"))
-            })
+            .map(parse_axis)
             .collect::<Result<Vec<_>>>()?;
+        for (index, axis) in axes.iter().enumerate() {
+            if axes[..index].iter().any(|other| other.is(&axis.name)) {
+                return Err(Error::invalid(format!(
+                    "OME axis {:?} is declared twice (names are compared ignoring case)",
+                    axis.name
+                )));
+            }
+        }
+        let rank = axes.len();
+        let global = flatten_transforms(multiscale.get("coordinateTransformations"))
+            .map_err(|error| Error::invalid(format!("multiscale {error}")))?;
+        let mut datasets = Vec::new();
+        for dataset in multiscale
+            .get("datasets")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::invalid("OME multiscales entry has no datasets"))?
+        {
+            let path = dataset
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Error::invalid("multiscale dataset has no path"))?
+                .to_owned();
+            let shape = array_shape(&root.join(&path))
+                .map_err(|error| Error::invalid(format!("OME level {path}: {error}")))?;
+            if shape.len() != rank {
+                return Err(Error::invalid(format!(
+                    "OME level {path} has rank {}, but {rank} axes are declared",
+                    shape.len()
+                )));
+            }
+            let own = flatten_transforms(dataset.get("coordinateTransformations"))
+                .map_err(|error| Error::invalid(format!("OME level {path}: {error}")))?;
+            let frame = compose_level(&own, &global, rank)
+                .map_err(|error| Error::invalid(format!("OME level {path}: {error}")))?;
+            datasets.push(OmeDataset {
+                path,
+                shape,
+                scale: frame.0,
+                translation: frame.1,
+                has_translation: frame.2,
+            });
+        }
+        if datasets.is_empty() {
+            return Err(Error::invalid("OME multiscales entry lists no datasets"));
+        }
+        Ok(Self {
+            root,
+            zarr_format,
+            version,
+            multiscale,
+            axes,
+            datasets,
+        })
+    }
+
+    /// The image group (the collection's series when a collection was given).
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// 2 for `.zattrs`/`.zarray` (OME-Zarr 0.4), 3 for `zarr.json`.
+    pub fn zarr_format(&self) -> u8 {
+        self.zarr_format
+    }
+
+    /// The OME-Zarr version, when declared.
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_deref()
+    }
+
+    /// The raw `multiscales[0]` entry, for keys this reader does not interpret.
+    pub fn multiscale(&self) -> &Value {
+        &self.multiscale
+    }
+
+    pub fn axes(&self) -> &[OmeAxis] {
+        &self.axes
+    }
+
+    /// The index of the axis called `name`, ignoring ASCII case.
+    pub fn axis(&self, name: &str) -> Option<usize> {
+        self.axes.iter().position(|axis| axis.is(name))
+    }
+
+    pub fn datasets(&self) -> &[OmeDataset] {
+        &self.datasets
+    }
+
+    pub fn dataset(&self, level: usize) -> Result<&OmeDataset> {
+        self.datasets.get(level).ok_or_else(|| {
+            Error::invalid(format!(
+                "OME image has {} levels; level {level} was asked for",
+                self.datasets.len()
+            ))
+        })
+    }
+}
+
+fn parse_axis(axis: &Value) -> Result<OmeAxis> {
+    if let Some(name) = axis.as_str() {
+        // OME-Zarr 0.3 named axes only.
+        return Ok(OmeAxis {
+            name: name.to_owned(),
+            kind: None,
+            unit: None,
+        });
+    }
+    let text = |key: &str| axis.get(key).and_then(Value::as_str).map(str::to_owned);
+    Ok(OmeAxis {
+        name: text("name").ok_or_else(|| Error::invalid("OME axis has no name"))?,
+        kind: text("type"),
+        unit: text("unit"),
+    })
+}
+
+/// The shape of the Zarr array in `dir`, from `zarr.json` or `.zarray`.
+fn array_shape(dir: &Path) -> Result<Vec<usize>> {
+    let metadata = if dir.join("zarr.json").is_file() {
+        read_json(&dir.join("zarr.json"))?
+    } else if dir.join(".zarray").is_file() {
+        read_json(&dir.join(".zarray"))?
+    } else {
+        return Err(Error::invalid(format!(
+            "{} holds neither zarr.json nor .zarray",
+            dir.display()
+        )));
+    };
+    metadata
+        .get("shape")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::invalid("array metadata has no shape"))?
+        .iter()
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|value| usize::try_from(value).ok())
+                .ok_or_else(|| Error::invalid("array metadata has an invalid shape"))
+        })
+        .collect()
+}
+
+/// One affine step of a level's frame, after flattening `sequence`s:
+/// a `scale` (`scale == true`) or a `translation` over the axes listed, or
+/// over every axis when `axes` is `None`.
+#[derive(Clone, Debug)]
+struct Step {
+    scale: bool,
+    values: Vec<f64>,
+    axes: Option<Vec<usize>>,
+}
+
+/// The steps of a `coordinateTransformations` list in application order.
+///
+/// `identity` contributes nothing. An NGFF 0.6 `byDimension` applies its
+/// scale/translation/identity parts to their output axes and skips a
+/// `coordinates` part (a lookup, e.g. acquired time stamps, which callers
+/// read separately). Any other type is refused.
+fn flatten_transforms(transforms: Option<&Value>) -> std::result::Result<Vec<Step>, String> {
+    fn numbers(values: &Value, kind: &str) -> std::result::Result<Vec<f64>, String> {
+        values
+            .as_array()
+            .ok_or_else(|| {
+                format!("{kind} transform has no {kind} array (a path is not supported)")
+            })?
+            .iter()
+            .map(|value| {
+                value
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| format!("{kind} transform has a non-finite entry {value}"))
+            })
+            .collect()
+    }
+    fn walk(
+        transform: &Value,
+        axes: Option<Vec<usize>>,
+        out: &mut Vec<Step>,
+    ) -> std::result::Result<(), String> {
+        let kind = transform
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("coordinate transform has no type: {transform}"))?;
+        match kind {
+            "scale" | "translation" => {
+                let values = numbers(
+                    transform
+                        .get(kind)
+                        .ok_or_else(|| format!("{kind} transform has no {kind} array"))?,
+                    kind,
+                )?;
+                out.push(Step {
+                    scale: kind == "scale",
+                    values,
+                    axes,
+                });
+            }
+            "identity" => {}
+            "sequence" => {
+                for nested in transform
+                    .get("transformations")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "sequence transform has no transformations".to_string())?
+                {
+                    walk(nested, axes.clone(), out)?;
+                }
+            }
+            "byDimension" if axes.is_none() => {
+                for part in transform
+                    .get("transformations")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "byDimension transform has no transformations".to_string())?
+                {
+                    let indices = |key: &str| -> std::result::Result<Vec<usize>, String> {
+                        part.get(key)
+                            .and_then(Value::as_array)
+                            .ok_or_else(|| format!("byDimension part has no {key}"))?
+                            .iter()
+                            .map(|v| {
+                                v.as_u64().map(|v| v as usize).ok_or_else(|| {
+                                    format!("byDimension {key} entry {v} is not an index")
+                                })
+                            })
+                            .collect()
+                    };
+                    let inputs = indices("inputAxes")?;
+                    let outputs = indices("outputAxes")?;
+                    let inner = part
+                        .get("transformation")
+                        .ok_or_else(|| "byDimension part has no transformation".to_string())?;
+                    if inner.get("type").and_then(Value::as_str) == Some("coordinates") {
+                        continue;
+                    }
+                    if inputs != outputs {
+                        return Err("byDimension parts that reorder axes are not supported".into());
+                    }
+                    walk(inner, Some(outputs), out)?;
+                }
+            }
+            other => {
+                return Err(format!(
+                    "coordinate transform type {other:?} is not supported \
+                     (scale, translation, identity, sequence and byDimension are)"
+                ))
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    let Some(transforms) = transforms else {
+        return Ok(out);
+    };
+    for transform in transforms
+        .as_array()
+        .ok_or_else(|| "coordinateTransformations is not a list".to_string())?
+    {
+        walk(transform, None, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// Compose a dataset's steps then the multiscale's into `(scale, translation,
+/// any translation declared)` over `rank` axes. The dataset must declare a
+/// scale; every vector must cover its axes exactly.
+fn compose_level(
+    own: &[Step],
+    global: &[Step],
+    rank: usize,
+) -> std::result::Result<(Vec<f64>, Vec<f64>, bool), String> {
+    if !own.iter().any(|step| step.scale && step.axes.is_none()) {
+        return Err("no scale transform; OME-Zarr requires one per dataset, \
+                    and a voxel size is not guessed"
+            .into());
+    }
+    let mut scale = vec![1.0; rank];
+    let mut translation = vec![0.0; rank];
+    let mut translated = false;
+    for Step {
+        scale: is_scale,
+        values,
+        axes,
+    } in own.iter().chain(global)
+    {
+        let kind = if *is_scale { "scale" } else { "translation" };
+        let targets: Vec<usize> = match axes {
+            Some(axes) => axes.clone(),
+            None => (0..rank).collect(),
+        };
+        if values.len() != targets.len() || targets.iter().any(|&axis| axis >= rank) {
+            return Err(format!(
+                "{kind} has {} entries for {} axes",
+                values.len(),
+                targets.len()
+            ));
+        }
+        for (&axis, &value) in targets.iter().zip(values) {
+            if *is_scale {
+                if value <= 0.0 {
+                    return Err(format!("scale entry {value} is not positive"));
+                }
+                scale[axis] *= value;
+                translation[axis] *= value;
+            } else {
+                translation[axis] += value;
+                translated = true;
+            }
+        }
+    }
+    Ok((scale, translation, translated))
+}
+
+/// One level of an [`OmeVolumePyramid`], projected onto `[z, y, x]`.
+#[derive(Clone, Debug)]
+pub struct OmeVolumeLevel {
+    pub path: String,
+    pub shape: [usize; 3],
+    /// `[{"type":"scale",..},{"type":"translation",..}]` over `[z, y, x]`:
+    /// the level's composed frame (dataset then multiscale transforms), so a
+    /// label or derived image can carry it as its only dataset transform.
+    pub coordinate_transformations: Value,
+    /// The composed physical voxel size, `[z, y, x]`.
+    pub scale: [f64; 3],
+    /// The composed physical position of voxel 0, `[z, y, x]`.
+    pub translation: [f64; 3],
+    /// The spatial axes' units as declared, `[z, y, x]`. An absent z axis
+    /// (a 2-D image exposed as one plane) takes the y unit, its scale being 1.
+    pub units: [Option<String>; 3],
+}
+
+impl OmeVolumeLevel {
+    /// [`Self::scale`] in micrometres, converted by each axis' unit. Refuses an
+    /// axis whose unit is missing or not a length, rather than assuming µm.
+    pub fn scale_um(&self) -> Result<[f64; 3]> {
+        let mut out = [0.0; 3];
+        for (axis, name) in ["z", "y", "x"].into_iter().enumerate() {
+            let unit = self.units[axis].as_deref().ok_or_else(|| {
+                Error::invalid(format!(
+                    "OME axis {name} declares no unit, so its spacing {} cannot be read \
+                     as micrometres; add a unit to the image's axes or give the spacing explicitly",
+                    self.scale[axis]
+                ))
+            })?;
+            let factor = micrometres_per_unit(unit).ok_or_else(|| {
+                Error::invalid(format!(
+                    "OME axis {name} has unit {unit:?}, which is not a known length unit"
+                ))
+            })?;
+            out[axis] = self.scale[axis] * factor;
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct OmeVolumePyramid {
+    image: OmeImage,
+    // usize::MAX denotes an absent z axis exposed as a singleton.
+    spatial_axes: [usize; 3],
+    fixed: Vec<(usize, usize)>,
+    levels: Vec<OmeVolumeLevel>,
+}
+
+impl OmeVolumePyramid {
+    /// Select one channel and time point from the first OME multiscale image
+    /// (Zarr v3 or v2; see [`OmeImage`]). Axes are matched by name ignoring
+    /// case. Missing `c` or `t` axes are accepted only for index zero. Any
+    /// other non-spatial axis must have length one. A missing z axis is a
+    /// singleton plane; y and x remain required.
+    pub fn open(root: impl Into<PathBuf>, channel: usize, time: usize) -> Result<Self> {
+        let image = OmeImage::open(root.into())?;
+        let axes: Vec<String> = image
+            .axes()
+            .iter()
+            .map(|axis| axis.name.to_ascii_lowercase())
+            .collect();
         let axis = |name: &str| {
             axes.iter()
                 .position(|candidate| candidate == name)
@@ -101,41 +556,20 @@ impl OmeVolumePyramid {
                 "OME spatial axes must occur in z,y,x order; got {spatial_axes:?} in {axes:?}"
             )));
         }
-        let datasets = multiscale
-            .get("datasets")
-            .and_then(Value::as_array)
-            .ok_or_else(|| Error::invalid("OME multiscales entry has no datasets"))?;
-        let mut levels = Vec::with_capacity(datasets.len());
+        let unit = |axis: usize| image.axes()[axis].unit.clone();
+        let units = [
+            if spatial_axes[0] == usize::MAX {
+                unit(spatial_axes[1])
+            } else {
+                unit(spatial_axes[0])
+            },
+            unit(spatial_axes[1]),
+            unit(spatial_axes[2]),
+        ];
+        let mut levels = Vec::with_capacity(image.datasets().len());
         let mut fixed = None;
-        for dataset in datasets {
-            let path = dataset
-                .get("path")
-                .and_then(Value::as_str)
-                .ok_or_else(|| Error::invalid("multiscale dataset has no path"))?
-                .to_owned();
-            let array = read_json(&root.join(&path).join("zarr.json"))?;
-            let source_shape = array
-                .get("shape")
-                .and_then(Value::as_array)
-                .ok_or_else(|| Error::invalid(format!("OME level {path} has no array shape")))?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .and_then(|value| usize::try_from(value).ok())
-                        .ok_or_else(|| {
-                            Error::invalid(format!("OME level {path} has invalid shape"))
-                        })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            if source_shape.len() != axes.len() {
-                return Err(Error::invalid(format!(
-                    "OME level {path} has rank {}, but {} axes are declared",
-                    source_shape.len(),
-                    axes.len()
-                )));
-            }
-            let selected = fixed_indices(&axes, &source_shape, spatial_axes, channel, time)?;
+        for dataset in image.datasets() {
+            let selected = fixed_indices(&axes, &dataset.shape, spatial_axes, channel, time)?;
             if let Some(expected) = &fixed {
                 if expected != &selected {
                     return Err(Error::invalid(
@@ -145,23 +579,37 @@ impl OmeVolumePyramid {
             } else {
                 fixed = Some(selected);
             }
+            let pick = |values: &[f64], absent: f64| {
+                spatial_axes.map(|axis| {
+                    if axis == usize::MAX {
+                        absent
+                    } else {
+                        values[axis]
+                    }
+                })
+            };
+            let scale = pick(&dataset.scale, 1.0);
+            let translation = pick(&dataset.translation, 0.0);
             levels.push(OmeVolumeLevel {
-                path,
+                path: dataset.path.clone(),
                 shape: spatial_axes.map(|axis| {
                     if axis == usize::MAX {
                         1
                     } else {
-                        source_shape[axis]
+                        dataset.shape[axis]
                     }
                 }),
-                coordinate_transformations: project_transforms(
-                    dataset.get("coordinateTransformations"),
-                    spatial_axes,
-                ),
+                coordinate_transformations: json!([
+                    {"type": "scale", "scale": scale},
+                    {"type": "translation", "translation": translation}
+                ]),
+                scale,
+                translation,
+                units: units.clone(),
             });
         }
         Ok(Self {
-            root,
+            image,
             spatial_axes,
             fixed: fixed.unwrap_or_default(),
             levels,
@@ -172,12 +620,45 @@ impl OmeVolumePyramid {
         &self.levels
     }
 
+    /// The whole image's metadata, all axes included.
+    pub fn image(&self) -> &OmeImage {
+        &self.image
+    }
+
     /// Zarr group that owns the multiscale image.
     ///
     /// Derived labels and tables belong below this group. It can differ from
     /// the path passed to [`Self::open`] when that path is an image collection.
     pub fn image_root(&self) -> &Path {
-        &self.root
+        self.image.root()
+    }
+
+    /// The `[z, y, x]` axes, named in lower case, with their declared type
+    /// and unit. An absent z axis is reported as a `space` axis with the y unit.
+    pub fn spatial_axes(&self) -> [OmeAxis; 3] {
+        let names = ["z", "y", "x"];
+        std::array::from_fn(|slot| {
+            let axis = self.spatial_axes[slot];
+            if axis == usize::MAX {
+                OmeAxis {
+                    name: names[slot].into(),
+                    kind: Some("space".into()),
+                    unit: self.levels.first().and_then(|level| level.units[0].clone()),
+                }
+            } else {
+                let declared = &self.image.axes()[axis];
+                OmeAxis {
+                    name: names[slot].into(),
+                    kind: declared.kind.clone(),
+                    unit: declared.unit.clone(),
+                }
+            }
+        })
+    }
+
+    /// Whether the image has a real z axis (otherwise z is a singleton).
+    pub fn has_z(&self) -> bool {
+        self.spatial_axes[0] != usize::MAX
     }
 
     /// Relative NGFF image path from a sibling `labels/<name>` group.
@@ -190,47 +671,60 @@ impl OmeVolumePyramid {
             .levels
             .get(level)
             .ok_or_else(|| Error::invalid(format!("OME pyramid has no level {level}")))?;
-        Ok(AttachedImage::at(self.root.join(&level.path)).selected(
-            self.spatial_axes.map(|axis| {
-                if axis == usize::MAX {
-                    crate::zarr_env::SpatialAxis::Singleton
-                } else {
-                    crate::zarr_env::SpatialAxis::Source(axis)
-                }
-            }),
-            self.fixed.clone(),
-        ))
+        Ok(
+            AttachedImage::at(self.image_root().join(&level.path)).selected(
+                self.spatial_axes.map(|axis| {
+                    if axis == usize::MAX {
+                        crate::zarr_env::SpatialAxis::Singleton
+                    } else {
+                        crate::zarr_env::SpatialAxis::Source(axis)
+                    }
+                }),
+                self.fixed.clone(),
+            ),
+        )
     }
 
+    /// The level-0 voxel volume in the image's units (cubed).
     pub fn voxel_volume(&self) -> f64 {
         self.voxel_size().iter().product()
     }
 
-    /// Level-0 physical spacing in `[z, y, x]` order. Unitless arrays use one.
+    /// Level-0 physical spacing in `[z, y, x]` order, in the axes' units
+    /// (composed from dataset and multiscale transforms; never defaulted —
+    /// [`Self::open`] refuses a level without a scale). An absent z axis has
+    /// spacing one.
     pub fn voxel_size(&self) -> [f64; 3] {
-        self.levels
-            .first()
-            .and_then(|level| level.coordinate_transformations.as_array())
-            .and_then(|rows| {
-                rows.iter()
-                    .find(|row| row.get("type").and_then(Value::as_str) == Some("scale"))
-            })
-            .and_then(|row| row.get("scale"))
-            .and_then(Value::as_array)
-            .and_then(|scale| {
-                Some([
-                    scale.first()?.as_f64()?,
-                    scale.get(1)?.as_f64()?,
-                    scale.get(2)?.as_f64()?,
-                ])
-            })
-            .unwrap_or([1.0; 3])
+        self.levels[0].scale
+    }
+
+    /// [`Self::voxel_size`] in micrometres, for parameters given in µm.
+    /// Refuses missing or non-length units; see [`OmeVolumeLevel::scale_um`].
+    pub fn voxel_size_um(&self) -> Result<[f64; 3]> {
+        self.levels[0].scale_um()
     }
 }
 
 /// Write OME-Zarr 0.5 metadata for a label pyramid whose numbered levels have
-/// the same shapes and transforms as `levels`.
+/// the same shapes and transforms as `levels`; the axes carry the levels'
+/// units (none when the image declares none).
 pub fn write_label_metadata(root: &Path, levels: &[OmeVolumeLevel], source: &str) -> Result<()> {
+    let units = levels
+        .first()
+        .map(|level| level.units.clone())
+        .unwrap_or_default();
+    let axes = ["z", "y", "x"]
+        .into_iter()
+        .zip(units)
+        .map(|(name, unit)| {
+            OmeAxis {
+                name: name.into(),
+                kind: Some("space".into()),
+                unit,
+            }
+            .to_json(name)
+        })
+        .collect::<Vec<_>>();
     let datasets = levels
         .iter()
         .enumerate()
@@ -249,11 +743,7 @@ pub fn write_label_metadata(root: &Path, levels: &[OmeVolumeLevel], source: &str
                 "version": "0.5",
                 "multiscales": [{
                     "version": "0.5",
-                    "axes": [
-                        {"name":"z", "type":"space", "unit":"micrometer"},
-                        {"name":"y", "type":"space", "unit":"micrometer"},
-                        {"name":"x", "type":"space", "unit":"micrometer"}
-                    ],
+                    "axes": axes,
                     "datasets": datasets
                 }]
             },
@@ -569,45 +1059,6 @@ fn fixed_indices(
     Ok(fixed)
 }
 
-fn project_transforms(transforms: Option<&Value>, spatial: [usize; 3]) -> Value {
-    fn collect(rows: &[Value], spatial: [usize; 3], out: &mut Vec<Value>) {
-        for transform in rows {
-            if transform.get("type").and_then(Value::as_str) == Some("sequence") {
-                if let Some(nested) = transform.get("transformations").and_then(Value::as_array) {
-                    collect(nested, spatial, out);
-                }
-                continue;
-            }
-            let projected = (|| {
-                let kind = transform.get("type")?.as_str()?;
-                let key = match kind {
-                    "scale" => "scale",
-                    "translation" => "translation",
-                    _ => return None,
-                };
-                let values = transform.get(key)?.as_array()?;
-                let default = Value::from(if kind == "scale" { 1 } else { 0 });
-                let projected = spatial
-                    .iter()
-                    .map(|&axis| values.get(axis).cloned().unwrap_or_else(|| default.clone()))
-                    .collect();
-                let mut object = Map::new();
-                object.insert("type".into(), Value::String(kind.into()));
-                object.insert(key.into(), Value::Array(projected));
-                Some(Value::Object(object))
-            })();
-            if let Some(projected) = projected {
-                out.push(projected);
-            }
-        }
-    }
-    let mut projected = Vec::new();
-    if let Some(rows) = transforms.and_then(Value::as_array) {
-        collect(rows, spatial, &mut projected);
-    }
-    Value::Array(projected)
-}
-
 fn read_json(path: &Path) -> Result<Value> {
     serde_json::from_slice(&fs::read(path).map_err(Error::backend)?).map_err(Error::backend)
 }
@@ -653,7 +1104,8 @@ mod publish_tests {
                 "node_type": "group",
                 "attributes": {"ome": {"multiscales": [{
                     "axes": [{"name":"y","type":"space"},{"name":"x","type":"space"}],
-                    "datasets": [{"path":"0"}]
+                    "datasets": [{"path":"0","coordinateTransformations":[
+                        {"type":"scale","scale":[1.0,1.0]}]}]
                 }]}}
             }))
             .unwrap(),
@@ -690,6 +1142,204 @@ mod publish_tests {
         )
         .unwrap();
         assert_eq!(resolve_ome_image_group(&image_v2).unwrap(), image_v2);
+    }
+
+    fn write(path: &Path, value: &Value) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
+    }
+
+    fn v3_array(path: &Path, shape: &[usize]) {
+        write(
+            &path.join("zarr.json"),
+            &json!({"zarr_format": 3, "node_type": "array", "shape": shape}),
+        );
+    }
+
+    /// Multiscale-level transforms, a dataset `sequence`, transforms not in
+    /// scale-then-translation position, uppercase axis names and nanometres.
+    #[test]
+    fn the_reader_composes_dataset_then_multiscale_transforms() {
+        let root = TestRoot(
+            std::env::temp_dir().join(format!("blockflow-ome-compose-{}", std::process::id())),
+        );
+        let image = root.0.join("image.ome.zarr");
+        write(
+            &image.join("zarr.json"),
+            &json!({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {
+                "version": "0.5",
+                "multiscales": [{
+                    "axes": [
+                        {"name": "C", "type": "channel"},
+                        {"name": "Z", "type": "space", "unit": "nanometer"},
+                        {"name": "Y", "type": "space", "unit": "nanometer"},
+                        {"name": "X", "type": "space", "unit": "nanometer"}
+                    ],
+                    "coordinateTransformations": [
+                        {"type": "translation", "translation": [0, 1, 1, 1]},
+                        {"type": "scale", "scale": [1, 2, 2, 2]}
+                    ],
+                    "datasets": [
+                        {"path": "0", "coordinateTransformations": [{"type": "sequence",
+                            "transformations": [
+                                {"type": "scale", "scale": [1, 300, 100, 100]},
+                                {"type": "translation", "translation": [0, 10, 20, 30]}
+                            ]}]},
+                        {"path": "1", "coordinateTransformations": [
+                            {"type": "scale", "scale": [1, 300, 200, 200]}
+                        ]}
+                    ]
+                }]
+            }}}),
+        );
+        v3_array(&image.join("0"), &[2, 4, 8, 8]);
+        v3_array(&image.join("1"), &[2, 4, 4, 4]);
+        let metadata = OmeImage::open(&image).unwrap();
+        assert_eq!(metadata.zarr_format(), 3);
+        assert_eq!(metadata.axis("z"), Some(1));
+        assert_eq!(metadata.axes()[3].unit.as_deref(), Some("nanometer"));
+        // p = 2 * ((s * i + t) + 1)
+        let level0 = metadata.dataset(0).unwrap();
+        assert_eq!(level0.scale, vec![1.0, 600.0, 200.0, 200.0]);
+        assert_eq!(level0.translation, vec![0.0, 22.0, 42.0, 62.0]);
+        assert!(level0.has_translation);
+        let level1 = metadata.dataset(1).unwrap();
+        assert_eq!(level1.scale, vec![1.0, 600.0, 400.0, 400.0]);
+        assert_eq!(level1.translation, vec![0.0, 2.0, 2.0, 2.0]);
+
+        let pyramid = OmeVolumePyramid::open(&image, 1, 0).unwrap();
+        assert_eq!(pyramid.voxel_size(), [600.0, 200.0, 200.0]);
+        let um = pyramid.voxel_size_um().unwrap();
+        assert!((0..3).all(|a| (um[a] - [0.6, 0.2, 0.2][a]).abs() < 1e-12));
+        assert_eq!(pyramid.levels()[1].translation, [2.0, 2.0, 2.0]);
+        assert_eq!(
+            pyramid.levels()[1].coordinate_transformations,
+            json!([
+                {"type": "scale", "scale": [600.0, 400.0, 400.0]},
+                {"type": "translation", "translation": [2.0, 2.0, 2.0]}
+            ])
+        );
+        assert_eq!(pyramid.spatial_axes()[0].name, "z");
+        assert!(OmeVolumePyramid::open(&image, 2, 0).is_err());
+
+        // The label carries the image's units and the composed frame.
+        let label = root.0.join("label");
+        fs::create_dir_all(&label).unwrap();
+        write_label_metadata(&label, pyramid.levels(), pyramid.label_source()).unwrap();
+        let written = OmeVolumePyramid::open(&label, 0, 0);
+        // The label group has no arrays; read its metadata directly.
+        assert!(written.is_err());
+        let label_meta = read_json(&label.join("zarr.json")).unwrap();
+        let multiscale = &label_meta["attributes"]["ome"]["multiscales"][0];
+        assert_eq!(multiscale["axes"][0]["unit"], "nanometer");
+        assert_eq!(multiscale["axes"][2]["unit"], "nanometer");
+        assert_eq!(
+            multiscale["datasets"][0]["coordinateTransformations"][1]["translation"],
+            json!([22.0, 42.0, 62.0])
+        );
+    }
+
+    #[test]
+    fn a_missing_short_or_unsupported_scale_is_refused() {
+        let root = TestRoot(
+            std::env::temp_dir().join(format!("blockflow-ome-refuse-{}", std::process::id())),
+        );
+        let axes = json!([
+            {"name": "y", "type": "space", "unit": "micrometer"},
+            {"name": "x", "type": "space", "unit": "micrometer"}
+        ]);
+        let cases = [
+            (
+                "missing",
+                json!([{"type": "translation", "translation": [1, 2]}]),
+            ),
+            ("absent", Value::Null),
+            ("short", json!([{"type": "scale", "scale": [0.5]}])),
+            ("zero", json!([{"type": "scale", "scale": [0.0, 1.0]}])),
+            (
+                "affine",
+                json!([{"type": "affine", "affine": [[1, 0, 0], [0, 1, 0]]}]),
+            ),
+        ];
+        for (name, transforms) in cases {
+            let image = root.0.join(name);
+            let mut dataset = json!({"path": "0"});
+            if !transforms.is_null() {
+                dataset["coordinateTransformations"] = transforms;
+            }
+            write(
+                &image.join("zarr.json"),
+                &json!({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {
+                    "multiscales": [{"axes": axes, "datasets": [dataset]}]}}}),
+            );
+            v3_array(&image.join("0"), &[8, 8]);
+            assert!(OmeImage::open(&image).is_err(), "{name} was accepted");
+            assert!(OmeVolumePyramid::open(&image, 0, 0).is_err(), "{name}");
+        }
+        // A unitless image still opens, but refuses a µm conversion.
+        let image = root.0.join("unitless");
+        write(
+            &image.join("zarr.json"),
+            &json!({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {
+            "multiscales": [{"axes": [{"name": "y"}, {"name": "x"}], "datasets": [
+                {"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [2, 2]}]}
+            ]}]}}}),
+        );
+        v3_array(&image.join("0"), &[8, 8]);
+        let pyramid = OmeVolumePyramid::open(&image, 0, 0).unwrap();
+        assert_eq!(pyramid.voxel_size(), [1.0, 2.0, 2.0]);
+        assert!(pyramid.voxel_size_um().is_err());
+        assert_eq!(micrometres_per_unit("second"), None);
+        assert_eq!(micrometres_per_unit("millimeter"), Some(1e3));
+    }
+
+    /// OME-Zarr 0.4 on Zarr v2: `.zattrs` and `.zarray`, read through to voxels.
+    #[test]
+    fn zarr_v2_ome_0_4_images_open() {
+        let root =
+            TestRoot(std::env::temp_dir().join(format!("blockflow-ome-v2-{}", std::process::id())));
+        let image = root.0.join("image.ome.zarr");
+        write(&image.join(".zgroup"), &json!({"zarr_format": 2}));
+        write(
+            &image.join(".zattrs"),
+            &json!({"multiscales": [{
+                "version": "0.4",
+                "axes": [
+                    {"name": "c", "type": "channel"},
+                    {"name": "y", "type": "space", "unit": "micrometer"},
+                    {"name": "x", "type": "space", "unit": "micrometer"}
+                ],
+                "datasets": [{"path": "0", "coordinateTransformations": [
+                    {"type": "scale", "scale": [1.0, 0.25, 0.5]}
+                ]}],
+                "coordinateTransformations": [
+                    {"type": "translation", "translation": [0.0, 3.0, 4.0]}
+                ]
+            }]}),
+        );
+        write(
+            &image.join("0/.zarray"),
+            &json!({"zarr_format": 2, "shape": [2, 2, 3], "chunks": [2, 2, 3],
+                "dtype": "<u2", "compressor": null, "fill_value": 0, "order": "C",
+                "filters": null, "dimension_separator": "."}),
+        );
+        let values: Vec<u8> = (0u16..12).flat_map(|v| v.to_le_bytes()).collect();
+        fs::write(image.join("0/0.0.0"), values).unwrap();
+
+        assert_eq!(resolve_ome_image_group(&image).unwrap(), image);
+        let metadata = OmeImage::open(&image).unwrap();
+        assert_eq!(metadata.zarr_format(), 2);
+        assert_eq!(metadata.version(), Some("0.4"));
+        let pyramid = OmeVolumePyramid::open(&image, 1, 0).unwrap();
+        assert_eq!(pyramid.levels()[0].shape, [1, 2, 3]);
+        assert_eq!(pyramid.voxel_size(), [1.0, 0.25, 0.5]);
+        assert_eq!(pyramid.levels()[0].translation, [0.0, 3.0, 4.0]);
+        let voxels = pyramid.attached_level(0).unwrap().read().unwrap();
+        let voxels = voxels.view::<u16>().unwrap();
+        assert_eq!(
+            voxels.iter().copied().collect::<Vec<_>>(),
+            (6..12).collect::<Vec<u16>>()
+        );
     }
 
     #[test]
