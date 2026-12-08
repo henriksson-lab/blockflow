@@ -203,8 +203,11 @@ fn edit_sparse_plane_label_inner(
         for (level_index, level) in source.levels().iter().enumerate() {
             let scale = source.levels()[0].shape[0] as f64 / level.shape[0] as f64;
             let level_z = ((z as f64 + 0.5) / scale).floor() as usize;
-            let affected = affected_level_bounds(source, level_index, z, &mask, old_bounds);
-            privatize_label_chunks(&staging, level_index, affected)?;
+            // Every chunk below `staging/<level>/c` is still a hard link to the
+            // published label. The writers below give a chunk its own inode
+            // right before they store into it (`store_private`), whatever
+            // bounds the edit turns out to need, so the live label is never
+            // written through.
             if mode == LabelEditMode::Replace {
                 if let Some(bounds) = old_bounds {
                     let bounds = scale_zyx_bounds(bounds, source.levels()[0].shape, level.shape);
@@ -226,6 +229,7 @@ fn edit_sparse_plane_label_inner(
         if let Some(provenance) = provenance {
             append_commit_provenance(&staging, provenance)?;
         }
+        before_edit_commit(&staging, &destination)?;
         if let Some(measurement) = measurement {
             let table = stage_object_table(
                 source.image_root(),
@@ -250,7 +254,9 @@ fn edit_sparse_plane_label_inner(
                 let _ = fs::rename(&backup, &destination);
                 return Err(error);
             }
-            fs::remove_dir_all(&backup).map_err(Error::backend)?;
+            // Committed: the edit is live. Failing to delete the old copy must
+            // not report the committed edit as failed.
+            let _ = fs::remove_dir_all(&backup);
         }
         Ok(PublishedLabel {
             name: name.to_owned(),
@@ -326,9 +332,7 @@ fn clear_label_id(
                         .retrieve_array_subset(&subset)
                         .map_err(Error::backend)?;
                     if clear_values(&mut values, label_id) {
-                        array
-                            .store_array_subset(&subset, &values)
-                            .map_err(Error::backend)?;
+                        store_private(root, &array, &subset, &values)?;
                     }
                 } else if *array.data_type() == data_type::uint32() {
                     let wanted = u32::try_from(label_id).map_err(|_| {
@@ -338,9 +342,7 @@ fn clear_label_id(
                         .retrieve_array_subset(&subset)
                         .map_err(Error::backend)?;
                     if clear_values(&mut values, wanted) {
-                        array
-                            .store_array_subset(&subset, &values)
-                            .map_err(Error::backend)?;
+                        store_private(root, &array, &subset, &values)?;
                     }
                 } else {
                     return Err(Error::invalid("label array is not uint32 or uint64"));
@@ -391,20 +393,6 @@ fn union_zyx_bounds(left: [u64; 6], right: [u64; 6]) -> [u64; 6] {
     ]
 }
 
-fn affected_level_bounds(
-    source: &OmeVolumePyramid,
-    level: usize,
-    z: usize,
-    mask: &SparseBinaryMask<'_>,
-    old: Option<[u64; 6]>,
-) -> [usize; 6] {
-    scale_zyx_bounds(
-        affected_level_zero_bounds(source, z, mask, old),
-        source.levels()[0].shape,
-        source.levels()[level].shape,
-    )
-}
-
 fn scale_zyx_bounds(bounds: [u64; 6], from: [usize; 3], to: [usize; 3]) -> [usize; 6] {
     let mut scaled = [0usize; 6];
     for axis in 0..3 {
@@ -417,52 +405,106 @@ fn scale_zyx_bounds(bounds: [u64; 6], from: [usize; 3], to: [usize; 3]) -> [usiz
     scaled
 }
 
-fn privatize_label_chunks(root: &Path, level: usize, bounds: [usize; 6]) -> Result<()> {
-    let metadata_path = root.join(level.to_string()).join("zarr.json");
-    if !metadata_path.is_file() {
-        // Zarr v2 and non-default flat chunk encodings were copied normally rather than linked.
+/// Give every chunk file that a write of `subset` will touch its own inode.
+///
+/// An edit stages the label by hard-linking its chunk files
+/// ([`clone_tree_copy_on_write`]), and a Zarr filesystem store rewrites a chunk
+/// in place (open, truncate, write). Storing into a linked chunk would
+/// therefore change the published label before the edit commits, and a
+/// rollback could not undo it. Each writer calls this immediately before it
+/// stores, so the rule holds for any subset, including whole-level sweeps.
+fn privatize_chunks(
+    root: &Path,
+    array: &zarrs::array::Array<FilesystemStore>,
+    subset: &ArraySubset,
+) -> Result<()> {
+    let chunks = array
+        .chunks_in_array_subset(subset)
+        .map_err(Error::backend)?
+        .ok_or_else(|| Error::invalid("label chunks of an edited region cannot be determined"))?;
+    for indices in chunks.indices() {
+        privatize_chunk(&root.join(array.chunk_key(&indices).as_str()))?;
+    }
+    Ok(())
+}
+
+/// Replace a shared chunk file by a private copy of itself, via copy and
+/// rename so the path never holds a partial chunk.
+fn privatize_chunk(path: &Path) -> Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(Error::backend(error)),
+    };
+    if !metadata.is_file() || !may_share_inode(&metadata) {
         return Ok(());
     }
-    let metadata: serde_json::Value =
-        serde_json::from_slice(&fs::read(metadata_path).map_err(Error::backend)?)
-            .map_err(Error::backend)?;
-    let chunk = metadata
-        .pointer("/chunk_grid/configuration/chunk_shape")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| Error::invalid("label array has no regular chunk shape"))?
-        .iter()
-        .map(|value| value.as_u64().and_then(|v| usize::try_from(v).ok()))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| Error::invalid("label chunk shape is invalid"))?;
-    if chunk.len() != 3 || chunk.contains(&0) {
-        return Err(Error::invalid(
-            "label chunk shape must be positive ZYX rank three",
-        ));
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| Error::invalid("label chunk path has no file name"))?;
+    let temporary = path.with_file_name(format!(
+        ".{file_name}.cow-{}-{}",
+        std::process::id(),
+        STAGING_SERIAL.fetch_add(1, Ordering::Relaxed)
+    ));
+    let copied = fs::copy(path, &temporary)
+        .and_then(|_| fs::rename(&temporary, path))
+        .map_err(Error::backend);
+    if copied.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    if bounds[..3]
-        .iter()
-        .zip(&bounds[3..])
-        .any(|(lo, hi)| lo >= hi)
-    {
-        return Ok(());
-    }
-    for cz in bounds[0] / chunk[0]..=(bounds[3] - 1) / chunk[0] {
-        for cy in bounds[1] / chunk[1]..=(bounds[4] - 1) / chunk[1] {
-            for cx in bounds[2] / chunk[2]..=(bounds[5] - 1) / chunk[2] {
-                let path = root
-                    .join(level.to_string())
-                    .join("c")
-                    .join(cz.to_string())
-                    .join(cy.to_string())
-                    .join(cx.to_string());
-                if path.is_file() {
-                    let temporary = path.with_extension(format!("cow-{}", std::process::id()));
-                    fs::copy(&path, &temporary).map_err(Error::backend)?;
-                    fs::rename(temporary, path).map_err(Error::backend)?;
-                }
-            }
-        }
-    }
+    copied
+}
+
+#[cfg(unix)]
+fn may_share_inode(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.nlink() > 1
+}
+
+/// Without a link count, assume every existing chunk may be shared.
+#[cfg(not(unix))]
+fn may_share_inode(_metadata: &fs::Metadata) -> bool {
+    true
+}
+
+/// Store `values` into `subset` of a staged label level, privatising the
+/// chunks first (see [`privatize_chunks`]).
+fn store_private<T: zarrs::array::Element>(
+    root: &Path,
+    array: &zarrs::array::Array<FilesystemStore>,
+    subset: &ArraySubset,
+    values: &[T],
+) -> Result<()> {
+    privatize_chunks(root, array, subset)?;
+    array
+        .store_array_subset(subset, values)
+        .map_err(Error::backend)
+}
+
+/// Test seam between staging an edit and committing it. Tests use it to look
+/// at the live label while the staged edit exists, and to make the edit fail.
+#[cfg(test)]
+type EditCommitHook = Box<dyn Fn(&Path, &Path) -> Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_EDIT_COMMIT: std::cell::RefCell<Option<EditCommitHook>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_edit_commit(staging: &Path, destination: &Path) -> Result<()> {
+    BEFORE_EDIT_COMMIT.with(|hook| {
+        hook.borrow()
+            .as_ref()
+            .map_or(Ok(()), |hook| hook(staging, destination))
+    })
+}
+
+#[cfg(not(test))]
+fn before_edit_commit(_staging: &Path, _destination: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -519,9 +561,7 @@ fn edit_level(
             label_id,
             mode,
         );
-        array
-            .store_array_subset(&subset, &values)
-            .map_err(Error::backend)?;
+        store_private(root, &array, &subset, &values)?;
         changed
     } else if *array.data_type() == data_type::uint32() {
         let label_id = u32::try_from(label_id)
@@ -539,9 +579,7 @@ fn edit_level(
             label_id,
             mode,
         );
-        array
-            .store_array_subset(&subset, &values)
-            .map_err(Error::backend)?;
+        store_private(root, &array, &subset, &values)?;
         changed
     } else {
         return Err(Error::invalid("label array is not uint32 or uint64"));
@@ -793,16 +831,11 @@ impl SparseLabelVolumeWriter {
     }
 
     fn prepare_pyramid(&self, workers: usize) -> Result<()> {
-        let shapes = self
-            .levels
-            .iter()
-            .map(|level| level.shape)
-            .collect::<Vec<_>>();
         let work = self.staging.join(".pyramid-work");
-        crate::label_pyramid::build_nearest_label_pyramid_with_blocks(
+        crate::label_pyramid::build_label_pyramid_for_levels(
             &self.staging,
             &work,
-            &shapes,
+            &self.levels,
             &[[1, 256, 256], [1, 128, 128], [1, 64, 64]],
             workers.max(1),
         )?;
@@ -2041,6 +2074,259 @@ mod tests {
         array.store_metadata().unwrap();
         let pyramid = OmeVolumePyramid::open(&root, 0, 0).unwrap();
         (TestRoot(root), pyramid)
+    }
+
+    /// Every file below `root`, relative path to bytes.
+    fn snapshot(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(root: &Path, dir: &Path, out: &mut std::collections::BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap().to_path_buf();
+                    out.insert(relative, fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = std::collections::BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    /// A published label "cells" holding ids 5 and 6 on z = 0, with no paired table,
+    /// so a `Replace` edit has no stored bounds and sweeps whole levels. Returns
+    /// hard links to every live chunk file, beside their original bytes.
+    fn published_cells(pyramid: &OmeVolumePyramid) -> Vec<(PathBuf, PathBuf, Vec<u8>)> {
+        let runs = [0, 4];
+        publish_sparse_plane_label(
+            pyramid,
+            "cells",
+            0,
+            SparseBinaryMask {
+                width: 2,
+                height: 2,
+                origin_xy: [1.0, 2.0],
+                extent_xy: [2.0, 2.0],
+                runs: &runs,
+            },
+            5,
+            None,
+        )
+        .unwrap();
+        // A second object in the same chunk: clearing id 5 then leaves a
+        // non-empty chunk, which the store rewrites in place rather than
+        // erasing (an erase only unlinks, and would hide the bug).
+        let other = [0, 4];
+        edit_sparse_plane_label(
+            pyramid,
+            "cells",
+            0,
+            SparseBinaryMask {
+                width: 2,
+                height: 2,
+                origin_xy: [5.0, 5.0],
+                extent_xy: [2.0, 2.0],
+                runs: &other,
+            },
+            6,
+            LabelEditMode::Add,
+            None,
+        )
+        .unwrap();
+        let live = pyramid.image_root().join("labels/cells");
+        let witnesses = pyramid.image_root().join("witnesses");
+        fs::create_dir_all(&witnesses).unwrap();
+        let mut links = Vec::new();
+        for (index, relative) in snapshot(&live)
+            .into_keys()
+            .filter(|path| path.components().any(|part| part.as_os_str() == "c"))
+            .enumerate()
+        {
+            let chunk = live.join(&relative);
+            let witness = witnesses.join(index.to_string());
+            fs::hard_link(&chunk, &witness).unwrap();
+            links.push((chunk.clone(), witness, fs::read(&chunk).unwrap()));
+        }
+        assert!(!links.is_empty(), "the published label has chunk files");
+        links
+    }
+
+    fn assert_untouched(links: &[(PathBuf, PathBuf, Vec<u8>)]) {
+        for (chunk, witness, bytes) in links {
+            assert_eq!(
+                &fs::read(witness).unwrap(),
+                bytes,
+                "the live inode of {} was written through",
+                chunk.display()
+            );
+        }
+    }
+
+    /// Replace id 5 by a mask on z = 1: the old object on z = 0 must be
+    /// cleared in the edit, which is a whole-level sweep here.
+    fn replace_on_z1(pyramid: &OmeVolumePyramid) -> Result<PublishedLabel> {
+        let runs = [0, 4];
+        edit_sparse_plane_label(
+            pyramid,
+            "cells",
+            1,
+            SparseBinaryMask {
+                width: 2,
+                height: 2,
+                origin_xy: [4.0, 4.0],
+                extent_xy: [2.0, 2.0],
+                runs: &runs,
+            },
+            5,
+            LabelEditMode::Replace,
+            None,
+        )
+    }
+
+    #[test]
+    fn failed_edit_never_writes_through_to_the_live_label() {
+        let (_root, pyramid) = source_pyramid();
+        let links = published_cells(&pyramid);
+        let live = pyramid.image_root().join("labels/cells");
+        let before = snapshot(&live);
+        let seen = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen_in_hook = seen.clone();
+        let expected = before.clone();
+        let links_in_hook = links.clone();
+        BEFORE_EDIT_COMMIT.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |staging, destination| {
+                // During the edit: fully staged, nothing committed. The staged
+                // copy differs, the live label and its inodes do not.
+                assert_untouched(&links_in_hook);
+                assert_eq!(snapshot(destination), expected);
+                assert_ne!(
+                    snapshot(staging)
+                        .into_iter()
+                        .filter(|(path, _)| path.starts_with("0"))
+                        .collect::<Vec<_>>(),
+                    expected
+                        .iter()
+                        .filter(|(path, _)| path.starts_with("0"))
+                        .map(|(path, bytes)| (path.clone(), bytes.clone()))
+                        .collect::<Vec<_>>(),
+                    "the staged edit changed level 0"
+                );
+                seen_in_hook.set(true);
+                Err(Error::invalid("injected failure before commit"))
+            }));
+        });
+        let outcome = replace_on_z1(&pyramid);
+        BEFORE_EDIT_COMMIT.with(|hook| hook.borrow_mut().take());
+        assert!(seen.get(), "the edit reached its commit point");
+        assert!(outcome.is_err());
+        assert_untouched(&links);
+        assert_eq!(snapshot(&live), before);
+        let leftovers = fs::read_dir(pyramid.image_root().join("labels"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with('.'))
+            .collect::<Vec<_>>();
+        assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
+    }
+
+    #[test]
+    fn rolled_back_commit_restores_the_live_label_bytes() {
+        let (_root, pyramid) = source_pyramid();
+        let links = published_cells(&pyramid);
+        let live = pyramid.image_root().join("labels/cells");
+        let before = snapshot(&live);
+        // A second published label with another OME version makes the
+        // registry refresh, which runs after the swap, fail.
+        let other = pyramid.image_root().join("labels/other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join("zarr.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "zarr_format": 3, "node_type": "group",
+                "attributes": {"ome": {"version": "0.4", "multiscales": []},
+                               "image-label": {}}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(replace_on_z1(&pyramid).is_err());
+        assert_untouched(&links);
+        assert_eq!(snapshot(&live), before);
+
+        // With the obstacle gone the same edit commits; the old inodes, which
+        // a reader may still hold open, keep the old bytes.
+        fs::remove_dir_all(&other).unwrap();
+        replace_on_z1(&pyramid).unwrap();
+        assert_untouched(&links);
+        let after = snapshot(&live);
+        assert_ne!(after, before);
+        let store = std::sync::Arc::new(FilesystemStore::new(&live).unwrap());
+        let level0 = zarrs::array::Array::open(store, "/0").unwrap();
+        let plane = |z: u64| -> Vec<u64> {
+            level0
+                .retrieve_array_subset(
+                    &ArraySubset::new_with_start_shape(vec![z, 0, 0], vec![1, 8, 8]).unwrap(),
+                )
+                .unwrap()
+        };
+        assert!(!plane(0).contains(&5), "old object cleared");
+        assert_eq!(plane(0).iter().filter(|&&value| value == 6).count(), 4);
+        assert_eq!(plane(1).iter().filter(|&&value| value == 5).count(), 4);
+    }
+
+    #[test]
+    fn failed_publish_label_hands_its_inputs_back() {
+        use crate::ome_zarr::{publish_label, LabelPublication};
+        let (_root, pyramid) = source_pyramid();
+        let work = pyramid.image_root().join("work");
+        let level0 = work.join("level1");
+        fs::create_dir_all(&level0).unwrap();
+        let store = std::sync::Arc::new(FilesystemStore::new(&level0).unwrap());
+        let array = ArrayBuilder::new(
+            vec![2, 8, 8],
+            vec![1, 8, 8],
+            data_type::uint64(),
+            FillValue::from(0_u64),
+        )
+        .build(store, "/")
+        .unwrap();
+        array.store_metadata().unwrap();
+        array
+            .store_array_subset(
+                &ArraySubset::new_with_start_shape(vec![1, 0, 0], vec![1, 8, 8]).unwrap(),
+                vec![7_u64; 64],
+            )
+            .unwrap();
+        let table = work.join("table");
+        fs::create_dir_all(&table).unwrap();
+        fs::write(table.join("zarr.json"), b"{}").unwrap();
+        let level0_before = snapshot(&level0);
+        let table_before = snapshot(&table);
+        let publication = |blocks: Vec<[usize; 3]>| LabelPublication {
+            name: "nuclei",
+            level0: &level0,
+            image_label: None,
+            table: Some(&table),
+            replace: false,
+            pyramid_blocks: blocks,
+        };
+        // A zero block edge fails the pyramid build, after the inputs moved.
+        assert!(publish_label(&pyramid, publication(vec![[0, 8, 8]]), 1).is_err());
+        assert_eq!(snapshot(&level0), level0_before);
+        assert_eq!(snapshot(&table), table_before);
+        let labels = pyramid.image_root().join("labels");
+        assert!(!labels.join(".nuclei-publish").exists());
+        assert!(!labels.join("nuclei").exists());
+
+        // The handed-back inputs publish on the next attempt.
+        publish_label(&pyramid, publication(Vec::new()), 1).unwrap();
+        assert!(!level0.exists());
+        assert_eq!(snapshot(&labels.join("nuclei/0")), level0_before);
+        assert_eq!(
+            snapshot(&pyramid.image_root().join("tables/nuclei")),
+            table_before
+        );
     }
 
     #[test]

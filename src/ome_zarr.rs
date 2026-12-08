@@ -423,47 +423,69 @@ pub fn publish_label_to(
     }
     let layer = staging.join("layer");
     fs::create_dir_all(&layer).map_err(Error::backend)?;
-    move_path(publication.level0, &layer.join("0"))?;
-    let shapes: Vec<[usize; 3]> = pyramid.levels().iter().map(|l| l.shape).collect();
-    crate::label_pyramid::build_nearest_label_pyramid_with_blocks(
-        &layer,
-        &staging.join("pyramid-work"),
-        &shapes,
-        if publication.pyramid_blocks.is_empty() {
-            &[[32, 256, 256]]
-        } else {
-            &publication.pyramid_blocks
-        },
-        workers,
-    )?;
-    write_label_metadata(&layer, pyramid.levels(), pyramid.label_source())?;
-    if let Some(extra) = publication.image_label {
-        let path = layer.join("zarr.json");
-        let mut metadata = read_json(&path)?;
-        if let Some(Value::Object(label)) = metadata.pointer_mut("/attributes/image-label") {
-            label.extend(extra);
+    let staged_level0 = layer.join("0");
+    move_path(publication.level0, &staged_level0)?;
+    let staged_table = staging.join("table");
+    let mut label_installed = false;
+    let outcome = (|| {
+        crate::label_pyramid::build_label_pyramid_for_levels(
+            &layer,
+            &staging.join("pyramid-work"),
+            pyramid.levels(),
+            if publication.pyramid_blocks.is_empty() {
+                &[[32, 256, 256]]
+            } else {
+                &publication.pyramid_blocks
+            },
+            workers,
+        )?;
+        write_label_metadata(&layer, pyramid.levels(), pyramid.label_source())?;
+        if let Some(extra) = publication.image_label {
+            let path = layer.join("zarr.json");
+            let mut metadata = read_json(&path)?;
+            if let Some(Value::Object(label)) = metadata.pointer_mut("/attributes/image-label") {
+                label.extend(extra);
+            }
+            fs::write(
+                &path,
+                serde_json::to_vec_pretty(&metadata).map_err(Error::backend)?,
+            )
+            .map_err(Error::backend)?;
         }
-        fs::write(
-            &path,
-            serde_json::to_vec_pretty(&metadata).map_err(Error::backend)?,
-        )
-        .map_err(Error::backend)?;
-    }
-    let table = match publication.table {
-        Some(table) => {
-            let staged = staging.join("table");
-            move_path(table, &staged)?;
-            Some(staged)
+        if let Some(table) = publication.table {
+            move_path(table, &staged_table)?;
         }
-        None => None,
-    };
-    refuse_existing()?;
-    replace_path(&layer, &labels_dir.join(name))?;
-    if let Some(staged) = table {
-        ensure_zarr_group(&tables_dir)?;
-        replace_path(&staged, &tables_dir.join(name))?;
+        refuse_existing()?;
+        replace_path(&layer, &labels_dir.join(name))?;
+        label_installed = true;
+        if publication.table.is_some() {
+            ensure_zarr_group(&tables_dir)?;
+            replace_path(&staged_table, &tables_dir.join(name))?;
+        }
+        crate::label_pyramid::refresh_label_registry(&labels_dir)
+    })();
+    if let Err(error) = outcome {
+        // Hand the caller's inputs back rather than strand them in the hidden
+        // staging directory, which the next attempt deletes. Once the label
+        // is installed its level 0 is published, not stranded.
+        let mut restored = true;
+        if !label_installed && staged_level0.exists() && !publication.level0.exists() {
+            restored &= move_path(&staged_level0, publication.level0).is_ok();
+        }
+        if let Some(table) = publication.table {
+            if staged_table.exists() && !table.exists() {
+                restored &= move_path(&staged_table, table).is_ok();
+            }
+        }
+        if !restored {
+            return Err(Error::backend(format!(
+                "{error}; the inputs could not be moved back and remain in {}",
+                staging.display()
+            )));
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
     }
-    crate::label_pyramid::refresh_label_registry(&labels_dir)?;
     fs::remove_dir_all(&staging).map_err(Error::backend)
 }
 
