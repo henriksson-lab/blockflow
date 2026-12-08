@@ -257,7 +257,7 @@ fn run() -> Result<()> {
                 spot_pixels: spot_pixels.view(),
                 spots: &feature_spots,
                 eccentricity: c.eccentricity,
-                pixel_um: pyramid.voxel_size()[1],
+                pixel_um: pyramid.voxel_size_um()?[1],
                 seed: name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
                     (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
                 }),

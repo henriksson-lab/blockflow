@@ -15,6 +15,7 @@ use blockflow::object_table::{
     write_object_rows, ColumnRole, ColumnSpec, CoordinateColumn, DType, ObjectValue,
     SpatialIndexSpec, TableReader, TableSpec,
 };
+use blockflow::ome_zarr::OmeImage;
 use blockflow::voxels::Voxels;
 use blockflow::zarr_env::{PhysicalFrame, PyramidSpec};
 use blockflow::ZarrEnvironment;
@@ -570,63 +571,23 @@ pub fn write_density_image(
     )
 }
 
-/// Read the level-0 geometry of the first multiscale image at `root`.
+/// Read the level-0 geometry of the first multiscale image at `root`, through
+/// blockflow's shared OME-Zarr reader: dataset and multiscale transforms
+/// composed, axes by name in any case, Zarr v2 or v3. A level without a scale
+/// is refused; the unit is the `x` axis' (`voxel` when none is declared).
 pub fn image_geometry(root: &Path, shape_zyx: [usize; 3]) -> Result<ImageGeometry> {
-    let metadata: Value =
-        serde_json::from_str(&fs::read_to_string(root.join("zarr.json")).map_err(Error::backend)?)
-            .map_err(Error::backend)?;
-    let multiscale = metadata
-        .pointer("/attributes/ome/multiscales/0")
-        .or_else(|| metadata.pointer("/attributes/multiscales/0"))
-        .ok_or_else(|| Error::invalid(format!("{} has no multiscales", root.display())))?;
-    let axes: Vec<Value> = multiscale
-        .get("axes")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let name = |axis: &Value| {
-        axis.as_str()
-            .or_else(|| axis.get("name").and_then(Value::as_str))
-            .unwrap_or("")
-            .to_ascii_lowercase()
-    };
-    let index = |wanted: &str| axes.iter().position(|axis| name(axis) == wanted);
-    let spatial = [index("z"), index("y"), index("x")];
-    let unit = index("x")
-        .and_then(|at| axes[at].get("unit"))
-        .and_then(Value::as_str)
-        .unwrap_or("voxel")
-        .to_string();
-    let mut scale = [1.0; 3];
-    let mut translation = [0.0; 3];
-    if let Some(transforms) = multiscale
-        .pointer("/datasets/0/coordinateTransformations")
-        .and_then(Value::as_array)
-    {
-        for transform in transforms {
-            let key = match transform.get("type").and_then(Value::as_str) {
-                Some("scale") => "scale",
-                Some("translation") => "translation",
-                _ => continue,
-            };
-            let Some(vector) = transform.get(key).and_then(Value::as_array) else {
-                continue;
-            };
-            for (slot, axis) in spatial.iter().enumerate() {
-                if let Some(value) = axis.and_then(|at| vector.get(at)).and_then(Value::as_f64) {
-                    if key == "scale" {
-                        scale[slot] = value;
-                    } else {
-                        translation[slot] = value;
-                    }
-                }
-            }
-        }
-    }
+    let image = OmeImage::open(root)?;
+    let level = image.dataset(0)?;
+    let spatial = ["z", "y", "x"].map(|name| image.axis(name));
+    let pick =
+        |values: &[f64], absent: f64| spatial.map(|axis| axis.map_or(absent, |at| values[at]));
+    let unit = spatial[2]
+        .and_then(|at| image.axes()[at].unit.clone())
+        .unwrap_or_else(|| "voxel".to_string());
     Ok(ImageGeometry {
         shape_zyx,
-        scale_zyx: scale,
-        translation_zyx: translation,
+        scale_zyx: pick(&level.scale, 1.0),
+        translation_zyx: pick(&level.translation, 0.0),
         unit,
     })
 }

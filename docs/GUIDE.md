@@ -499,9 +499,15 @@ margin-free figure (resident-set sampling, only near the cap).
 
 ## 6. Reading inputs and publishing outputs
 
-- `OmeVolumePyramid::open(root, channel, time)`: `levels()`, `voxel_size()`
-  (z, y, x), `voxel_volume()`, `image_root()`, `label_source()`,
-  `attached_level(k)` (optionally `.window(start, shape)`).
+- `OmeVolumePyramid::open(root, channel, time)`: `levels()` (each with the
+  composed `scale`, `translation` and `units`), `voxel_size()` (z, y, x, in
+  the axes' units), `voxel_size_um()` (converted; refuses missing or
+  non-length units), `spatial_axes()`, `voxel_volume()`, `image_root()`,
+  `label_source()`, `attached_level(k)` (optionally `.window(start, shape)`).
+  It reads Zarr v3 and v2 (OME-Zarr 0.4), finds axes by name in any case and
+  composes dataset and multiscale transforms; a level without a scale is
+  refused. `ome_zarr::OmeImage` is the same reader over all axes — use it
+  instead of parsing `zarr.json` by hand.
 - `ZarrEnvironment::attach(work, &[images])`: image 0 then supplied images.
   A phase's output is stored under `work/level{p+1}`; examples move that
   directory into place rather than copying it.

@@ -19,18 +19,24 @@ target/release/blockflow-deconvolution-ome-zarr run \
   --method shb --iterations 20 --block 8,16,20 --workers 2 --memory-mb 512
 ```
 
-For real input, pass the OME image group and a 3D PSF **array** path. Select
-`--channel`, `--time` and `--level` as needed. The PSF must be sampled on the
-selected level's voxel grid; there is no automatic PSF resampling. Axis order
-is z,y,x throughout. The example preserves the selected level's spatial
-scale/translation transforms and spatial axis units in the output metadata.
-It does not construct additional output pyramid levels.
+For real input, pass the OME image group and a 3D PSF. Select `--channel`,
+`--time` and `--level` as needed. The PSF must be sampled on the selected
+level's voxel grid; there is no automatic PSF resampling, and a PSF whose voxel
+size differs from the level's (by more than 0.1 %, after unit conversion) is
+refused. Its voxel size is read from its OME metadata when `--psf` is an
+OME-Zarr image or a level array inside one (as the bead calibration example
+writes); a bare array needs `--psf-voxel-size z,y,x` in the input's units.
+Axis order is z,y,x throughout. The output's only dataset transform is the
+selected level's composed frame (its own scale/translation followed by any
+multiscale-wide transforms), and its axes keep the input's spatial units. It
+does not construct additional output pyramid levels.
 
 The output path and scratch path must be new. By default scratch is
-`<out>/scratch`; `--work` selects a separate location. Scratch is retained for
-inspection and can be removed after a successful export. A failed run can
-leave partial scratch/output files; no resume protocol is implemented. Root
-OME metadata is published after all output chunks have been exported.
+`.<out name>.scratch` beside the output — never inside the published image —
+and is removed after a successful export; an explicit `--work` location is
+retained for inspection. A failed run can leave partial scratch/output files;
+no resume protocol is implemented. Root OME metadata is published after all
+output chunks have been exported.
 
 ## Numerical model
 

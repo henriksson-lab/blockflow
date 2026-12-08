@@ -243,37 +243,15 @@ pub fn open_tile(
         offset[0] = start;
         shape[0] = stop - start;
     }
-    let voxel_size = pyramid
+    // One frame for scale and translation alike: the level's composed one
+    // (dataset then multiscale transforms) from the shared reader.
+    let frame = pyramid
         .levels()
         .get(level)
-        .and_then(|level| level.coordinate_transformations.as_array())
-        .and_then(|rows| rows.iter().find(|row| row["type"] == "scale"))
-        .and_then(|row| row["scale"].as_array())
-        .and_then(|scale| {
-            Some([
-                scale.first()?.as_f64()?,
-                scale.get(1)?.as_f64()?,
-                scale.get(2)?.as_f64()?,
-            ])
-        })
-        .unwrap_or_else(|| pyramid.voxel_size());
-    let translation = crate::tile_dir::tile_frame(path, level)
-        .ok()
-        .and_then(|frame| frame.translation)
-        .unwrap_or([0.0; 3]);
-    let unit = std::fs::read(pyramid.image_root().join("zarr.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|metadata| {
-            let axes = metadata
-                .pointer("/attributes/ome/multiscales/0/axes")
-                .or_else(|| metadata.pointer("/attributes/multiscales/0/axes"))?
-                .as_array()?
-                .clone();
-            axes.iter()
-                .find(|axis| axis["name"] == "x")
-                .and_then(|axis| axis["unit"].as_str().map(str::to_owned))
-        });
+        .ok_or_else(|| Error::invalid(format!("no level {level}")))?;
+    let voxel_size = frame.scale;
+    let translation = frame.translation;
+    let unit = pyramid.spatial_axes()[2].unit.clone();
     let level_path = &pyramid
         .levels()
         .get(level)

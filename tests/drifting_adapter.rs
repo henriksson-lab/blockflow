@@ -207,7 +207,7 @@ fn two_dimensional_ome_pixels_use_a_virtual_z_zero() {
     let values: Vec<f32> = (0..42).map(|n| n as f32 + 0.125).collect();
     a.store_array_subset(&ArraySubset::new_with_shape(vec![6, 7]), values)
         .unwrap();
-    std::fs::write(source.join("zarr.json"),serde_json::to_vec(&json!({"zarr_format":3,"node_type":"group","attributes":{"ome":{"multiscales":[{"axes":[{"name":"y"},{"name":"x"}],"datasets":[{"path":"0"}]}]}}})).unwrap()).unwrap();
+    std::fs::write(source.join("zarr.json"),serde_json::to_vec(&json!({"zarr_format":3,"node_type":"group","attributes":{"ome":{"multiscales":[{"axes":[{"name":"y"},{"name":"x"}],"datasets":[{"path":"0","coordinateTransformations":[{"type":"scale","scale":[1.0,1.0]}]}]}]}}})).unwrap()).unwrap();
     let mut p = patch(&source);
     p.level = 0;
     p.time = 0;

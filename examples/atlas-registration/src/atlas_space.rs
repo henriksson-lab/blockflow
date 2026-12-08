@@ -60,6 +60,7 @@ use atlas_regions::{
 use blockflow::budget::Lease;
 use blockflow::error::{Error, Result};
 use blockflow::geometry::BlockGrid;
+use blockflow::ome_zarr::OmeVolumePyramid;
 use blockflow::ops::distance::DistanceParams;
 use blockflow::ops::voxelize::{ball, voxelize_into};
 use blockflow::points::Point;
@@ -89,64 +90,24 @@ impl ImageFrame {
         }
     }
 
-    /// Level 0 of the first multiscale image at `root`, from its OME-Zarr
-    /// metadata (`scale` and `translation` of dataset 0, the `x` axis' unit).
-    /// An absent translation is zero; an absent scale is one.
+    /// Level 0 of the first multiscale image at `root`, from blockflow's
+    /// shared OME-Zarr reader: dataset and multiscale transforms composed,
+    /// axes by name in any case, the `x` axis' unit. A level without a scale
+    /// is refused.
     pub fn from_ome_zarr(root: &Path) -> Result<Self> {
-        let path = root.join("zarr.json");
-        let metadata = read_json(&path)?;
-        let multiscale = metadata
-            .pointer("/attributes/ome/multiscales/0")
-            .or_else(|| metadata.pointer("/attributes/multiscales/0"))
-            .ok_or_else(|| Error::invalid(format!("{} has no multiscales", root.display())))?;
-        let axes: Vec<Value> = multiscale
-            .get("axes")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let name = |axis: &Value| {
-            axis.as_str()
-                .or_else(|| axis.get("name").and_then(Value::as_str))
-                .unwrap_or("")
-                .to_ascii_lowercase()
-        };
-        let index = |wanted: &str| axes.iter().position(|axis| name(axis) == wanted);
-        let spatial = [index("z"), index("y"), index("x")];
-        if spatial.contains(&None) {
+        let pyramid = OmeVolumePyramid::open(root, 0, 0)?;
+        if !pyramid.has_z() {
             return Err(Error::invalid(format!(
                 "{}: the axes have no z, y and x",
                 root.display()
             )));
         }
-        let unit = spatial[2]
-            .and_then(|at| axes[at].get("unit"))
-            .and_then(Value::as_str);
-        let mut scale = [1.0; 3];
-        let mut translation = [0.0; 3];
-        let transforms = multiscale
-            .pointer("/datasets/0/coordinateTransformations")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        for transform in &transforms {
-            let key = match transform.get("type").and_then(Value::as_str) {
-                Some("scale") => "scale",
-                Some("translation") => "translation",
-                _ => continue,
-            };
-            let Some(vector) = transform.get(key).and_then(Value::as_array) else {
-                continue;
-            };
-            for (slot, axis) in spatial.iter().enumerate() {
-                if let Some(value) = axis.and_then(|at| vector.get(at)).and_then(Value::as_f64) {
-                    match key {
-                        "scale" => scale[slot] = value,
-                        _ => translation[slot] = value,
-                    }
-                }
-            }
-        }
-        Ok(Self::new(scale, translation, unit))
+        let level = &pyramid.levels()[0];
+        Ok(Self::new(
+            level.scale,
+            level.translation,
+            level.units[2].as_deref(),
+        ))
     }
 }
 

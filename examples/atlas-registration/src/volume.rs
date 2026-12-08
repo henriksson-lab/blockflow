@@ -10,7 +10,7 @@ use std::path::Path;
 use blockflow::assemble::PlanBuilder;
 use blockflow::error::{Error, Result};
 use blockflow::geometry::BlockGrid;
-use blockflow::ome_zarr::{OmeVolumeLevel, OmeVolumePyramid};
+use blockflow::ome_zarr::{OmeImage, OmeVolumeLevel, OmeVolumePyramid};
 use blockflow::ops::{
     append_warp_phase, remap_into, TransformBoundary, TransformInterpolation, WarpOp,
 };
@@ -19,7 +19,6 @@ use blockflow::voxels::Voxels;
 use blockflow::zarr_env::{PhysicalFrame, PyramidSpec, ZarrEnvironment};
 use ndarray::{s, Array3, Axis};
 use rayon::prelude::*;
-use serde_json::Value;
 
 use crate::rescale::{Frame, Rescale};
 
@@ -143,34 +142,10 @@ impl Volume {
     }
 }
 
-/// A level's frame from its `scale` and `translation` transformations.
+/// A level's frame: its composed scale and translation (dataset and
+/// multiscale transforms, as the shared OME-Zarr reader reads them).
 pub fn level_frame(level: &OmeVolumeLevel) -> Result<Frame> {
-    let mut scale = [1.0; 3];
-    let mut translation = [0.0; 3];
-    let rows = level
-        .coordinate_transformations
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    for row in rows {
-        let (key, into) = match row.get("type").and_then(Value::as_str) {
-            Some("scale") => ("scale", &mut scale),
-            Some("translation") => ("translation", &mut translation),
-            _ => continue,
-        };
-        let values = row.get(key).and_then(Value::as_array).ok_or_else(|| {
-            Error::invalid(format!(
-                "OME level {} has a {key} without values",
-                level.path
-            ))
-        })?;
-        for axis in 0..3 {
-            into[axis] = values.get(axis).and_then(Value::as_f64).ok_or_else(|| {
-                Error::invalid(format!("OME level {} has a short {key}", level.path))
-            })?;
-        }
-    }
-    Frame::new(scale, translation)
+    Frame::new(level.scale, level.translation)
 }
 
 /// A lattice of `spacing` voxels over the same physical box as `shape` voxels
@@ -260,17 +235,6 @@ pub fn write_image(root: &Path, image: &Voxels, frame: &Frame, unit: Option<&str
 /// The spatial unit (of the `z` axis) the OME-Zarr image at `root` declares,
 /// if it can be read and declares one.
 pub fn ome_unit(root: &Path) -> Option<String> {
-    let text = std::fs::read(root.join("zarr.json")).ok()?;
-    let json: Value = serde_json::from_slice(&text).ok()?;
-    let multiscale = json
-        .pointer("/attributes/ome/multiscales/0")
-        .or_else(|| json.pointer("/attributes/multiscales/0"))?;
-    multiscale
-        .get("axes")?
-        .as_array()?
-        .iter()
-        .find(|axis| axis.get("name").and_then(Value::as_str) == Some("z"))?
-        .get("unit")?
-        .as_str()
-        .map(str::to_string)
+    let image = OmeImage::open(root).ok()?;
+    image.axes()[image.axis("z")?].unit.clone()
 }

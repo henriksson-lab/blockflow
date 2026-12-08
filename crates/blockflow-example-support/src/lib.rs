@@ -70,88 +70,28 @@ pub fn write_json(p: &Path, v: &Value) -> Result<()> {
 pub fn new_directory(p: &Path) -> Result<()> {
     std::fs::create_dir(p).map_err(Error::backend)
 }
+/// Open the selected level and its physical frame through blockflow's shared
+/// OME-Zarr reader: axes by name (any case), dataset and multiscale transforms
+/// composed, Zarr v2 and v3. The image must have a z axis.
 pub fn open(s: &Selection) -> Result<(AttachedImage, Frame)> {
     let pyramid = OmeVolumePyramid::open(&s.input, s.channel, s.time)?;
+    if !pyramid.has_z() {
+        return Err(Error::invalid("missing spatial axis z"));
+    }
     let image = pyramid.attached_level(s.level)?;
-    let meta: Value = read_json(&pyramid.image_root().join("zarr.json"))?;
-    let m = meta
-        .pointer("/attributes/ome/multiscales/0")
-        .or_else(|| meta.pointer("/attributes/multiscales/0"))
-        .ok_or_else(|| Error::invalid("missing OME multiscale image"))?;
-    let axes = m
-        .get("axes")
-        .or_else(|| m.pointer("/coordinateSystems/0/axes"))
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::invalid("missing axes"))?;
-    let mut indices = Vec::new();
-    let mut selected = Vec::new();
-    for name in ["z", "y", "x"] {
-        let (index, a) = axes
-            .iter()
-            .enumerate()
-            .find(|(_, a)| {
-                a.as_str()
-                    .or_else(|| a.get("name").and_then(Value::as_str))
-                    .is_some_and(|v| v.eq_ignore_ascii_case(name))
-            })
-            .ok_or_else(|| Error::invalid("missing spatial axis"))?;
-        indices.push(index);
-        let mut a = if a.is_string() {
-            json!({"type":"space"})
-        } else {
-            a.clone()
-        };
-        a["name"] = json!(name);
-        selected.push(a);
-    }
-    let dataset = m
-        .get("datasets")
-        .and_then(Value::as_array)
-        .and_then(|v| v.get(s.level))
+    let level = pyramid
+        .levels()
+        .get(s.level)
         .ok_or_else(|| Error::invalid("missing level"))?;
-    let mut f = Frame {
-        spacing: [1.; 3],
-        origin: [0.; 3],
-        axes: selected,
+    let f = Frame {
+        spacing: level.scale,
+        origin: level.translation,
+        axes: pyramid
+            .spatial_axes()
+            .iter()
+            .map(|axis| axis.to_json(&axis.name))
+            .collect(),
     };
-    for owner in [dataset, m] {
-        if let Some(ts) = owner.get("coordinateTransformations") {
-            for t in ts
-                .as_array()
-                .ok_or_else(|| Error::invalid("invalid transform list"))?
-            {
-                let kind = t
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| Error::invalid("missing transform type"))?;
-                if !["scale", "translation"].contains(&kind) {
-                    return Err(Error::invalid(
-                        "examples support scale/translation metadata only",
-                    ));
-                }
-                let v = t
-                    .get(kind)
-                    .and_then(Value::as_array)
-                    .filter(|v| v.len() == axes.len())
-                    .ok_or_else(|| Error::invalid("transform rank mismatch"))?;
-                for (a, &i) in indices.iter().enumerate() {
-                    let x = v[i]
-                        .as_f64()
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| Error::invalid("invalid spatial transform"))?;
-                    if kind == "scale" {
-                        if x <= 0. {
-                            return Err(Error::invalid("positive voxel spacing required"));
-                        }
-                        f.spacing[a] *= x;
-                        f.origin[a] *= x;
-                    } else {
-                        f.origin[a] += x;
-                    }
-                }
-            }
-        }
-    }
     if f.spacing.iter().chain(&f.origin).any(|v| !v.is_finite()) {
         return Err(Error::invalid("spatial transform overflow"));
     }

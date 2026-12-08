@@ -14,14 +14,15 @@ use blockflow::model_segment::{
     cellpose::{CellposeBackend, Device},
     finalize_instances, InstanceSegment,
 };
-use blockflow::ome_zarr::ensure_zarr_group;
-use blockflow::ome_zarr::OmeVolumeLevel;
+use blockflow::ome_zarr::{
+    ensure_zarr_group, write_label_metadata, OmeVolumeLevel, OmeVolumePyramid,
+};
 use blockflow::op::Chain;
 use blockflow::progress::{ProgressMeta, StreamingLog};
 use blockflow::sidecar::Lifecycle;
 use blockflow::strategy::{execute_phases, predicted_phase_prices, Hints};
 use blockflow::zarr_env::ZarrEnvironment;
-use blockflow::{AttachedImage, Dtype, Error, Result};
+use blockflow::{Dtype, Error, Result};
 use cellpose::EvalParams;
 use clap::{Parser, ValueEnum};
 use serde_json::{json, Value as Json};
@@ -99,13 +100,6 @@ enum DeviceChoice {
     Cuda,
 }
 
-#[derive(Clone)]
-struct SourceLevel {
-    path: String,
-    shape: [usize; 3],
-    transform: Json,
-}
-
 fn main() {
     if let Err(error) = run() {
         eprintln!("{error}");
@@ -117,28 +111,30 @@ fn run() -> Result<()> {
     let config = Config::parse();
     let run_started = Instant::now();
     validate(&config)?;
-    let levels = source_levels(&config.zarr)?;
+    // The shared reader finds c, y and x by name (any order of other axes is
+    // refused or fixed), composes multiscale transforms and reads Zarr v2/v3.
+    let pyramid = OmeVolumePyramid::open(&config.zarr, config.channel, 0)?;
+    let levels = pyramid.levels();
     let level0 = levels
         .first()
         .ok_or_else(|| Error::invalid("OME-Zarr image has no multiscale levels"))?;
-    if config.channel >= level0.shape[0] {
+    if level0.shape[0] != 1 {
         return Err(Error::invalid(format!(
-            "channel {} is outside level 0 shape {:?}",
-            config.channel, level0.shape
+            "this example segments one 2-D plane; the image has a z axis of {} planes",
+            level0.shape[0]
         )));
     }
+    let image_root = pyramid.image_root().to_path_buf();
 
-    let layer_root = config.zarr.join("labels").join(&config.layer);
-    let table_root = config.zarr.join("tables").join(&config.layer);
+    let layer_root = image_root.join("labels").join(&config.layer);
+    let table_root = image_root.join("tables").join(&config.layer);
     check_destination(&layer_root, config.overwrite)?;
     check_destination(&table_root, config.overwrite)?;
-    let work = config
-        .zarr
+    let work = image_root
         .join("labels")
         .join(format!(".{}-blockflow-work", config.layer));
 
-    let source = AttachedImage::at(config.zarr.join(&level0.path))
-        .plane(config.channel, [level0.shape[1], level0.shape[2]]);
+    let source = pyramid.attached_level(0)?;
     let (dtype, volume) = source.metadata()?;
     let (profile_memory_bytes, source_cache_bytes) = job_memory_policy()?;
     let device = match config.device {
@@ -293,9 +289,8 @@ fn run() -> Result<()> {
     let label_levels = levels
         .iter()
         .map(|level| OmeVolumeLevel {
-            path: level.path.clone(),
             shape: [1, level.shape[1], level.shape[2]],
-            coordinate_transformations: level.transform.clone(),
+            ..level.clone()
         })
         .collect::<Vec<_>>();
     let label_blocks = config
@@ -320,16 +315,16 @@ fn run() -> Result<()> {
         &staged_table,
         &work,
         &config.layer,
-        pixel_area(&levels[0]),
+        level0.scale[1] * level0.scale[2],
     )?;
     drop(rows_env);
-    write_label_metadata(&staged_layer, &levels)?;
+    write_label_metadata(&staged_layer, levels, pyramid.label_source())?;
     let cells = table.spec().row_count;
     drop(table);
     replace_with(&staged_layer, &layer_root, config.overwrite)?;
-    ensure_zarr_group(&config.zarr.join("tables"))?;
+    ensure_zarr_group(&image_root.join("tables"))?;
     replace_with(&staged_table, &table_root, config.overwrite)?;
-    refresh_label_registry(&config.zarr.join("labels"))?;
+    refresh_label_registry(&image_root.join("labels"))?;
     fs::remove_dir_all(&work).map_err(Error::backend)?;
     write_job_runtime_metrics(&runtime_metrics)?;
 
@@ -551,87 +546,6 @@ fn planned_fragment_grid(
     }
     best.map(|(_, _, grid)| grid)
         .ok_or_else(|| Error::invalid("no Cellpose block candidate fits the supplied constraints"))
-}
-
-fn source_levels(root: &Path) -> Result<Vec<SourceLevel>> {
-    let metadata: Json =
-        serde_json::from_slice(&fs::read(root.join("zarr.json")).map_err(Error::backend)?)
-            .map_err(Error::backend)?;
-    let scale = metadata
-        .pointer("/attributes/ome/multiscales/0")
-        .or_else(|| metadata.pointer("/attributes/multiscales/0"))
-        .ok_or_else(|| Error::invalid("root metadata has no OME multiscales entry"))?;
-    let datasets = scale
-        .get("datasets")
-        .and_then(Json::as_array)
-        .ok_or_else(|| Error::invalid("OME multiscales entry has no datasets"))?;
-    datasets
-        .iter()
-        .map(|dataset| {
-            let path = dataset
-                .get("path")
-                .and_then(Json::as_str)
-                .ok_or_else(|| Error::invalid("multiscale dataset has no path"))?
-                .to_owned();
-            let (_, shape) = AttachedImage::at(root.join(&path)).metadata()?;
-            Ok(SourceLevel {
-                path,
-                shape,
-                transform: dataset
-                    .get("coordinateTransformations")
-                    .cloned()
-                    .unwrap_or_else(|| json!([])),
-            })
-        })
-        .collect()
-}
-
-fn write_label_metadata(root: &Path, levels: &[SourceLevel]) -> Result<()> {
-    let datasets = levels
-        .iter()
-        .enumerate()
-        .map(|(index, level)| {
-            json!({"path": index.to_string(), "coordinateTransformations": level.transform})
-        })
-        .collect::<Vec<_>>();
-    let metadata = json!({
-        "zarr_format": 3,
-        "node_type": "group",
-        "attributes": {
-            "ome": {
-                "version": "0.5",
-                "multiscales": [{
-                    "version": "0.5",
-                    "axes": [
-                        {"name":"z", "type":"space", "unit":"micrometer"},
-                        {"name":"y", "type":"space", "unit":"micrometer"},
-                        {"name":"x", "type":"space", "unit":"micrometer"}
-                    ],
-                    "datasets": datasets
-                }]
-            },
-            "image-label": {"version":"0.5", "source":{"image":"../../"}}
-        }
-    });
-    fs::write(
-        root.join("zarr.json"),
-        serde_json::to_vec_pretty(&metadata).map_err(Error::backend)?,
-    )
-    .map_err(Error::backend)
-}
-
-fn pixel_area(level: &SourceLevel) -> f64 {
-    level
-        .transform
-        .as_array()
-        .and_then(|rows| {
-            rows.iter()
-                .find(|row| row.get("type").and_then(Json::as_str) == Some("scale"))
-        })
-        .and_then(|row| row.get("scale"))
-        .and_then(Json::as_array)
-        .and_then(|scale| Some(scale.get(1)?.as_f64()? * scale.get(2)?.as_f64()?))
-        .unwrap_or(1.0)
 }
 
 fn check_destination(path: &Path, overwrite: bool) -> Result<()> {

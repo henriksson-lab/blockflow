@@ -205,7 +205,14 @@ fn main() -> anyhow::Result<()> {
         .map(|values| <[f32; 3]>::try_from(values.clone()))
         .transpose()
         .map_err(|values| anyhow::anyhow!("--voxel-size wants z,y,x; got {values:?}"))?
-        .unwrap_or_else(|| pyramid.voxel_size().map(|value| value as f32));
+        .map_or_else(
+            || {
+                pyramid
+                    .voxel_size_um()
+                    .map(|size| size.map(|value| value as f32))
+            },
+            Ok,
+        )?;
     let mut detector_config = SliceFuseConfig::new(1, 1, voxel_size);
     let patch = [args.patch_z, args.patch, args.patch];
     let halo = [
