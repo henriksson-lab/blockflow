@@ -132,29 +132,29 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 
 ## Group cluster: distributed execution
 
-- [ ] **B1. Reissue after lease expiry / worker loss has no attempt limit.**
+- [x] **B1. Reissue after lease expiry / worker loss has no attempt limit.** (8ced120)
   `crates/blockflow-cluster/src/tasks/mod.rs:437` (`reissue_where`), `:332`
   (`take_for`); `max_attempts` only checked in `fail()` (:420). Confirmed
   (7 handouts with max 3, never failed). Fix: count handouts; fail the task
   once attempts reach the limit, whatever the cause.
-- [ ] **B2. A lost pull reply costs every held lease.** `tasks/mod.rs:544`
+- [x] **B2. A lost pull reply costs every held lease.** (8ced120) `tasks/mod.rs:544`
   (replay skips `renew`), `client.rs:140` (30 s timeout = default lease),
   `tasks/worker.rs:258/287`. Reading. Fix: renew held leases on replay; drop
   reissued tasks from a replayed reply; keep the client timeout well under
   lease/3.
-- [ ] **B3. Multi-node coordinator unauthenticated.**
+- [x] **B3. Multi-node coordinator unauthenticated.** (06acd0d)
   `src/distributed/server.rs:263, 285, 335`; a `COMPLETED` without `task`
   defaults to task 0. Reading. Fix: the cluster crate's token scheme; require
   the task field; bound job shape.
-- [ ] **B4. Coordinator accepts results from non-holders; failures retry
-  forever.** `src/distributed/coordinator.rs:834, 873`;
+- [x] **B4. Coordinator accepts results from non-holders; failures retry
+  forever.** (06acd0d) `src/distributed/coordinator.rs:834, 873`;
   `src/distributed/worker.rs` ~700. Reading. Fix: port the lease-holder check
   from 4a1e3eb; an attempt limit that fails the job.
-- [ ] **B5. HTTP server unbounded.** `crates/blockflow-cluster/src/http.rs:114,
+- [x] **B5. HTTP server unbounded.** (8ced120) `crates/blockflow-cluster/src/http.rs:114,
   394, 429`. Reading. Fix: cap concurrent connections, idle/read timeout,
   check the token after headers before reading the body; add 401 to
   `reason()`.
-- [ ] **B5b. Minor:** `complete()` ignores the attempt number; `Instant +
+- [x] **B5b. Minor:** (8ced120) `complete()` ignores the attempt number; `Instant +
   lease` overflow on absurd values.
 
 ## Group destripe: the new destriping code
