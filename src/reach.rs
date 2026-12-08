@@ -492,8 +492,30 @@ impl AxisReach {
             }
     }
 
-    /// Applied one after the other, reaches add.
+    /// Applied one after the other, reaches add: `self` first, `other` on what
+    /// `self` produced.
+    ///
+    /// **`self`'s aligned answer survives only if `other` keeps its output on
+    /// the stride.** The discount holds because the first op's output starts on
+    /// a whole tile; a later op reaching `r` makes the first one produce the
+    /// core grown by `r`, which starts on a tile only when the stride divides
+    /// `r`. Otherwise its tiles sit elsewhere than in the whole-volume run, and
+    /// the answers differ in the last bits (measured: `~1e-15` for a transform
+    /// convolution followed by a `Convolve` of radius 3 on an aligned grid). So
+    /// `self` then contributes its unaligned answer, which anchors the tiles to
+    /// the volume again. Judged against the folded stride, which is
+    /// conservative (never wrong, at worst dearer) for a fold of several.
     pub fn add(&self, other: &Self) -> Self {
+        if let Self::Aligned { stride, .. } = self {
+            let keeps = match other.both() {
+                Some((aligned, _, _)) => aligned.0 % stride == 0 && aligned.1 % stride == 0,
+                // A table or `All` flattens below anyway.
+                None => true,
+            };
+            if !keeps {
+                return self.flattened().add(other);
+            }
+        }
         // **An `Aligned` survives a fold, and it has to.** Fusing a transform
         // convolution with a voxelwise map that reaches nothing used to flatten
         // it, which lost the whole discount to the most ordinary fusion there
@@ -1398,8 +1420,14 @@ mod tests {
         // convolution with a voxelwise map that reaches nothing, **27 blocks
         // against one on `96^3`**.
         let other = AxisReach::Bounded { lo: 1, hi: 1 };
-        assert_eq!(aligned.add(&other), AxisReach::aligned(32, 5, 5));
         assert_eq!(aligned.max(&other), AxisReach::aligned(32, 4, 4));
+        // A later op reaching a whole number of strides keeps the first op's
+        // output on its tiles, so the discount survives ...
+        let tiles = AxisReach::Bounded { lo: 32, hi: 32 };
+        assert_eq!(aligned.add(&tiles), AxisReach::aligned(32, 36, 36));
+        // ... and one reaching anything else moves it off them, so the first
+        // op pays its unaligned answer (`35 + 1`) on every lattice.
+        assert_eq!(aligned.add(&other), AxisReach::Bounded { lo: 36, hi: 36 });
         assert_eq!(
             aligned.add(&AxisReach::none()),
             aligned,
@@ -1420,6 +1448,10 @@ mod tests {
     /// stride-32 reaches into something claiming `31 + lo` off-alignment, where
     /// the truth is `31 + 31 + lo` — an **under-halo of 31 voxels**, silent, on
     /// every lattice the stride does not divide.
+    ///
+    /// The first op's aligned answer is not taken at all here: the second
+    /// reaches 4, which moves the first one's output off its tiles (see
+    /// [`AxisReach::add`]), so the aligned sum is `35 + 4`.
     #[test]
     fn two_aligned_reaches_add_on_both_answers_and_not_on_the_stride() {
         let one = AxisReach::aligned(32, 4, 4);
@@ -1428,12 +1460,22 @@ mod tests {
             sum,
             AxisReach::Aligned {
                 stride: 32,
-                aligned: (8, 8),
+                aligned: (39, 39),
                 unaligned: (70, 70),
             }
         );
         // The two answers, each checked against what the phase really reads.
-        assert_eq!(sum.resolved(64), AxisReach::Bounded { lo: 8, hi: 8 });
+        assert_eq!(sum.resolved(64), AxisReach::Bounded { lo: 39, hi: 39 });
+        // Both discounts survive when the second op reaches whole tiles.
+        let tiles = AxisReach::aligned(32, 32, 32);
+        assert_eq!(
+            one.add(&tiles),
+            AxisReach::Aligned {
+                stride: 32,
+                aligned: (36, 36),
+                unaligned: (98, 98),
+            }
+        );
         assert_eq!(sum.resolved(48), AxisReach::Bounded { lo: 70, hi: 70 });
         // And the number the trap would have produced, named so a regression is
         // recognised rather than merely detected.
@@ -1450,29 +1492,31 @@ mod tests {
     /// multiple is past every edge anybody would cut on.
     #[test]
     fn a_fold_of_two_strides_takes_their_common_multiple() {
+        // The second reaches a whole number of the first's tiles, so the first
+        // keeps its discount (see `AxisReach::add`).
         let thirty_two = AxisReach::aligned(32, 1, 1);
-        let forty_eight = AxisReach::aligned(48, 1, 1);
+        let forty_eight = AxisReach::aligned(48, 32, 32);
         let sum = thirty_two.add(&forty_eight);
         assert_eq!(
             sum,
             AxisReach::Aligned {
                 stride: 96,
-                aligned: (2, 2),
-                unaligned: (80, 80),
+                aligned: (33, 33),
+                unaligned: (111, 111),
             }
         );
         // 96 divides 96 and 192 and nothing smaller that anyone would cut on.
-        assert_eq!(sum.resolved(96), AxisReach::Bounded { lo: 2, hi: 2 });
-        assert_eq!(sum.resolved(64), AxisReach::Bounded { lo: 80, hi: 80 });
+        assert_eq!(sum.resolved(96), AxisReach::Bounded { lo: 33, hi: 33 });
+        assert_eq!(sum.resolved(64), AxisReach::Bounded { lo: 111, hi: 111 });
         // **The graceful-degradation claim, asserted.** Coprime strides give a
         // multiple past any candidate edge, and the reach is then its unaligned
         // answer everywhere — which is exactly what flattening gave, so the fold
         // is never worse than the rule it replaced.
-        let coprime = AxisReach::aligned(31, 1, 1).add(&AxisReach::aligned(32, 1, 1));
+        let coprime = AxisReach::aligned(31, 1, 1).add(&AxisReach::aligned(32, 31, 31));
         // The unaligned answers the two would have carried alone, added — which
         // is precisely what flattening used to produce.
         let flattened =
-            AxisReach::Bounded { lo: 31, hi: 31 }.add(&AxisReach::Bounded { lo: 32, hi: 32 });
+            AxisReach::Bounded { lo: 31, hi: 31 }.add(&AxisReach::Bounded { lo: 62, hi: 62 });
         for edge in [16, 32, 48, 64, 96, 128, 256] {
             assert_eq!(
                 coprime.resolved(edge),
@@ -1483,7 +1527,7 @@ mod tests {
         // Liveness: it is not simply always flattened — its own multiple works.
         assert_eq!(
             coprime.resolved(31 * 32),
-            AxisReach::Bounded { lo: 2, hi: 2 }
+            AxisReach::Bounded { lo: 32, hi: 32 }
         );
     }
 
@@ -1555,5 +1599,86 @@ mod tests {
     fn the_source_frame_is_the_one_that_does_not_trust_a_clamp() {
         assert!(Space::phase_voxels().clamp_is_an_edge());
         assert!(!Space::source_voxels().clamp_is_an_edge());
+    }
+
+    /// **A transform op followed by an op that reaches off its tiles agrees
+    /// with the whole-volume run to the bit**, on an aligned grid and off one.
+    /// With the aligned discount kept for the first op, the blocked result
+    /// differed by about `1e-15`: its tiles sat three voxels off where the
+    /// whole-volume run put them.
+    #[test]
+    fn a_transform_op_before_a_stencil_agrees_with_the_whole_volume_to_the_bit() {
+        use crate::assemble::PlanBuilder;
+        use crate::dtype::Dtype;
+        use crate::env::ArrayEnvironment;
+        use crate::op::Chain;
+        use crate::ops::convolve::{ConvolveOp, Kernel, Sense, TransformConvolveOp};
+        use crate::ops::ridge::Boundary;
+        use crate::strategy::{execute_phases, Hints};
+        use crate::voxels::Voxels;
+
+        let volume = [96usize, 4, 4];
+        let count: usize = volume.iter().product();
+        let values: Vec<f64> = (0..count)
+            .map(|i| (((i * 7919) % 1009) as f64).sin() * 3.7 + i as f64 * 1e-3)
+            .collect();
+        let input: Voxels = ndarray::Array3::from_shape_vec(volume, values)
+            .unwrap()
+            .into();
+        let run = |block: [usize; 3]| -> Vec<u64> {
+            let transform = TransformConvolveOp::new(
+                "t",
+                Kernel::from_radius([2, 0, 0], vec![0.1, -0.7, 1.3, 0.4, 0.25]).unwrap(),
+                Sense::Correlate,
+                Boundary::default(),
+                [16, volume[1], volume[2]],
+            )
+            .unwrap();
+            let weights: Vec<f64> = (0..7).map(|i| 0.3 + i as f64 * 0.11).collect();
+            let stencil = ConvolveOp::new(
+                "c",
+                Kernel::from_radius([3, 0, 0], weights).unwrap(),
+                Sense::Correlate,
+                Boundary::default(),
+            );
+            let mut builder =
+                PlanBuilder::new(volume, Dtype::F64, BlockGrid::new(volume, block).unwrap());
+            builder
+                .pixels(Chain::sequence(vec![
+                    Chain::op(transform),
+                    Chain::op(stencil),
+                ]))
+                .unwrap();
+            let assembly = builder.finish().unwrap();
+            let env = ArrayEnvironment::for_decomposition(
+                input.clone(),
+                &assembly.decomposition,
+                [8, 8, 8],
+            )
+            .unwrap();
+            execute_phases(
+                "aligned",
+                &assembly.workflow,
+                &assembly.decomposition,
+                &Hints::default(),
+                &env,
+                &[],
+                &assembly.work(),
+            )
+            .unwrap();
+            env.image(1)
+                .view::<f64>()
+                .unwrap()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect()
+        };
+        let whole = run(volume);
+        for block in [[32, 4, 4], [48, 4, 4], [30, 4, 4]] {
+            assert!(
+                run(block) == whole,
+                "block {block:?} differs from the whole volume"
+            );
+        }
     }
 }
