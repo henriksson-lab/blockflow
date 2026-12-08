@@ -38,7 +38,8 @@ use crate::reach::{AxisReach, Reach};
 use crate::voxels::Voxels;
 
 use super::convolve::{
-    fill_window, landing_slice, run_tiles, Kernel, Sense, TRANSFORM_CONVOLVE_COST,
+    fill_window, landing_slice, mask_non_finite, patch_non_finite, run_tiles, window_taps, Kernel,
+    Sense, TRANSFORM_CONVOLVE_COST,
 };
 use super::fft::{next_smooth_length, RealTransform3, Spectrum3};
 use super::ridge::Boundary;
@@ -70,10 +71,17 @@ pub struct TransformBankOp {
     tile: [usize; 3],
     lo: [usize; 3],
     hi: [usize; 3],
+    /// `lo`/`hi` widened by [`Boundary::read_sides`]: the halo the plan
+    /// fetches, as `TransformConvolveOp` declares it.
+    read_lo: [usize; 3],
+    read_hi: [usize; 3],
     length: [usize; 3],
     transform: RealTransform3,
     /// Conjugated kernel spectra, one per term, group by group.
     spectra: Vec<Vec<Spectrum3>>,
+    /// Each term's kernel as window taps, for the direct gather at outputs
+    /// whose stencil reads a non-finite mapped sample.
+    taps: Vec<Vec<Vec<([usize; 3], f64)>>>,
 }
 
 impl std::fmt::Debug for TransformBankOp {
@@ -141,6 +149,8 @@ impl TransformBankOp {
             std::array::from_fn(|a| kernels().map(|k| side(k, a).0).max().unwrap_or(0));
         let hi: [usize; 3] =
             std::array::from_fn(|a| kernels().map(|k| side(k, a).1).max().unwrap_or(0));
+        let read_lo: [usize; 3] = std::array::from_fn(|a| boundary.read_sides(lo[a], hi[a]).0);
+        let read_hi: [usize; 3] = std::array::from_fn(|a| boundary.read_sides(lo[a], hi[a]).1);
         let length: [usize; 3] =
             std::array::from_fn(|a| next_smooth_length(tile[a] + lo[a] + hi[a]));
         let mut transform = RealTransform3::new(length)?;
@@ -170,6 +180,16 @@ impl TransformBankOp {
             }
             spectra.push(group_spectra);
         }
+        let taps = groups
+            .iter()
+            .map(|group| {
+                group
+                    .terms
+                    .iter()
+                    .map(|(_, kernel)| window_taps(kernel, sense, lo))
+                    .collect()
+            })
+            .collect();
         Ok(Self {
             name,
             inputs,
@@ -179,9 +199,12 @@ impl TransformBankOp {
             tile,
             lo,
             hi,
+            read_lo,
+            read_hi,
             length,
             transform,
             spectra,
+            taps,
         })
     }
 
@@ -219,7 +242,7 @@ impl TransformBankOp {
         run_tiles(
             at,
             self.tile,
-            (self.lo, self.hi),
+            (self.read_lo, self.read_hi),
             &mut out,
             || {
                 let transform = self.transform.clone();
@@ -248,8 +271,10 @@ impl TransformBankOp {
                     self.boundary,
                     window,
                 );
+                let mut non_finite: Vec<Vec<[usize; 3]>> = Vec::with_capacity(self.inputs.len());
                 for (map, spectrum) in self.inputs.iter().zip(inputs.iter_mut()) {
                     mapped.zip_mut_with(window, |m, &w| *m = map(w));
+                    non_finite.push(mask_non_finite(mapped).into_iter().map(|n| n.0).collect());
                     transform.forward_zero_padded(mapped.view(), spectrum)?;
                 }
                 let mut values = vec![0.0; widest];
@@ -258,6 +283,16 @@ impl TransformBankOp {
                         scratch.assign(&inputs[*input]);
                         scratch.zip_mut_with(kernel, |v, k| *v *= *k);
                         transform.inverse(scratch, &mut results[t])?;
+                        if !non_finite[*input].is_empty() {
+                            let map = &self.inputs[*input];
+                            patch_non_finite(
+                                &mut results[t],
+                                &self.taps[g][t],
+                                landing,
+                                &non_finite[*input],
+                                |at| map(window[at]),
+                            );
+                        }
                     }
                     let n = group.terms.len();
                     let views: Vec<_> = results[..n]
@@ -282,7 +317,7 @@ impl TransformBankOp {
     }
 
     fn axis_reach(&self, axis: usize) -> AxisReach {
-        AxisReach::aligned(self.tile[axis], self.lo[axis], self.hi[axis])
+        AxisReach::aligned(self.tile[axis], self.read_lo[axis], self.read_hi[axis])
     }
 }
 
@@ -293,7 +328,7 @@ impl BlockOp for TransformBankOp {
 
     /// `TransformConvolveOp::reach`'s statement over the widest kernel.
     fn reach(&self, axis: usize, _volume_len: usize) -> usize {
-        (self.tile[axis] - 1 + self.lo[axis]).max(self.tile[axis] - 1 + self.hi[axis])
+        (self.tile[axis] - 1 + self.read_lo[axis]).max(self.tile[axis] - 1 + self.read_hi[axis])
     }
 
     fn reach_spec(&self, _volume: [usize; 3]) -> Reach {

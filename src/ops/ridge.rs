@@ -225,6 +225,27 @@ pub enum Boundary {
 }
 
 impl Boundary {
+    /// The halo, `(below, above)`, that a stencil reading `lo` below and `hi`
+    /// above each output needs on one axis under this convention.
+    ///
+    /// **Under [`Self::Clamp`] it is the stencil's own two sides**: a clamped
+    /// tap lands on the edge sample, which is within the side it left by.
+    ///
+    /// **Under [`Self::Reflect`] an asymmetric stencil needs more.** A tap that
+    /// leaves the volume through the high face by `k` samples reads the sample
+    /// `k - 1` *below* the face, so a core voxel next to the face reads up to
+    /// `hi - 1` samples below itself through the reflection even when the
+    /// stencil's low side `lo` is shorter; the low face mirrors that. Hence
+    /// `(max(lo, hi - 1), max(hi, lo - 1))`. A symmetric stencil (`lo == hi`)
+    /// is unchanged, which is why every Gaussian in this crate could ignore it;
+    /// a lopsided [`super::convolve::Kernel`] cannot.
+    pub fn read_sides(self, lo: usize, hi: usize) -> (usize, usize) {
+        match self {
+            Boundary::Clamp => (lo, hi),
+            Boundary::Reflect => (lo.max(hi.saturating_sub(1)), hi.max(lo.saturating_sub(1))),
+        }
+    }
+
     /// The sample `position` names, as an index into an axis of `extent`.
     ///
     /// `position` is signed and unbounded on purpose: it is `centre + offset`
@@ -1478,8 +1499,9 @@ impl ScaleSpace {
     /// default that is right for almost everyone and adding it to the
     /// constructor would make every caller state it. It reaches the Gaussian and
     /// nothing else — see [`hessian_at`] for why the second difference needs no
-    /// say in it — and it changes no reach, which [`Self::reach`] is free to
-    /// stay silent about for that reason.
+    /// say in it — and for these symmetric kernels it changes no reach, which
+    /// [`Self::reach`] is free to stay silent about for that reason (see
+    /// [`Boundary::read_sides`] for the asymmetric case, where it does).
     pub fn with_boundary(mut self, boundary: Boundary) -> Self {
         self.boundary = boundary;
         self

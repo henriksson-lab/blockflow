@@ -43,9 +43,13 @@
 // choice existed, so a caller who does not care is untouched down to the last
 // bit.
 //
-// It **changes no reach**: whichever convention resolves a tap, the position it
-// lands on is inside `[v - r, v + r]`, because a reflection folds an offset that
-// left the array back towards the edge it left by. And it is a rule about the
+// For a Gaussian it **changes no reach**: the kernel is symmetric, so whichever
+// convention resolves a tap, the position it lands on is inside `[v - r, v + r]`,
+// because a reflection folds an offset that left the array back towards the
+// edge it left by. That is a property of the symmetric kernel, not of
+// reflection: a lopsided stencil reflected at a face reads up to `hi - 1` below
+// the anchor through the mirror, and `ridge::Boundary::read_sides` is where that
+// widening is stated for the ops that hold one. And it is a rule about the
 // **array's own edge**, which under decomposition is the volume's face
 // where the volume has one and is otherwise an interior position the halo keeps
 // every core voxel's taps away from — so a decomposed run reflects about the

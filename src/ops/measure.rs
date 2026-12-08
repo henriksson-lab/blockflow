@@ -32322,6 +32322,52 @@ mod tests {
         assert!(error.contains("GLCM matrix length mismatch"));
     }
 
+    /// A12: a face on the image border is a boundary face, so the surface of
+    /// an object cut by the border is the closed surface of its visible part,
+    /// and the boundary voxels are the ones `object_boundary_points` finds.
+    #[test]
+    fn boundary_faces_count_the_image_border() {
+        let op = BoundaryLabelsOp::new(
+            "boundary",
+            ImageId::from(0),
+            "measurements.boundary.partials",
+            Lifecycle::DeleteOnExit,
+        )
+        .unwrap();
+        let tally = |labels: Array3<u32>| {
+            let volume = [labels.shape()[0], labels.shape()[1], labels.shape()[2]];
+            let whole = Region::whole(&volume);
+            op.tally_block(&BlockBuf::Array(labels.into()), &whole, &whole, volume)
+                .unwrap()
+                .boundaries
+        };
+        // A 2x2x2 object filling the image: every face is on the border.
+        let filled = tally(Array3::from_elem((2, 2, 2), 1u32));
+        assert_eq!(filled[&1].faces, [8, 8, 8]);
+        assert_eq!(filled[&1].boundary, 8);
+        // One voxel inside a 3x3x3 image: unchanged, two faces per axis.
+        let mut inner = Array3::<u32>::zeros((3, 3, 3));
+        inner[[1, 1, 1]] = 4;
+        let inner = tally(inner);
+        assert_eq!(inner[&4].faces, [2, 2, 2]);
+        // A 1x3x2 bar against the low z and low y faces of a 3x4x4 image.
+        let mut bar = Array3::<u32>::zeros((3, 4, 4));
+        let mut points = Vec::new();
+        for y in 0..3 {
+            for x in 1..3 {
+                bar[[0, y, x]] = 7;
+                points.push([0, y, x]);
+            }
+        }
+        let bar = tally(bar);
+        assert_eq!(bar[&7].faces, [12, 4, 6]);
+        assert_eq!(
+            bar[&7].boundary,
+            object_boundary_points(&points).len() as u64
+        );
+        assert_eq!(bar[&7].boundary, 6);
+    }
+
     #[test]
     fn boundary_partial_layout_refuses_wrong_section_length() {
         let mut boundaries = BTreeMap::new();
@@ -36829,6 +36875,15 @@ impl ContactTally {
 }
 
 /// Per-label boundary measurements from a 6-neighbour label comparison.
+///
+/// **Convention: faces on the image border count.** A voxel face is a boundary
+/// face when the 6-neighbour across it carries a different label *or lies
+/// outside the image*, so `boundary_faces` (and [`Self::surface_area`]) is the
+/// closed surface of the part of the object that is visible, and a voxel on the
+/// image border is a boundary voxel. This matches `object_boundary_points` and
+/// scikit-image's perimeter/marching-cubes area of a cropped object. An object
+/// cut by the border therefore reports its cut face as surface; drop or flag
+/// border-touching objects if that is not wanted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BoundaryMeasurements {
     pub label: u64,
@@ -37314,7 +37369,11 @@ fn boundary_faces_at(
         for step in [-1isize, 1] {
             let mut offset = [0isize; 3];
             offset[axis] = step;
+            // A face on the image border is a boundary face: the measured
+            // surface is the closed surface of the object's visible part, as
+            // `object_boundary_points` and scikit-image count it.
             let Some(neighbour) = offset_position(at, offset, volume) else {
+                faces[axis] += 1;
                 continue;
             };
             let inside_read = (0..3).all(|probe| {
