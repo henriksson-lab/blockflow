@@ -879,8 +879,20 @@ impl SidecarBackend for FileSidecars {
             key.block[1],
             key.block[2]
         ));
-        fs::write(&temporary, bytes)
-            .map_err(|err| Error::backend(format!("writing {}: {err}", temporary.display())))?;
+        // Synced before the rename: otherwise a crash can leave the published
+        // name pointing at an empty or partial file, which is exactly what the
+        // rename exists to rule out.
+        let written = fs::File::create(&temporary).and_then(|mut file| {
+            std::io::Write::write_all(&mut file, bytes)?;
+            file.sync_all()
+        });
+        if let Err(err) = written {
+            let _ = fs::remove_file(&temporary);
+            return Err(Error::backend(format!(
+                "writing {}: {err}",
+                temporary.display()
+            )));
+        }
         let path = self.fragment_path(key);
         fs::rename(&temporary, &path).map_err(|err| {
             let _ = fs::remove_file(&temporary);
