@@ -7,15 +7,20 @@
 //
 // The filters are computed, not tabulated
 // ---------------------------------------
-// The Daubechies filter with `N` vanishing moments (length `2N`) is the
-// minimum-phase spectral factor of
+// The Daubechies filter with `N` vanishing moments (length `2N`) is an
+// extremal-phase spectral factor of
 //
 //   |H(ω)|² = 2 cos²ᴺ(ω/2) P(sin²(ω/2)),   P(y) = Σ_{k<N} C(N-1+k, k) yᵏ
 //
 // (Daubechies, *Ten Lectures on Wavelets*, 1992, §6.1). Each root `yⱼ` of `P`
 // gives the two roots of `z² - (2 - 4yⱼ) z + 1` (from `y = (2 - z - 1/z)/4` on
 // the unit circle). Keeping the one inside the unit circle and multiplying by
-// `(1 + z)ᴺ` gives the filter up to a scale, fixed by `Σ h = √2`. The roots of
+// `(1 + z)ᴺ` gives the filter up to a scale, fixed by `Σ h = √2`. The
+// polynomial is `Σ hₙ zⁿ`, so with zeros inside the unit circle the filter is
+// **maximum**-phase in the usual `z⁻¹` convention: the time reverse of
+// Daubechies's tabulated (minimum-phase) filter, its energy at the end. For
+// db2 that is `[1 - √3, 3 - √3, 3 + √3, 1 + √3] / (4√2)`, as PyWavelets'
+// `dec_lo`. The analysis below correlates with it. The roots of
 // `P` are found by Durand–Kerner iteration. A typed table can carry a typo that
 // only a test of orthonormality catches. Here that test is the check on the
 // computation, run for every order offered, and it holds to about `1e-12` up
@@ -26,8 +31,12 @@
 // The transform wraps each signal circularly. For orthonormal filters and an
 // even length the periodised analysis matrix is orthogonal at every length, so
 // synthesis is the transpose and reconstruction is exact to rounding. The
-// caller decides what the wrap joins. The destripers mirror-pad their planes so
-// that what wraps is a reflection, not the opposite edge.
+// caller decides what the wrap joins. The destripers mirror-pad their planes,
+// which makes the plane's own edges continuous, but the wrap still joins the
+// two ends of the padding, reflections of opposite edges, and jumps by
+// whatever the image changes across the plane. Only a wide enough margin
+// keeps that jump's coefficients off the plane (`wavelet_fourier`'s header
+// measures how wide).
 
 use ndarray::{Array2, ArrayViewMut2};
 use rustfft::num_complex::Complex;
@@ -314,10 +323,18 @@ mod tests {
         // db2 in closed form
         let s3 = 3f64.sqrt();
         let want = [1.0 + s3, 3.0 + s3, 3.0 - s3, 1.0 - s3].map(|v| v / (4.0 * 2f64.sqrt()));
+        // the time reverse of Daubechies's table (see the header)
         let got = Daubechies::new(2).unwrap();
         let reversed: Vec<f64> = got.low().iter().rev().copied().collect();
         let close = |a: &[f64]| a.iter().zip(&want).all(|(x, y)| (x - y).abs() < 1e-12);
-        assert!(close(got.low()) || close(&reversed), "{:?}", got.low());
+        assert!(close(&reversed), "{:?}", got.low());
+        // every order is ordered the same way: most of the energy in the
+        // second half
+        for order in 2..=MAX_ORDER {
+            let h = Daubechies::new(order).unwrap().low().to_vec();
+            let late: f64 = h[order..].iter().map(|v| v * v).sum();
+            assert!(late > 0.5, "db{order}: {h:?}");
+        }
         assert!(Daubechies::new(0).is_err());
         assert!(Daubechies::new(MAX_ORDER + 1).is_err());
     }

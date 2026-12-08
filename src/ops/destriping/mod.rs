@@ -162,9 +162,16 @@ impl DestripeMethod {
     }
 }
 
-/// Mirror-extend `input` by `margin` per side into `padded`; anything beyond
-/// `input + 2 · margin` (rounding up to a convenient length) is reflected
-/// too.
+/// Mirror-extend `input` into `padded`, with `margin` reflected rows and
+/// columns before it and the rest of `padded` after it, reflected (and
+/// reflected back, past a whole reflection).
+///
+/// The padded plane is continuous across the input's edges, but **not
+/// across its own**: a periodic transform of it joins the end of the
+/// trailing padding to the start of the leading one, two reflections of
+/// opposite edges that differ by what the image does across the plane. The
+/// margin is what keeps that jump away from the input; each method says how
+/// much it needs.
 pub(crate) fn mirror_pad(input: ArrayView2<'_, f64>, margin: [usize; 2], padded: &mut Array2<f64>) {
     let (rows, cols) = input.dim();
     let [m0, m1] = [margin[0] as isize, margin[1] as isize];

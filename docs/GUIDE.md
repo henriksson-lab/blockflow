@@ -374,7 +374,11 @@ exponential stripe kernel). `PlaneAxes` chooses `Yx`, `Zx` or `Zy` planes. The
 op reaches `All` on the two in-plane axes and nothing on the normal, so the grid
 may cut only the normal. `StripeDomain::Multiplicative { offset, floor }`
 destripes `ln(v - offset)` and applies the change as a factor, for light-sheet
-shadows. `destripe_volume_into` is the resident helper. The module header
+shadows. Margins below a method's minimum are raised to it (wavelet
+`2^(levels+1)`, variational 16; a one-sided kernel also pads three decay
+lengths), and the variational solve works on each plane over its standard
+deviation, so its `α` is dimensionless. `destripe_volume_into` is the
+resident helper. The module header
 compares the models; [the example](../examples/destripe-ome-zarr/README.md)
 runs it on OME-Zarr and records measurements.
 
