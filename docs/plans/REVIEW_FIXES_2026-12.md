@@ -11,36 +11,36 @@ Status markers: `[ ]` open, `[x]` done (with commit), `[-]` dropped (with reason
 
 ## Group core: execution core and cache
 
-- [ ] **A1. In-flight read re-caches stale data.** `src/cache.rs:1577`
+- [x] **A1. In-flight read re-caches stale data.** (6de257d) `src/cache.rs:1577`
   (`invalidate`), `:1259` (`retain`); triggered by `ZarrEnvironment::write`
   (`zarr_env.rs:3458/3465`) racing the prefetcher (`strategy.rs:1353`), which
   admits phase p's reads while phase p-1 may still write that image.
   Confirmed (slow fetch, invalidate, write, invalidate: cache served 0s, store
   held 7s). Fix: per-key generation; `invalidate` bumps it; a fetch only
   retains if the generation it started under is still current.
-- [ ] **A4. u64/i64 values above 2^53 corrupted by the uniform-block
-  shortcut.** `src/voxels.rs:246` (`uniform` via `into_f64`), filled back via
+- [x] **A4. u64/i64 values above 2^53 corrupted by the uniform-block
+  shortcut.** (b9c7d2b) `src/voxels.rs:246` (`uniform` via `into_f64`), filled back via
   `Voxels::filled` in `write_uniform_block` (`strategy.rs:2472`), paths
   `strategy.rs:2327`, `:2287`. Confirmed (2^60+1 written back as 2^60).
   Fix: `uniform()` returns `None` unless the value round-trips through f64
   exactly.
-- [ ] **A6. `build_multiscale` truncates integer means.**
+- [x] **A6. `build_multiscale` truncates integer means.** (b9c7d2b; new nearest_from_f64, from_f64 unchanged)
   `src/zarr_env/multiscale.rs:664` via `VoxelElement::from_f64`
   (`voxels.rs:799`, `value as Self`, documented as nearest). Confirmed by
   reading. Fix: round (and clamp) for integer types; make the doc true;
   agree with `intensity_pyramid`.
-- [ ] **B6. Slab split drops op-declared source images.** `src/slab.rs:424`
+- [x] **B6. Slab split drops op-declared source images.** (86666bc) `src/slab.rs:424`
   passes `SourceInputs::none()`; `plan_cut` (~:478) only refuses `Chain::Source`
   leaves. `GeodesicLevelSetStepOp` fails with more workers than blocks.
   Confirmed. Fix: decline the cut when `chain.source_inputs(..)` is non-empty
   (or slice the sources).
-- [ ] **B7. Tile-aligned reach discount applied to non-final transform ops.**
+- [x] **B7. Tile-aligned reach discount applied to non-final transform ops.** (80449e0)
   `src/reach.rs:493-514` (`AxisReach::add`), `fold_specs` in `src/op.rs:3710`;
   also `transform_bank.rs:285`. `Sequence[TransformConvolve, Convolve r=3]`
   differs from whole-volume by ~1e-15 on aligned grids, breaking the
   "agree to the bit" claim. Confirmed. Fix: keep the aligned answer only when
   every downstream reach is a multiple of the stride.
-- [ ] **B10a. Slab threads oversubscribe across pipelined phases.**
+- [x] **B10a. Slab threads oversubscribe across pipelined phases.** (a7313b3)
   `src/strategy.rs:1410-1431`. Reading. Fix: bound slab workers by a global
   budget, or correct the comment if bounding is not worth it.
 
