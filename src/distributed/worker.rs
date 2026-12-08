@@ -212,6 +212,11 @@ pub struct WorkerOptions {
     pub cache_bytes: Option<u64>,
     /// Threads owned by the environment prefetcher. Zero is normalized to one.
     pub prefetch_threads: usize,
+    /// The coordinator's job token, sent on every request. Defaults to
+    /// `BLOCKFLOW_CLUSTER_TOKEN` from the environment; the worker binary
+    /// prefers the one in the rendezvous record. A coordinator on loopback
+    /// started without one needs none.
+    pub token: Option<String>,
 }
 
 impl WorkerOptions {
@@ -229,7 +234,13 @@ impl WorkerOptions {
             threads: 1,
             cache_bytes: None,
             prefetch_threads: 1,
+            token: blockflow_cluster::auth::token_from_env(),
         }
+    }
+
+    /// A client for the coordinator, carrying the token.
+    fn client(&self) -> Client {
+        Client::new(self.addr).with_token(self.token.clone())
     }
 
     pub fn runtime_resources(&self) -> RuntimeResources {
@@ -450,7 +461,7 @@ impl EventListener for Outbox {
 /// Join, run until the job is finished, report.
 pub fn run(options: WorkerOptions, factory: &dyn WorkflowFactory) -> Result<WorkerReport> {
     let started = Instant::now();
-    let mut client = Client::new(options.addr);
+    let mut client = options.client();
     let joined = Joined::from_json(&client.post(
         path::JOIN,
         &json!({
@@ -567,7 +578,7 @@ pub fn run(options: WorkerOptions, factory: &dyn WorkflowFactory) -> Result<Work
         ready: ready_after,
         ..Default::default()
     };
-    let mut completions = Client::new(options.addr);
+    let mut completions = options.client();
     // **A barrier phase's reduction, computed here and never transported.**
     //
     // One blob per phase, held for the life of this job on this worker. The
@@ -690,6 +701,7 @@ pub fn run(options: WorkerOptions, factory: &dyn WorkflowFactory) -> Result<Work
                         "job": joined.job,
                         "worker": joined.worker,
                         "task": assignment.task,
+                        "attempt": assignment.attempt,
                         "pull": !stopping,
                     }),
                 )?;
@@ -706,6 +718,7 @@ pub fn run(options: WorkerOptions, factory: &dyn WorkflowFactory) -> Result<Work
                         "job": joined.job,
                         "worker": joined.worker,
                         "task": assignment.task,
+                        "attempt": assignment.attempt,
                         "why": error.to_string(),
                     }),
                 );
@@ -980,7 +993,7 @@ fn spawn_puller(
     shared: Arc<Shared>,
     started: Instant,
 ) -> Result<std::thread::JoinHandle<()>> {
-    let addr = options.addr;
+    let template = options.client();
     let ahead = options.ahead.max(2);
     let job = joined.job.clone();
     let worker = joined.worker.clone();
@@ -988,7 +1001,7 @@ fn spawn_puller(
     std::thread::Builder::new()
         .name(format!("blockflow-pull-{worker}"))
         .spawn(move || {
-            let mut client = Client::new(addr);
+            let mut client = template;
             let body = json!({"job": job, "worker": worker});
             while !shared.done.load(Ordering::Acquire) {
                 {
@@ -1076,13 +1089,13 @@ fn spawn_reporter(
     joined: &Joined,
     shared: Arc<Shared>,
 ) -> Result<std::thread::JoinHandle<()>> {
-    let addr = options.addr;
+    let template = options.client();
     let job = joined.job.clone();
     let worker = joined.worker.clone();
     std::thread::Builder::new()
         .name(format!("blockflow-report-{worker}"))
         .spawn(move || {
-            let mut client = Client::new(addr);
+            let mut client = template;
             // The sender's own count, and the merged stream's exactly-once key.
             // Stamped before the post and *not* advanced by a retry — the retry
             // is inside `Client::post` — so a request the coordinator processed

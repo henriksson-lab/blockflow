@@ -69,7 +69,14 @@ use super::wire::{
 /// without the handout, and the worker would wait for a task that never comes —
 /// exactly the silent failure this constant exists to turn into a refusal at
 /// join.
-pub const PROTOCOL_VERSION: u64 = 2;
+///
+/// **3**: completions and failures carry the `attempt` they are for and must
+/// name their `task` (a missing one used to mean task 0); only the task's
+/// current claim holder is believed, and a completion's reply says
+/// `accepted`; a job has `max_attempts`, after which a task that keeps failing
+/// aborts the job; and a coordinator off loopback requires the job token
+/// (`Authorization: Bearer`, see `server`).
+pub const PROTOCOL_VERSION: u64 = 3;
 
 /// Endpoint paths, named once so the client and the server cannot drift.
 pub mod path {

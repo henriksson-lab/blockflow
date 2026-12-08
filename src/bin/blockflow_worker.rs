@@ -153,6 +153,12 @@ fn go() -> Result<()> {
     let backend = rendezvous::parse(&spec)?;
     let record = backend.resolve(wait)?;
     options.addr = record.addr;
+    // The job token: the record's when it carries one (file and object
+    // rendezvous), else `BLOCKFLOW_CLUSTER_TOKEN`, which `WorkerOptions::new`
+    // already read.
+    if record.token.is_some() {
+        options.token = record.token.clone();
+    }
     if options.verbose {
         eprintln!(
             "found the coordinator at {} via {}",

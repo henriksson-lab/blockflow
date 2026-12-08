@@ -671,6 +671,68 @@ pub struct JobSpec {
     /// large part of why the default is `None`.
     pub lease: Option<Duration>,
     pub policy: HandoutPolicy,
+    /// How many times one task may be handed out. When its last attempt ends
+    /// without a completion — a reported failure, an expired lease — the job
+    /// aborts naming the task, rather than handing it out forever. Default
+    /// [`DEFAULT_MAX_ATTEMPTS`].
+    pub max_attempts: u32,
+}
+
+/// See [`JobSpec::max_attempts`].
+pub const DEFAULT_MAX_ATTEMPTS: u32 = 3;
+
+/// The most tasks one job may have, over all its phases. Far above any job
+/// this crate is built for (a whole run at 256³ is about 5 600) and far below
+/// what would exhaust a coordinator: a submitted job is refused past it before
+/// its geometry is derived, because deriving it is the allocation.
+pub const MAX_JOB_TASKS: u128 = 1 << 22;
+
+/// The most phases one job may have.
+pub const MAX_JOB_PHASES: usize = 4096;
+
+/// The longest edge a job's volume or chunk may have.
+pub const MAX_JOB_EDGE: usize = 1 << 24;
+
+/// Refuse a job whose shape no coordinator should try to build: a zero or
+/// absurd edge, or more ops or phases than [`MAX_JOB_PHASES`]. The task count
+/// itself is bounded where a decomposition is built
+/// ([`check_task_count`], `wire::decomposition_from_json`, `Job::new`).
+pub fn check_job_shape(spec: &JobSpec) -> Result<()> {
+    for (what, edges) in [
+        ("shape", spec.workflow.shape),
+        ("chunk", spec.workflow.chunk),
+    ] {
+        if edges.iter().any(|&edge| edge == 0 || edge > MAX_JOB_EDGE) {
+            return Err(Error::invalid(format!(
+                "the job's {what} is {edges:?}; every edge must be between 1 and \
+                 {MAX_JOB_EDGE}"
+            )));
+        }
+    }
+    let phases = spec.workflow.ops.len() + spec.workflow.fragment_phases.len();
+    if phases > MAX_JOB_PHASES {
+        return Err(Error::invalid(format!(
+            "the job names {phases} ops and fragment phases; at most {MAX_JOB_PHASES} are \
+             accepted"
+        )));
+    }
+    if spec.max_attempts == 0 {
+        return Err(Error::invalid(
+            "max_attempts 0 would never hand a task out".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse `tasks` tasks when they are more than [`MAX_JOB_TASKS`].
+pub fn check_task_count(tasks: u128) -> Result<()> {
+    if tasks > MAX_JOB_TASKS {
+        return Err(Error::invalid(format!(
+            "the job would have {tasks} tasks; at most {MAX_JOB_TASKS} are accepted. Use \
+             larger blocks."
+        )));
+    }
+    Ok(())
 }
 
 impl JobSpec {
@@ -680,6 +742,7 @@ impl JobSpec {
             workflow,
             lease: None,
             policy: HandoutPolicy::default(),
+            max_attempts: DEFAULT_MAX_ATTEMPTS,
         }
     }
 
@@ -693,6 +756,7 @@ impl JobSpec {
         Ok(json!({
             "id": self.id,
             "lease_ms": millis_json(self.lease),
+            "max_attempts": self.max_attempts,
             "policy": self.policy.as_str(),
             "workflow": self.workflow.to_json(),
             "decomposition": decomposition_json(decomposition)?,
@@ -718,6 +782,12 @@ impl JobSpec {
             // thirty seconds nobody asked for.
             lease: millis_or_none(value, "lease_ms"),
             policy,
+            max_attempts: u32::try_from(number_or(
+                value,
+                "max_attempts",
+                u64::from(DEFAULT_MAX_ATTEMPTS),
+            ))
+            .unwrap_or(u32::MAX),
         })
     }
 
@@ -990,6 +1060,13 @@ pub fn probe_job_over(
 /// In the coordinator, once, at submission. A worker never calls this — it is
 /// given the answer, because "workers receive certainty".
 pub fn decompose(spec: &JobSpec, min_phases: usize) -> Result<Decomposition> {
+    // At most one phase per op (and per fragment phase), each split into
+    // edge-8 blocks along axis 0 — the constraints below. Bounded before the
+    // geometry is derived, which is the allocation.
+    let phases = (spec.workflow.ops.len() + spec.workflow.fragment_phases.len())
+        .max(min_phases)
+        .max(1);
+    check_task_count(spec.workflow.shape[0].div_ceil(8).max(1) as u128 * phases as u128)?;
     let factory = ProbeWorkflows;
     let chunk_bytes =
         spec.workflow.chunk.iter().product::<usize>() as u64 * spec.workflow.dtype.size_of() as u64;

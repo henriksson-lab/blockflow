@@ -269,7 +269,18 @@ pub fn decomposition_from_json(value: &Value) -> Result<Decomposition> {
         Error::invalid(format!("{name:?} is not an element type this build knows"))
     })?;
     let mut phases = Vec::new();
-    for phase in array(value, "phases")? {
+    let listed = array(value, "phases")?;
+    if listed.len() > super::spec::MAX_JOB_PHASES {
+        return Err(Error::invalid(format!(
+            "a decomposition of {} phases; at most {} are accepted",
+            listed.len(),
+            super::spec::MAX_JOB_PHASES
+        )));
+    }
+    // Counted before any phase is derived, because deriving a phase is an
+    // allocation per block and the counts here are whatever the sender said.
+    let mut tasks: u128 = 0;
+    for phase in listed {
         let block = triple(phase, "block")?;
         // Absent means "the same as the image below", which is what a phase
         // that does not change shape or element type says by saying nothing.
@@ -277,6 +288,10 @@ pub fn decomposition_from_json(value: &Value) -> Result<Decomposition> {
             Some(_) => triple(phase, "volume")?,
             None => volume,
         };
+        tasks += (0..3)
+            .map(|axis| phase_volume[axis].div_ceil(block[axis].max(1)).max(1) as u128)
+            .product::<u128>();
+        super::spec::check_task_count(tasks)?;
         // A reach is a triple on the wire when a triple is all it says, and an
         // object when it says more. `Reach::from_json` reads both, so a
         // document written before the richer forms existed rebuilds unchanged.
@@ -402,5 +417,21 @@ mod tests {
         assert!(error.to_string().contains("\"volume\""), "{error}");
         let error = triple(&json!({"volume": [1, 2]}), "volume").unwrap_err();
         assert!(error.to_string().contains("three-dimensional"), "{error}");
+    }
+
+    /// A decomposition claiming billions of blocks is refused before any of
+    /// them is derived.
+    #[test]
+    fn a_distributed_decomposition_with_too_many_tasks_is_refused_before_it_is_built() {
+        let mut value = decomposition_json(&a_decomposition()).unwrap();
+        value["volume"] = json!([1 << 20, 1 << 20, 1 << 20]);
+        for phase in value["phases"].as_array_mut().unwrap() {
+            phase["volume"] = json!([1 << 20, 1 << 20, 1 << 20]);
+            phase["block"] = json!([1, 1, 1]);
+        }
+        let started = std::time::Instant::now();
+        let error = decomposition_from_json(&value).unwrap_err().to_string();
+        assert!(error.contains("tasks"), "{error}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 }
