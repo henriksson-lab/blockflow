@@ -35,6 +35,14 @@ Exports a volume to an **Imaris 5.5 `.ims`** file (HDF5) with a full resolution 
 - **Coordinates.** `ExtMin = origin − spacing/2` (outer edge of voxel 0; OME `translation` is the voxel centre),
   `ExtMax = ExtMin + n·spacing`, in µm; index 0 = x.
 
+`Data` with `--gzip 0` has no filter at all. Links, dataspaces and fill-value messages are encoded as libhdf5 writes
+them (ASCII link names, maximum dimensions stored, allocation time incremental for chunked and late for contiguous
+datasets), as in Imaris-written files.
+
+**Compatibility ladder.** `examples/ims_ladder.rs` writes small rungs (64³ u8 raw, gzip, pyramid, u16 two-channel,
+an OME-Zarr crop, time series, f32, u32) for stepping up one feature at a time in Imaris; `tools/ims_ladder_l0.py
+IN.ims OUT.ims` re-writes a file's content through libhdf5 (h5py) the way ImarisWriter does, as a known-good twin.
+
 `validate_ims.py OUT.ims [--zarr IN.ome.zarr] [--times T,...] [--reader]` checks a file with h5py: structure and
 attribute types, TimeInfo against DataSetTimes, padding, both histograms recomputed exactly, every pyramid level
 against the 2× mean of the level above, level 0 of every time point against the zarr, and (with `--reader`) reading

@@ -32,7 +32,7 @@
 //! /DataSetInfo/Channel c       Color, ColorMode, ColorOpacity, ColorRange, Description,
 //!                              GammaCorrection, Name
 //! /DataSetInfo/Log             Entries "0"
-//! /DataSetInfo/TimeInfo        DatasetTimePoints (+ DataSetTimePoints), FileTimePoints,
+//! /DataSetInfo/TimeInfo        DatasetTimePoints, FileTimePoints,
 //!                              TimePoint1..N (YYYY-MM-DD HH:MM:SS.mmm)
 //! /DataSetTimes/Time           {ID, Birth, Death, IDTimeBegin} i64 per time point, ns
 //! /DataSetTimes/TimeBegin      {ID i64, ObjectTimeBegin char[256]}
@@ -299,7 +299,8 @@ impl ImsMetadata {
 /// Export settings.
 #[derive(Clone, Debug)]
 pub struct ImsOptions {
-    /// Gzip level, 0-9 (Imaris' own writer defaults to 2).
+    /// Gzip level, 0-9 (Imaris' own writer defaults to 2); 0 writes the
+    /// chunks uncompressed, with no filter (and no shuffle).
     pub gzip_level: u32,
     /// Byte-shuffle before gzip: better compression of 16- and 32-bit data;
     /// a standard HDF5 filter Imaris reads. Off by default, as in Imaris.
@@ -1304,10 +1305,14 @@ pub fn write_ims_series<T: ImsElement>(
                     &chunk,
                 )
                 .map_err(h5)?
-                .deflate(options.gzip_level)
                 .chunk_index(index);
-                if options.shuffle {
-                    stream = stream.shuffle();
+                // Level 0 means no filter at all (as ImarisWriter writes
+                // uncompressed data), not a deflate filter that stores.
+                if options.gzip_level > 0 {
+                    if options.shuffle {
+                        stream = stream.shuffle();
+                    }
+                    stream = stream.deflate(options.gzip_level);
                 }
                 level_streams.push(stream);
             }
@@ -1705,12 +1710,11 @@ fn write_info(
             ));
         }
         out.push((String::from("Log"), vec![("Entries".into(), "0".into())]));
-        // `DatasetTimePoints` is what Imaris and ImarisWriter write; the
-        // format description spells it `DataSetTimePoints`. Both are written.
+        // `DatasetTimePoints` is what Imaris and ImarisWriter write (the
+        // format description's `DataSetTimePoints` is not written by either).
         let count = times.birth_ns.len().to_string();
         let mut time_info = vec![
             ("DatasetTimePoints".to_string(), count.clone()),
-            ("DataSetTimePoints".to_string(), count.clone()),
             ("FileTimePoints".to_string(), count),
         ];
         for t in 0..times.birth_ns.len() {

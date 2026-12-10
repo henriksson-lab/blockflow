@@ -10,7 +10,7 @@
 * time: TimeInfo (DatasetTimePoints, FileTimePoints, TimePoint1..N strictly
   increasing) agrees with DataSetTimes/Time {ID, Birth, Death, IDTimeBegin}
   and DataSetTimes/TimeBegin;
-* per level, time point and channel: Data chunked + gzip, padded to whole
+* per level, time point and channel: Data chunked (gzip, or no filter at level 0), padded to whole
   chunks with zeros, ImageSize* attributes, Histogram (256) and, for 16/32-bit
   data, Histogram1024 equal to the histograms recomputed from the data (u8,
   u16 over the level's own range; u32, f32 over the time point's level-0
@@ -200,7 +200,7 @@ def main():
                 sx, sy, sz = (int(text(g, f"ImageSize{a}")) for a in "XYZ")
                 check((sx, sy, sz) == sizes[r], f"{tag} ImageSize {(sx, sy, sz)} != {sizes[r]}")
                 check(d.dtype == d0.dtype, f"{tag} dtype")
-                check(d.chunks is not None and d.compression == "gzip", f"{tag} not chunked gzip")
+                check(d.chunks is not None and d.compression in ("gzip", None), f"{tag} not chunked (gzip or uncompressed)")
                 check(all(d.shape[a] % d.chunks[a] == 0 for a in range(3)), f"{tag} not padded to chunks")
                 check(all(d.shape[a] >= (sz, sy, sx)[a] and d.shape[a] - (sz, sy, sx)[a] < d.chunks[a] for a in range(3)),
                       f"{tag} padding size")
