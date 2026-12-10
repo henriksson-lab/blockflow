@@ -9,27 +9,33 @@
 //!
 //! An `.ims` file is HDF5. This module writes it with the pure-Rust
 //! `hdf5-pure-rust` crate (no libhdf5), chunk by chunk, so a volume larger
-//! than memory can be exported: the input is one [`RegionSource`] per channel
-//! (any blockflow source; an OME-Zarr image through [`OmeZarrChannel`]) and the
-//! peak memory is a few read units plus one chunk per pyramid level, whatever
-//! the volume size.
+//! than memory can be exported: the input is one [`RegionSource`] per time
+//! point and channel ([`write_ims_series`]; any blockflow source, an OME-Zarr
+//! image with or without a `t` axis through [`OmeZarrExport`]) and the peak
+//! memory is a few read units plus one chunk per pyramid level, whatever the
+//! volume size or number of time points. Voxels are `u8`, `u16`, `u32` or
+//! `f32`, stored natively: the four types of the format.
 //!
 //! # What is written
 //!
 //! ```text
 //! /                       ImarisDataSet, ImarisVersion "5.5.0", DataSetDirectoryName,
 //!                         DataSetInfoDirectoryName, ThumbnailDirectoryName, NumberOfDataSets (u32 [1])
-//! /DataSet/ResolutionLevel r/TimePoint 0/Channel c/
-//!                         ImageSizeX/Y/Z, HistogramMin/Max
+//! /DataSet/ResolutionLevel r/TimePoint t/Channel c/
+//!                         ImageSizeX/Y/Z, HistogramMin/Max, HistogramMin1024/Max1024
 //!     Data                [z, y, x] chunked + gzip, padded to whole chunks
 //!     Histogram           u64 [256]
+//!     Histogram1024       u64 [1024] (16- and 32-bit data)
 //! /DataSetInfo/ImarisDataSet   Creator, NumberOfImages, Version
 //! /DataSetInfo/Image           Description, ExtMin0-2, ExtMax0-2, Name, Noc, RecordingDate,
 //!                              ResampleDimensionX/Y/Z, Unit "um", X, Y, Z
 //! /DataSetInfo/Channel c       Color, ColorMode, ColorOpacity, ColorRange, Description,
 //!                              GammaCorrection, Name
 //! /DataSetInfo/Log             Entries "0"
-//! /DataSetInfo/TimeInfo        DatasetTimePoints, FileTimePoints, TimePoint1
+//! /DataSetInfo/TimeInfo        DatasetTimePoints (+ DataSetTimePoints), FileTimePoints,
+//!                              TimePoint1..N (YYYY-MM-DD HH:MM:SS.mmm)
+//! /DataSetTimes/Time           {ID, Birth, Death, IDTimeBegin} i64 per time point, ns
+//! /DataSetTimes/TimeBegin      {ID i64, ObjectTimeBegin char[256]}
 //! /Thumbnail/Data              u8 [256, 1024]: 256 x 256 RGBA, maximum projection along z
 //! ```
 //!
@@ -46,7 +52,9 @@
 //! size is not under a tenth of the geometric mean of the other two, until a
 //! level holds at most 1 MiB, or no axis may be halved; a voxel of level `r` is
 //! the mean of the 2 x 2 x 2 (or 2 x 2, ...) voxels it covers in level `r - 1`,
-//! truncated to the element type as Imaris' own writer does. Chunk shapes are
+//! summed in f64 and truncated to the element type (as Imaris' own writer
+//! truncates; its f32 sum gives the same u8/u16 levels but is inexact for
+//! large u32 values). Chunk shapes are
 //! powers of two of about 1 MiB chosen per level by the reference writer's cost
 //! rule (fewest chunks touched by the three orthogonal slices, then the most
 //! cubic), and never less than half the previous level's chunk on a halved
@@ -61,6 +69,26 @@
 //! level-`k` chunk footprint that fits [`ImsOptions::read_unit_bytes`]. Units
 //! are read on a separate thread one ahead of the one being encoded; chunks are
 //! compressed in parallel and written in order from one thread.
+//!
+//! # Histograms
+//!
+//! Every (level, time point, channel) has exact histograms: 256 and 1024
+//! equal bins over `[HistogramMin, HistogramMax]`, value `v` in bin
+//! `floor((v - min) * bins / (max - min))` with the maximum in the last bin
+//! ([`histogram_bin`]). For u8 and u16 the range is that level's data range,
+//! counted per value in one pass. For u32 and f32 a min/max pass over the time
+//! point (one extra read) fixes the range to the time point's level-0 range,
+//! which bounds every level; non-finite floats are not counted.
+//!
+//! # Time
+//!
+//! Time points are exported one after another; each one's chunk indexes are
+//! written before the next is read. `TimeInfo/TimePoint{t+1}` is
+//! `TimeBegin + Birth[t]` to the millisecond; `DataSetTimes` has the layout of
+//! Imaris-written files: `Time` rows `{ID = t, Birth, Death = next Birth,
+//! IDTimeBegin = 0}` in ns after `TimeBegin` (the last point lives as long as
+//! the interval before it, 1 s for a single point), `TimeBegin` one row
+//! `{0, "YYYY-MM-DD HH:MM:SS.fffffffff"}`. See [`ImsTimes`].
 //!
 //! # Coordinates
 //!
@@ -89,8 +117,8 @@ use blockflow::region::{Region, RegionSource};
 const LEVEL_AND_CHUNK_BYTES: usize = 1 << 20;
 /// Bins of a stored histogram.
 const HISTOGRAM_BINS: usize = 256;
-/// Bins of the running histogram for float data.
-const FLOAT_HISTOGRAM_BINS: usize = 4096;
+/// Bins of the `Histogram1024` dataset (16- and 32-bit data).
+const HISTOGRAM_BINS_1024: usize = 1024;
 /// Width and height of the thumbnail.
 const THUMBNAIL_SIZE: usize = 256;
 
@@ -102,13 +130,19 @@ fn h5(error: hdf5_pure_rust::Error) -> Error {
 // Element types
 // ---------------------------------------------------------------------------
 
-/// A voxel type Imaris reads: `u8`, `u16` or `f32`.
+/// A voxel type Imaris reads, and only those: `u8`, `u16`, `u32` and `f32`
+/// (the HDF5 types `H5T_NATIVE_UCHAR`, `USHORT`, `UINT32`, `FLOAT` of the
+/// format description, and the four types Bitplane's ImarisWriter maps to
+/// HDF5). Imaris has no signed or 64-bit voxel type.
 pub trait ImsElement:
     Copy + Default + Send + Sync + PartialOrd + H5Type + std::fmt::Debug + 'static
 {
-    /// `Some(n)` for an integer type with `n` distinct values (exact
-    /// histograms); `None` for floats.
+    /// `Some(n)` when the type has few enough values (`n`) to histogram by
+    /// exact counts in one pass (u8, u16). Otherwise (u32, f32) a min/max
+    /// pass over each time point fixes the histogram range first.
     const DISTINCT: Option<usize>;
+    /// An integer type: histogram bins split the `max - min + 1` values.
+    const INTEGER: bool;
     fn to_f64(self) -> f64;
     /// The mean of a pyramid window, converted as C++ `static_cast` does
     /// (truncation toward zero for integers).
@@ -119,6 +153,7 @@ pub trait ImsElement:
 
 impl ImsElement for u8 {
     const DISTINCT: Option<usize> = Some(256);
+    const INTEGER: bool = true;
     fn to_f64(self) -> f64 {
         f64::from(self)
     }
@@ -132,6 +167,7 @@ impl ImsElement for u8 {
 
 impl ImsElement for u16 {
     const DISTINCT: Option<usize> = Some(65536);
+    const INTEGER: bool = true;
     fn to_f64(self) -> f64 {
         f64::from(self)
     }
@@ -143,8 +179,23 @@ impl ImsElement for u16 {
     }
 }
 
+impl ImsElement for u32 {
+    const DISTINCT: Option<usize> = None;
+    const INTEGER: bool = true;
+    fn to_f64(self) -> f64 {
+        f64::from(self)
+    }
+    fn from_mean(mean: f64) -> Self {
+        mean as u32
+    }
+    fn index(self) -> usize {
+        0
+    }
+}
+
 impl ImsElement for f32 {
     const DISTINCT: Option<usize> = None;
+    const INTEGER: bool = false;
     fn to_f64(self) -> f64 {
         f64::from(self)
     }
@@ -211,9 +262,16 @@ pub struct ImsMetadata {
     pub origin_um: [f64; 3],
     /// One entry per channel, in source order.
     pub channels: Vec<ImsChannel>,
-    /// `RecordingDate` and `TimePoint1`, `YYYY-MM-DD HH:MM:SS.mmm`; the
-    /// export time when `None`.
+    /// Start of the series (`DataSetTimes/TimeBegin`, and `RecordingDate`
+    /// when the first offset is 0), `YYYY-MM-DD HH:MM:SS[.fff]`; the export
+    /// time when `None`.
     pub recording_date: Option<String>,
+    /// Seconds from the start to each time point (one per time point,
+    /// strictly increasing by at least 1 ms); `time_interval_s` apart from 0
+    /// when `None`.
+    pub time_offsets_s: Option<Vec<f64>>,
+    /// Spacing of time points in seconds when `time_offsets_s` is `None`.
+    pub time_interval_s: f64,
 }
 
 impl ImsMetadata {
@@ -232,6 +290,8 @@ impl ImsMetadata {
                 })
                 .collect(),
             recording_date: None,
+            time_offsets_s: None,
+            time_interval_s: 1.0,
         }
     }
 }
@@ -277,8 +337,9 @@ pub struct ImsReport {
     pub level_sizes: Vec<[usize; 3]>,
     /// `[z, y, x]` chunk shape of each resolution level.
     pub chunk_shapes: Vec<[usize; 3]>,
-    /// Per channel: `(min, max)` of the level-0 data.
+    /// Per channel: `(min, max)` of the level-0 data over all time points.
     pub ranges: Vec<(f64, f64)>,
+    pub time_points: usize,
     /// Chunks written over all levels and channels.
     pub chunks: usize,
     /// Bytes of the finished file.
@@ -472,139 +533,86 @@ impl ImsLayout {
 // Histograms
 // ---------------------------------------------------------------------------
 
-/// A running histogram: exact counts per value for integers, an adaptive
-/// fixed-bin histogram (bins double in width to cover new values) for floats.
+/// Bin of `v` among `bins` equal bins over the closed range `[lo, hi]`:
+/// `floor((v - lo) * bins / (hi - lo))`, the maximum folded into the last
+/// bin, so the first bin holds `lo` and the last `hi` (as the format asks).
+/// Integers are binned in exact integer arithmetic, floats in f64. A full
+/// u8 range `[0, 255]` with 256 bins puts each value in its own bin.
+pub fn histogram_bin(v: f64, lo: f64, hi: f64, bins: usize, integer: bool) -> usize {
+    if hi <= lo {
+        return 0;
+    }
+    let bin = if integer {
+        let (v, lo, hi) = (v as u128, lo as u128, hi as u128);
+        ((v - lo) * bins as u128 / (hi - lo)) as usize
+    } else {
+        ((v - lo) / (hi - lo) * bins as f64) as usize
+    };
+    bin.min(bins - 1)
+}
+
+/// One (level, time point, channel) histogram, exact in both cases.
 #[derive(Clone, Debug)]
 enum Histogram {
+    /// Counts per value (u8, u16); the range is the data's own.
     Exact(Vec<u64>),
-    Adaptive {
+    /// Counts in 256 and 1024 bins over a range fixed beforehand (u32, f32:
+    /// the time point's level-0 range, which bounds every level). Non-finite
+    /// floats are not counted.
+    Ranged {
         lo: f64,
-        width: f64,
+        hi: f64,
+        integer: bool,
         bins: Vec<u64>,
-        total: u64,
-        min: f64,
-        max: f64,
+        bins1024: Vec<u64>,
     },
 }
 
+/// A finished histogram: `(min, max)` and its 256- and 1024-bin counts.
+struct HistogramOut {
+    min: f64,
+    max: f64,
+    bins: Vec<u64>,
+    bins1024: Vec<u64>,
+}
+
 impl Histogram {
-    fn new<T: ImsElement>() -> Self {
+    /// `range` is used by the ranged kind only.
+    fn new<T: ImsElement>(range: (f64, f64)) -> Self {
         match T::DISTINCT {
             Some(n) => Histogram::Exact(vec![0; n]),
-            None => Histogram::Adaptive {
-                lo: 0.0,
-                width: 0.0,
-                bins: vec![0; FLOAT_HISTOGRAM_BINS],
-                total: 0,
-                min: f64::INFINITY,
-                max: f64::NEG_INFINITY,
+            None => Histogram::Ranged {
+                lo: range.0,
+                hi: range.1,
+                integer: T::INTEGER,
+                bins: vec![0; HISTOGRAM_BINS],
+                bins1024: vec![0; HISTOGRAM_BINS_1024],
             },
         }
     }
 
-    fn add<T: ImsElement>(&mut self, values: impl Iterator<Item = T> + Clone) {
+    fn add<T: ImsElement>(&mut self, values: impl Iterator<Item = T>) {
         match self {
             Histogram::Exact(counts) => {
                 for v in values {
                     counts[v.index()] += 1;
                 }
             }
-            Histogram::Adaptive { .. } => {
-                let (mut a, mut b) = (f64::INFINITY, f64::NEG_INFINITY);
-                for v in values.clone() {
-                    let v = v.to_f64();
-                    if v.is_finite() {
-                        a = a.min(v);
-                        b = b.max(v);
-                    }
-                }
-                if a > b {
-                    return;
-                }
-                self.cover(a, b);
+            Histogram::Ranged {
+                lo,
+                hi,
+                integer,
+                bins,
+                bins1024,
+            } => {
                 for v in values {
                     let v = v.to_f64();
                     if v.is_finite() {
-                        self.add_float(v, 1);
+                        bins[histogram_bin(v, *lo, *hi, HISTOGRAM_BINS, *integer)] += 1;
+                        bins1024[histogram_bin(v, *lo, *hi, HISTOGRAM_BINS_1024, *integer)] += 1;
                     }
                 }
             }
-        }
-    }
-
-    fn add_float(&mut self, v: f64, count: u64) {
-        if let Histogram::Adaptive {
-            lo,
-            width,
-            bins,
-            total,
-            min,
-            max,
-        } = self
-        {
-            let bin = if *width > 0.0 {
-                (((v - *lo) / *width) as usize).min(bins.len() - 1)
-            } else {
-                0
-            };
-            bins[bin] += count;
-            *total += count;
-            *min = min.min(v);
-            *max = max.max(v);
-        }
-    }
-
-    /// Grow the float range to cover `[a, b]`.
-    fn cover(&mut self, a: f64, b: f64) {
-        let Histogram::Adaptive {
-            lo,
-            width,
-            bins,
-            total,
-            ..
-        } = self
-        else {
-            return;
-        };
-        let n = bins.len();
-        if *width == 0.0 {
-            // All counts so far are exactly `lo`.
-            let (new_lo, new_hi) = if *total == 0 {
-                (a, b)
-            } else {
-                (a.min(*lo), b.max(*lo))
-            };
-            if new_hi > new_lo {
-                let old = (*lo, bins[0]);
-                bins.iter_mut().for_each(|c| *c = 0);
-                *lo = new_lo;
-                *width = (new_hi - new_lo) / n as f64 * (1.0 + 1e-9);
-                if *width == 0.0 || !width.is_finite() {
-                    *width = f64::MIN_POSITIVE;
-                }
-                let bin = (((old.0 - *lo) / *width) as usize).min(n - 1);
-                bins[bin] += old.1;
-            } else {
-                *lo = new_lo;
-            }
-            return;
-        }
-        while a < *lo {
-            let mut merged = vec![0u64; n];
-            for i in 0..n {
-                merged[n / 2 + i / 2] += bins[i];
-            }
-            *lo -= n as f64 * *width;
-            *width *= 2.0;
-            *bins = merged;
-        }
-        while b >= *lo + n as f64 * *width {
-            let mut merged = vec![0u64; n];
-            for i in 0..n {
-                merged[i / 2] += bins[i];
-            }
-            *width *= 2.0;
-            *bins = merged;
         }
     }
 
@@ -616,78 +624,61 @@ impl Histogram {
                 }
             }
             (
-                this @ Histogram::Adaptive { .. },
-                Histogram::Adaptive {
-                    lo,
-                    width,
-                    bins,
-                    total,
-                    min,
-                    max,
+                Histogram::Ranged { bins, bins1024, .. },
+                Histogram::Ranged {
+                    bins: b,
+                    bins1024: b1024,
+                    ..
                 },
             ) => {
-                if *total == 0 {
-                    return;
+                for (x, y) in bins.iter_mut().zip(b) {
+                    *x += y;
                 }
-                this.cover(*min, *max);
-                for (i, &count) in bins.iter().enumerate() {
-                    if count > 0 {
-                        let centre = (lo + (i as f64 + 0.5) * width).clamp(*min, *max);
-                        this.add_float(centre, count);
-                    }
-                }
-                if let Histogram::Adaptive {
-                    min: m0, max: m1, ..
-                } = this
-                {
-                    *m0 = m0.min(*min);
-                    *m1 = m1.max(*max);
+                for (x, y) in bins1024.iter_mut().zip(b1024) {
+                    *x += y;
                 }
             }
             _ => unreachable!("histograms of one channel share a kind"),
         }
     }
 
-    /// `(min, max, 256 bins)`: the first bin counts the minimum, the last
-    /// the maximum. An empty histogram is `(0, 0, zeros)`.
-    fn finish(&self) -> (f64, f64, Vec<u64>) {
-        let mut out = vec![0u64; HISTOGRAM_BINS];
+    /// An empty histogram finishes as `(0, 0, zeros)`.
+    fn finish(&self) -> HistogramOut {
         match self {
             Histogram::Exact(counts) => {
+                let mut out = HistogramOut {
+                    min: 0.0,
+                    max: 0.0,
+                    bins: vec![0; HISTOGRAM_BINS],
+                    bins1024: vec![0; HISTOGRAM_BINS_1024],
+                };
                 let Some(first) = counts.iter().position(|&c| c > 0) else {
-                    return (0.0, 0.0, out);
+                    return out;
                 };
                 let last = counts.iter().rposition(|&c| c > 0).unwrap_or(first);
-                let span = last - first + 1;
+                out.min = first as f64;
+                out.max = last as f64;
                 for (v, &c) in counts.iter().enumerate().take(last + 1).skip(first) {
-                    out[(v - first) * HISTOGRAM_BINS / span] += c;
+                    out.bins[histogram_bin(v as f64, out.min, out.max, HISTOGRAM_BINS, true)] += c;
+                    out.bins1024
+                        [histogram_bin(v as f64, out.min, out.max, HISTOGRAM_BINS_1024, true)] += c;
                 }
-                (first as f64, last as f64, out)
+                out
             }
-            Histogram::Adaptive {
+            Histogram::Ranged {
                 lo,
-                width,
+                hi,
                 bins,
-                total,
-                min,
-                max,
+                bins1024,
+                ..
             } => {
-                if *total == 0 {
-                    return (0.0, 0.0, out);
+                let empty = lo > hi;
+                HistogramOut {
+                    min: if empty { 0.0 } else { *lo },
+                    max: if empty { 0.0 } else { *hi },
+                    bins: bins.clone(),
+                    bins1024: bins1024.clone(),
                 }
-                for (i, &count) in bins.iter().enumerate() {
-                    if count == 0 {
-                        continue;
-                    }
-                    let centre = (lo + (i as f64 + 0.5) * width).clamp(*min, *max);
-                    let bin = if max > min {
-                        ((centre - min) / (max - min) * HISTOGRAM_BINS as f64) as usize
-                    } else {
-                        0
-                    };
-                    out[bin.min(HISTOGRAM_BINS - 1)] += count;
-                }
-                (*min, *max, out)
             }
         }
     }
@@ -730,24 +721,26 @@ fn downsample<T: ImsElement>(
     shape: [usize; 3],
 ) -> Vec<T> {
     let mut out = vec![T::default(); volume(shape)];
-    let norm = (step[0] * step[1] * step[2]) as f32;
+    let norm = (step[0] * step[1] * step[2]) as f64;
     let plane = (shape[1] * shape[2]).max(1);
     out.par_chunks_mut(plane).enumerate().for_each(|(z, out)| {
         for y in 0..shape[1] {
             for x in 0..shape[2] {
-                // Summed in f32 as Imaris' writer does, so float levels match.
-                let mut sum = 0.0f32;
+                // Summed in f64: exact for every u8/u16/u32 window (Imaris'
+                // writer sums in f32, which gives the same u8/u16 levels but
+                // loses u32 precision above 2^24).
+                let mut sum = 0.0f64;
                 for dz in 0..step[0] {
                     for dy in 0..step[1] {
                         let row = ((z * step[0] + dz) * src_shape[1] + y * step[1] + dy)
                             * src_shape[2]
                             + x * step[2];
                         for dx in 0..step[2] {
-                            sum += src[row + dx].to_f64() as f32;
+                            sum += src[row + dx].to_f64();
                         }
                     }
                 }
-                out[y * shape[2] + x] = T::from_mean(f64::from(sum / norm));
+                out[y * shape[2] + x] = T::from_mean(sum / norm);
             }
         }
     });
@@ -883,9 +876,10 @@ fn encode<T: ImsElement>(
     block: &Block<T>,
     layout: &ImsLayout,
     streams: &[Vec<ChunkedDatasetStream>],
+    ranges: &[(f64, f64)],
 ) -> Result<Encoded> {
     let chunk = layout.chunks[block.level];
-    let mut histogram = Histogram::new::<T>();
+    let mut histogram = Histogram::new::<T>(ranges[block.channel]);
     histogram.add(block.data.iter().copied());
     let payload = if block.shape == chunk {
         streams[block.level][block.channel].encode_chunk(&block.data)
@@ -951,13 +945,12 @@ fn fixed(value: f64, digits: usize) -> String {
     format!("{value:.digits$}")
 }
 
-/// `YYYY-MM-DD HH:MM:SS.000` of the current UTC time.
-fn now_string() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let (days, rem) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+const NS_PER_DAY: i64 = 86_400_000_000_000;
+
+/// `YYYY-MM-DD HH:MM:SS.fff` (with `digits` fraction digits, truncated) of
+/// `ns` nanoseconds since 1970-01-01 00:00:00 (no time zone, as Imaris).
+pub fn format_datetime(ns: i64, digits: usize) -> String {
+    let (days, rem) = (ns.div_euclid(NS_PER_DAY), ns.rem_euclid(NS_PER_DAY));
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -968,12 +961,148 @@ fn now_string() -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}.000",
-        rem / 3600,
-        rem / 60 % 60,
-        rem % 60
-    )
+    let secs = rem / 1_000_000_000;
+    let mut out = format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    );
+    if digits > 0 {
+        let frac = format!("{:09}", rem % 1_000_000_000);
+        out.push('.');
+        out.push_str(&frac[..digits.min(9)]);
+    }
+    out
+}
+
+/// Nanoseconds since 1970-01-01 of `YYYY-MM-DD HH:MM:SS[.fraction]` (a `T`
+/// in place of the space is accepted).
+pub fn parse_datetime(text: &str) -> Result<i64> {
+    let bad = || {
+        Error::invalid(format!(
+            "not a date-time YYYY-MM-DD HH:MM:SS[.fff]: {text:?}"
+        ))
+    };
+    let text = text.trim();
+    let (date, time) = text.split_once([' ', 'T']).ok_or_else(bad)?;
+    let d: Vec<i64> = date
+        .split('-')
+        .map(|v| v.parse().map_err(|_| bad()))
+        .collect::<Result<_>>()?;
+    let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
+    let t: Vec<i64> = hms
+        .split(':')
+        .map(|v| v.parse().map_err(|_| bad()))
+        .collect::<Result<_>>()?;
+    if d.len() != 3 || t.len() != 3 || frac.len() > 9 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let (year, month, day) = (d[0], d[1], d[2]);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || t[0] > 23 || t[1] > 59 || t[2] > 60
+    {
+        return Err(bad());
+    }
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let frac_ns = if frac.is_empty() {
+        0
+    } else {
+        format!("{frac:0<9}").parse::<i64>().map_err(|_| bad())?
+    };
+    Ok(days * NS_PER_DAY + ((t[0] * 60 + t[1]) * 60 + t[2]) * 1_000_000_000 + frac_ns)
+}
+
+/// `YYYY-MM-DD HH:MM:SS.000` of the current UTC time.
+#[cfg(test)]
+fn now_string() -> String {
+    format_datetime(now_ns() / 1_000_000_000 * 1_000_000_000, 3)
+}
+
+fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
+}
+
+/// The time points of an export: `TimeBegin` and each point's offset from
+/// it, in nanoseconds; the strings Imaris stores.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImsTimes {
+    /// `DataSetTimes/TimeBegin`, ns since 1970.
+    pub begin_ns: i64,
+    /// `Birth` of each time point: ns after `begin_ns`, strictly increasing.
+    pub birth_ns: Vec<i64>,
+    /// `Death` of each time point: the next point's birth; the last lives as
+    /// long as the interval before it (one second for a single point).
+    pub death_ns: Vec<i64>,
+}
+
+impl ImsTimes {
+    /// Times for `count` points from the metadata: offsets or interval,
+    /// starting at `recording_date` (the export time when absent).
+    pub fn from_metadata(metadata: &ImsMetadata, count: usize) -> Result<Self> {
+        let begin_ns = match &metadata.recording_date {
+            Some(text) => parse_datetime(text)?,
+            None => now_ns() / 1_000_000 * 1_000_000,
+        };
+        let offsets: Vec<f64> = match &metadata.time_offsets_s {
+            Some(offsets) => {
+                if offsets.len() != count {
+                    return Err(Error::invalid(format!(
+                        "{} time offsets for {count} time points",
+                        offsets.len()
+                    )));
+                }
+                offsets.clone()
+            }
+            None => (0..count)
+                .map(|t| t as f64 * metadata.time_interval_s)
+                .collect(),
+        };
+        let birth_ns: Vec<i64> = offsets.iter().map(|s| (s * 1e9).round() as i64).collect();
+        for t in 1..count {
+            // TimePoint strings have millisecond resolution and must increase.
+            if (begin_ns + birth_ns[t]) / 1_000_000 <= (begin_ns + birth_ns[t - 1]) / 1_000_000 {
+                return Err(Error::invalid(format!(
+                    "time points must be at least 1 ms apart and increasing; offsets {offsets:?} s"
+                )));
+            }
+        }
+        if offsets.iter().any(|v| !v.is_finite()) {
+            return Err(Error::invalid("time offsets must be finite"));
+        }
+        let last_duration = if count > 1 {
+            birth_ns[count - 1] - birth_ns[count - 2]
+        } else {
+            1_000_000_000
+        };
+        let death_ns = (0..count)
+            .map(|t| {
+                birth_ns
+                    .get(t + 1)
+                    .copied()
+                    .unwrap_or(birth_ns[t] + last_duration)
+            })
+            .collect();
+        Ok(Self {
+            begin_ns,
+            birth_ns,
+            death_ns,
+        })
+    }
+
+    /// `TimeInfo/TimePoint{t+1}`: begin + birth, to the millisecond.
+    pub fn time_point(&self, t: usize) -> String {
+        format_datetime(self.begin_ns + self.birth_ns[t], 3)
+    }
 }
 
 fn read_unit<T: ImsElement>(
@@ -999,46 +1128,107 @@ fn read_unit<T: ImsElement>(
         .collect()
 }
 
-/// Export `sources` (one per channel, `[z, y, x]`, equal shapes) to an
-/// Imaris 5.5 file at `path` (overwritten). See the module documentation.
+/// Export `sources` (one per channel, `[z, y, x]`, equal shapes) as a single
+/// time point; see [`write_ims_series`].
 pub fn write_ims<T: ImsElement>(
     path: &Path,
     sources: &[&dyn RegionSource<T>],
     metadata: &ImsMetadata,
     options: &ImsOptions,
 ) -> Result<ImsReport> {
+    write_ims_series(path, &[sources.to_vec()], metadata, options)
+}
+
+/// Per-channel `(min, max)` of the finite values of one time point: the
+/// histogram range of u32 and f32 data, read in the export's units.
+fn value_ranges<T: ImsElement>(
+    sources: &[&dyn RegionSource<T>],
+    regions: &[Region],
+) -> Result<Vec<(f64, f64)>> {
+    let mut ranges = vec![(f64::INFINITY, f64::NEG_INFINITY); sources.len()];
+    for region in regions {
+        let arrays = read_unit(sources, region)?;
+        let found: Vec<(f64, f64)> = arrays
+            .par_iter()
+            .map(|array| {
+                let data = array.as_slice().expect("standard layout");
+                data.par_chunks(1 << 16)
+                    .map(|part| {
+                        part.iter()
+                            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+                                let v = v.to_f64();
+                                if v.is_finite() {
+                                    (lo.min(v), hi.max(v))
+                                } else {
+                                    (lo, hi)
+                                }
+                            })
+                    })
+                    .reduce(
+                        || (f64::INFINITY, f64::NEG_INFINITY),
+                        |a, b| (a.0.min(b.0), a.1.max(b.1)),
+                    )
+            })
+            .collect();
+        for (range, f) in ranges.iter_mut().zip(found) {
+            *range = (range.0.min(f.0), range.1.max(f.1));
+        }
+    }
+    Ok(ranges)
+}
+
+/// Export a time series to an Imaris 5.5 file at `path` (overwritten):
+/// `sources[t][c]` is channel `c` of time point `t`, every one `[z, y, x]` of
+/// one shape. Time points are exported one after the other; nothing of a
+/// time point is held once it is written, so memory does not grow with the
+/// number of time points. Times come from `metadata` (see [`ImsTimes`]).
+pub fn write_ims_series<T: ImsElement>(
+    path: &Path,
+    sources: &[Vec<&dyn RegionSource<T>>],
+    metadata: &ImsMetadata,
+    options: &ImsOptions,
+) -> Result<ImsReport> {
     let started = Instant::now();
-    if sources.is_empty() {
+    let time_points = sources.len();
+    if time_points == 0 || sources[0].is_empty() {
         return Err(Error::invalid(
-            "an Imaris export needs at least one channel",
+            "an Imaris export needs at least one time point and one channel",
         ));
     }
-    if metadata.channels.len() != sources.len() {
+    let channels = sources[0].len();
+    if metadata.channels.len() != channels {
         return Err(Error::invalid(format!(
-            "{} channel descriptions for {} sources",
+            "{} channel descriptions for {channels} sources",
             metadata.channels.len(),
-            sources.len()
         )));
     }
     if options.gzip_level > 9 {
         return Err(Error::invalid("gzip level must be 0-9"));
     }
-    let shape = sources[0].shape().to_vec();
+    let shape = sources[0][0].shape().to_vec();
     if shape.len() != 3 || shape.contains(&0) {
         return Err(Error::invalid(format!(
             "an Imaris export needs non-empty [z, y, x] sources, got {shape:?}"
         )));
     }
-    for source in sources {
-        if source.shape() != shape.as_slice() {
+    for (t, row) in sources.iter().enumerate() {
+        if row.len() != channels {
             return Err(Error::invalid(format!(
-                "channel shapes differ: {:?} and {shape:?}",
-                source.shape()
+                "time point {t} has {} channels, time point 0 has {channels}",
+                row.len()
             )));
         }
+        for source in row {
+            if source.shape() != shape.as_slice() {
+                return Err(Error::invalid(format!(
+                    "source shapes differ: {:?} at time point {t} and {shape:?}",
+                    source.shape()
+                )));
+            }
+        }
     }
+    let times = ImsTimes::from_metadata(metadata, time_points)?;
     let size = [shape[0], shape[1], shape[2]];
-    let channels = sources.len();
     let element_bytes = std::mem::size_of::<T>();
     let layout = ImsLayout::new(size, element_bytes, options.max_levels);
     let levels = layout.levels();
@@ -1053,51 +1243,7 @@ pub fn write_ims<T: ImsElement>(
         }
     }
     let units = ordered_units(&layout, unit_level);
-
-    let mut file = WritableFile::create(path).map_err(h5)?;
-    let index = if options.hdf5_18_compatible {
-        ChunkIndexChoice::BTreeV1
-    } else {
-        ChunkIndexChoice::Auto
-    };
-    let channel_group =
-        |r: usize, c: usize| format!("/DataSet/ResolutionLevel {r}/TimePoint 0/Channel {c}");
-    let mut streams: Vec<Vec<ChunkedDatasetStream>> = Vec::with_capacity(levels);
-    for r in 0..levels {
-        let padded = layout.padded(r).map(|v| v as u64);
-        let chunk = layout.chunks[r].map(|v| v as u64);
-        let mut row = Vec::with_capacity(channels);
-        for c in 0..channels {
-            file.create_groups(&channel_group(r, c)).map_err(h5)?;
-            let mut stream =
-                ChunkedDatasetStream::new::<T>(&channel_group(r, c), "Data", &padded, &chunk)
-                    .map_err(h5)?
-                    .deflate(options.gzip_level)
-                    .chunk_index(index);
-            if options.shuffle {
-                stream = stream.shuffle();
-            }
-            row.push(stream);
-        }
-        streams.push(row);
-    }
-
-    let mut histograms: Vec<Vec<Histogram>> = (0..levels)
-        .map(|_| (0..channels).map(|_| Histogram::new::<T>()).collect())
-        .collect();
-    let top = levels - 1;
-    let top_size = layout.sizes[top];
-    let mut mips: Vec<Vec<f64>> =
-        vec![vec![f64::NEG_INFINITY; top_size[1] * top_size[2]]; channels];
-    // One cascade per channel, so channels build their pyramids in parallel.
-    let mut cascades: Vec<Cascade<T>> = (0..channels)
-        .map(|_| Cascade::<T>::new(&layout, channels))
-        .collect();
-    let mut chunks_written = 0usize;
-    let total_units = units.len();
     let c0 = layout.chunks[0];
-
-    // Reads run one unit ahead on their own thread.
     let unit_regions: Vec<Region> = units
         .iter()
         .map(|(_, members)| {
@@ -1110,206 +1256,282 @@ pub fn write_ims<T: ImsElement>(
             Region::new(&lo, &[hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]])
         })
         .collect();
+
+    let mut file = WritableFile::create(path).map_err(h5)?;
+    let index = if options.hdf5_18_compatible {
+        ChunkIndexChoice::BTreeV1
+    } else {
+        ChunkIndexChoice::Auto
+    };
+    let channel_group = |r: usize, t: usize, c: usize| {
+        format!("/DataSet/ResolutionLevel {r}/TimePoint {t}/Channel {c}")
+    };
+    let top = levels - 1;
+    let top_size = layout.sizes[top];
+    // Thumbnail: the first time point's top level, projected along z.
+    let mut mips: Vec<Vec<f64>> =
+        vec![vec![f64::NEG_INFINITY; top_size[1] * top_size[2]]; channels];
+    // Display ranges: level 0 over all time points.
+    let mut ranges = vec![(f64::INFINITY, f64::NEG_INFINITY); channels];
+    let mut chunks_written = 0usize;
+    let total_units = units.len() * time_points;
     // Seconds waiting for reads, cutting blocks + pyramid, encoding, writing.
     let mut timing = [0.0f64; 4];
-    let result: Result<()> = std::thread::scope(|scope| {
-        let (sender, receiver) = sync_channel::<Result<Vec<ArrayD<T>>>>(1);
-        let regions = &unit_regions;
-        scope.spawn(move || {
-            for region in regions {
-                if sender.send(read_unit(sources, region)).is_err() {
-                    return;
+    let mut max_open = 0usize;
+
+    for t in 0..time_points {
+        let row: &[&dyn RegionSource<T>] = &sources[t];
+        // u32 / f32: a min/max pass fixes this time point's histogram range.
+        let hist_ranges = if T::DISTINCT.is_none() {
+            let clock = Instant::now();
+            let found = value_ranges(row, &unit_regions)?;
+            timing[0] += clock.elapsed().as_secs_f64();
+            found
+        } else {
+            vec![(0.0, 0.0); channels]
+        };
+        let mut streams: Vec<Vec<ChunkedDatasetStream>> = Vec::with_capacity(levels);
+        for r in 0..levels {
+            let padded = layout.padded(r).map(|v| v as u64);
+            let chunk = layout.chunks[r].map(|v| v as u64);
+            let mut level_streams = Vec::with_capacity(channels);
+            for c in 0..channels {
+                file.create_groups(&channel_group(r, t, c)).map_err(h5)?;
+                let mut stream = ChunkedDatasetStream::new::<T>(
+                    &channel_group(r, t, c),
+                    "Data",
+                    &padded,
+                    &chunk,
+                )
+                .map_err(h5)?
+                .deflate(options.gzip_level)
+                .chunk_index(index);
+                if options.shuffle {
+                    stream = stream.shuffle();
                 }
+                level_streams.push(stream);
             }
-        });
-        for (unit_index, ((_, members), region)) in units.iter().zip(&unit_regions).enumerate() {
-            let mut clock = Instant::now();
-            let mut lap = |slot: usize, clock: &mut Instant| {
-                timing[slot] += clock.elapsed().as_secs_f64();
-                *clock = Instant::now();
-            };
-            let arrays = receiver
-                .recv()
-                .map_err(|_| Error::backend("the reader thread stopped"))??;
-            lap(0, &mut clock);
-            let unit_start = [region.start[0], region.start[1], region.start[2]];
-            let unit_shape = [region.shape[0], region.shape[1], region.shape[2]];
-            // Level-0 blocks of this unit, channel-major within each origin.
-            let blocks: Vec<Block<T>> = members
-                .iter()
-                .flat_map(|&origin| (0..channels).map(move |c| (origin, c)))
-                .collect::<Vec<_>>()
-                .into_par_iter()
-                .map(|(origin, c)| {
-                    let shape = [0, 1, 2].map(|a| c0[a].min(size[a] - origin[a]));
-                    let mut data = vec![T::default(); volume(shape)];
-                    let src = arrays[c].as_slice().expect("standard layout");
-                    copy_box(
-                        src,
-                        unit_shape,
-                        [0, 1, 2].map(|a| origin[a] - unit_start[a]),
-                        &mut data,
-                        shape,
-                        [0; 3],
-                        shape,
-                    );
-                    Block {
-                        level: 0,
-                        channel: c,
-                        origin,
-                        shape,
-                        data,
+            streams.push(level_streams);
+        }
+        let mut histograms: Vec<Vec<Histogram>> = (0..levels)
+            .map(|_| {
+                (0..channels)
+                    .map(|c| Histogram::new::<T>(hist_ranges[c]))
+                    .collect()
+            })
+            .collect();
+        // One cascade per channel, so channels build their pyramids in parallel.
+        let mut cascades: Vec<Cascade<T>> = (0..channels)
+            .map(|_| Cascade::<T>::new(&layout, channels))
+            .collect();
+
+        // Reads run one unit ahead on their own thread.
+        let result: Result<()> = std::thread::scope(|scope| {
+            let (sender, receiver) = sync_channel::<Result<Vec<ArrayD<T>>>>(1);
+            let regions = &unit_regions;
+            scope.spawn(move || {
+                for region in regions {
+                    if sender.send(read_unit(row, region)).is_err() {
+                        return;
                     }
-                })
-                .collect();
-            drop(arrays);
-            // Coarser blocks these complete, in order.
-            let finished: Vec<Block<T>> = cascades
-                .par_iter_mut()
-                .enumerate()
-                .flat_map_iter(|(c, cascade)| {
-                    let mut done = Vec::new();
-                    for block in blocks.iter().filter(|b| b.channel == c) {
-                        cascade.push(block, &mut done);
-                    }
-                    done
-                })
-                .collect();
-            for block in finished.iter().filter(|b| b.level == top) {
-                let mip = &mut mips[block.channel];
-                for z in 0..block.shape[0] {
-                    for y in 0..block.shape[1] {
-                        for x in 0..block.shape[2] {
-                            let v =
-                                block.data[(z * block.shape[1] + y) * block.shape[2] + x].to_f64();
-                            let at = (block.origin[1] + y) * top_size[2] + block.origin[2] + x;
-                            if v > mip[at] {
-                                mip[at] = v;
-                            }
+                }
+            });
+            for (unit_index, ((_, members), region)) in units.iter().zip(&unit_regions).enumerate()
+            {
+                let mut clock = Instant::now();
+                let mut lap = |slot: usize, clock: &mut Instant| {
+                    timing[slot] += clock.elapsed().as_secs_f64();
+                    *clock = Instant::now();
+                };
+                let arrays = receiver
+                    .recv()
+                    .map_err(|_| Error::backend("the reader thread stopped"))??;
+                lap(0, &mut clock);
+                let unit_start = [region.start[0], region.start[1], region.start[2]];
+                let unit_shape = [region.shape[0], region.shape[1], region.shape[2]];
+                // Level-0 blocks of this unit, channel-major within each origin.
+                let blocks: Vec<Block<T>> = members
+                    .iter()
+                    .flat_map(|&origin| (0..channels).map(move |c| (origin, c)))
+                    .collect::<Vec<_>>()
+                    .into_par_iter()
+                    .map(|(origin, c)| {
+                        let shape = [0, 1, 2].map(|a| c0[a].min(size[a] - origin[a]));
+                        let mut data = vec![T::default(); volume(shape)];
+                        let src = arrays[c].as_slice().expect("standard layout");
+                        copy_box(
+                            src,
+                            unit_shape,
+                            [0, 1, 2].map(|a| origin[a] - unit_start[a]),
+                            &mut data,
+                            shape,
+                            [0; 3],
+                            shape,
+                        );
+                        Block {
+                            level: 0,
+                            channel: c,
+                            origin,
+                            shape,
+                            data,
                         }
-                    }
-                }
-            }
-            // A single-level pyramid's level 0 is its top.
-            if top == 0 {
-                for block in &blocks {
-                    let mip = &mut mips[block.channel];
-                    for z in 0..block.shape[0] {
-                        for y in 0..block.shape[1] {
-                            for x in 0..block.shape[2] {
-                                let v = block.data[(z * block.shape[1] + y) * block.shape[2] + x]
-                                    .to_f64();
-                                let at = (block.origin[1] + y) * top_size[2] + block.origin[2] + x;
-                                if v > mip[at] {
-                                    mip[at] = v;
+                    })
+                    .collect();
+                drop(arrays);
+                // Coarser blocks these complete, in order.
+                let finished: Vec<Block<T>> = cascades
+                    .par_iter_mut()
+                    .enumerate()
+                    .flat_map_iter(|(c, cascade)| {
+                        let mut done = Vec::new();
+                        for block in blocks.iter().filter(|b| b.channel == c) {
+                            cascade.push(block, &mut done);
+                        }
+                        done
+                    })
+                    .collect();
+                if t == 0 {
+                    let tops = finished
+                        .iter()
+                        .chain(blocks.iter())
+                        .filter(|b| b.level == top);
+                    for block in tops {
+                        let mip = &mut mips[block.channel];
+                        for z in 0..block.shape[0] {
+                            for y in 0..block.shape[1] {
+                                for x in 0..block.shape[2] {
+                                    let v = block.data
+                                        [(z * block.shape[1] + y) * block.shape[2] + x]
+                                        .to_f64();
+                                    let at =
+                                        (block.origin[1] + y) * top_size[2] + block.origin[2] + x;
+                                    if v > mip[at] {
+                                        mip[at] = v;
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                lap(1, &mut clock);
+                let encoded: Vec<Encoded> = blocks
+                    .par_iter()
+                    .chain(finished.par_iter())
+                    .map(|block| encode(block, &layout, &streams, &hist_ranges))
+                    .collect::<Result<_>>()?;
+                drop(blocks);
+                drop(finished);
+                lap(2, &mut clock);
+                for e in encoded {
+                    streams[e.level][e.channel]
+                        .write_encoded_chunk(&mut file, &e.origin.map(|v| v as u64), &e.payload)
+                        .map_err(h5)?;
+                    histograms[e.level][e.channel].merge(&e.histogram);
+                    chunks_written += 1;
+                }
+                lap(3, &mut clock);
+                if options.verbose {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let done = t * units.len() + unit_index + 1;
+                    eprintln!(
+                        "ims: time point {}/{time_points}, unit {}/{}, {chunks_written} chunks, \
+                         {elapsed:.1} s, eta {:.0} s",
+                        t + 1,
+                        unit_index + 1,
+                        units.len(),
+                        elapsed / done as f64 * (total_units - done) as f64
+                    );
+                }
             }
-            lap(1, &mut clock);
-            let encoded: Vec<Encoded> = blocks
-                .par_iter()
-                .chain(finished.par_iter())
-                .map(|block| encode(block, &layout, &streams))
-                .collect::<Result<_>>()?;
-            drop(blocks);
-            drop(finished);
-            lap(2, &mut clock);
-            for e in encoded {
-                streams[e.level][e.channel]
-                    .write_encoded_chunk(&mut file, &e.origin.map(|v| v as u64), &e.payload)
-                    .map_err(h5)?;
-                histograms[e.level][e.channel].merge(&e.histogram);
-                chunks_written += 1;
-            }
-            lap(3, &mut clock);
-            if options.verbose {
-                let elapsed = started.elapsed().as_secs_f64();
-                let done = unit_index + 1;
-                eprintln!(
-                    "ims: unit {done}/{total_units}, {chunks_written} chunks, {:.1} s, eta {:.0} s",
-                    elapsed,
-                    elapsed / done as f64 * (total_units - done) as f64
-                );
+            Ok(())
+        });
+        result?;
+        let unfinished: usize = cascades.iter().map(Cascade::unfinished).sum();
+        max_open = max_open.max(cascades.iter().map(|c| c.max_open).sum());
+        if unfinished != 0 {
+            return Err(Error::backend(format!(
+                "internal: {unfinished} pyramid chunks of time point {t} were left incomplete"
+            )));
+        }
+        // This time point's chunk indexes, sizes and histograms.
+        for (r, level_streams) in streams.into_iter().enumerate() {
+            for (c, stream) in level_streams.into_iter().enumerate() {
+                let expected = [0, 1, 2]
+                    .map(|a| layout.sizes[r][a].div_ceil(layout.chunks[r][a]))
+                    .iter()
+                    .product::<usize>();
+                if stream.chunks_written() != expected {
+                    return Err(Error::backend(format!(
+                        "internal: level {r} time point {t} channel {c} has {} of {expected} chunks",
+                        stream.chunks_written()
+                    )));
+                }
+                stream.finish(&mut file).map_err(h5)?;
             }
         }
-        Ok(())
-    });
-    result?;
-    let unfinished: usize = cascades.iter().map(Cascade::unfinished).sum();
-    let max_open: usize = cascades.iter().map(|c| c.max_open).sum();
-    if unfinished != 0 {
-        return Err(Error::backend(format!(
-            "internal: {} pyramid chunks were left incomplete",
-            unfinished
-        )));
+        for r in 0..levels {
+            for c in 0..channels {
+                let out = histograms[r][c].finish();
+                if r == 0 && out.min <= out.max && out.bins.iter().any(|&n| n > 0) {
+                    ranges[c] = (ranges[c].0.min(out.min), ranges[c].1.max(out.max));
+                }
+                let mut group = file.group(&channel_group(r, t, c)).map_err(h5)?;
+                let s = layout.sizes[r];
+                for (name, value) in [
+                    ("ImageSizeX", s[2].to_string()),
+                    ("ImageSizeY", s[1].to_string()),
+                    ("ImageSizeZ", s[0].to_string()),
+                    ("HistogramMin", fixed(out.min, 3)),
+                    ("HistogramMax", fixed(out.max, 3)),
+                ] {
+                    group.add_char_array_attr(name, &value).map_err(h5)?;
+                }
+                group
+                    .new_dataset_builder("Histogram")
+                    .shape(&[HISTOGRAM_BINS as u64])
+                    .write::<u64>(&out.bins)
+                    .map_err(h5)?;
+                // The format asks for a 1024-bin histogram beside the
+                // 256-bin one for 16-bit data; ImarisWriter writes it for
+                // every type but 8-bit, and so does this.
+                if element_bytes > 1 {
+                    group
+                        .add_char_array_attr("HistogramMin1024", &fixed(out.min, 3))
+                        .map_err(h5)?;
+                    group
+                        .add_char_array_attr("HistogramMax1024", &fixed(out.max, 3))
+                        .map_err(h5)?;
+                    group
+                        .new_dataset_builder("Histogram1024")
+                        .shape(&[HISTOGRAM_BINS_1024 as u64])
+                        .write::<u64>(&out.bins1024)
+                        .map_err(h5)?;
+                }
+            }
+        }
+        if options.verbose {
+            eprintln!(
+                "ims: time point {}/{time_points} written at {:.1} s",
+                t + 1,
+                started.elapsed().as_secs_f64()
+            );
+        }
+    }
+    for range in ranges.iter_mut() {
+        if range.0 > range.1 {
+            *range = (0.0, 0.0);
+        }
     }
     if options.verbose {
         eprintln!(
-            "ims: at most {} partial pyramid chunks were open at once; seconds waiting for \
-             reads {:.1}, cutting + pyramid {:.1}, compressing {:.1}, writing {:.1}",
-            max_open, timing[0], timing[1], timing[2], timing[3]
+            "ims: at most {max_open} partial pyramid chunks were open at once; seconds reading \
+             (incl. range passes) {:.1}, cutting + pyramid {:.1}, compressing {:.1}, writing {:.1}",
+            timing[0], timing[1], timing[2], timing[3]
         );
     }
-    let stage = |what: &str| {
-        if options.verbose {
-            eprintln!("ims: {what} at {:.1} s", started.elapsed().as_secs_f64());
-        }
-    };
-    stage("chunks written");
-    for (r, row) in streams.into_iter().enumerate() {
-        for (c, stream) in row.into_iter().enumerate() {
-            let expected = [0, 1, 2]
-                .map(|a| layout.sizes[r][a].div_ceil(layout.chunks[r][a]))
-                .iter()
-                .product::<usize>();
-            if stream.chunks_written() != expected {
-                return Err(Error::backend(format!(
-                    "internal: level {r} channel {c} has {} of {expected} chunks",
-                    stream.chunks_written()
-                )));
-            }
-            stream.finish(&mut file).map_err(h5)?;
-        }
-    }
 
-    stage("chunk indexes written");
-    // Per-level channel groups: sizes and histograms.
-    let mut ranges = Vec::with_capacity(channels);
-    for r in 0..levels {
-        for c in 0..channels {
-            let (min, max, bins) = histograms[r][c].finish();
-            if r == 0 {
-                ranges.push((min, max));
-            }
-            let mut group = file.group(&channel_group(r, c)).map_err(h5)?;
-            let s = layout.sizes[r];
-            group
-                .add_char_array_attr("ImageSizeX", &s[2].to_string())
-                .map_err(h5)?;
-            group
-                .add_char_array_attr("ImageSizeY", &s[1].to_string())
-                .map_err(h5)?;
-            group
-                .add_char_array_attr("ImageSizeZ", &s[0].to_string())
-                .map_err(h5)?;
-            group
-                .add_char_array_attr("HistogramMin", &fixed(min, 3))
-                .map_err(h5)?;
-            group
-                .add_char_array_attr("HistogramMax", &fixed(max, 3))
-                .map_err(h5)?;
-            group
-                .new_dataset_builder("Histogram")
-                .shape(&[HISTOGRAM_BINS as u64])
-                .write::<u64>(&bins)
-                .map_err(h5)?;
-        }
-    }
-
-    write_info(&mut file, metadata, &layout, &ranges)?;
+    write_info(&mut file, metadata, &layout, &ranges, &times)?;
+    write_times(&mut file, &times)?;
     write_thumbnail(&mut file, metadata, &ranges, &mips, top_size)?;
 
     file.add_char_array_attr("ImarisDataSet", "ImarisDataSet")
@@ -1324,19 +1546,82 @@ pub fn write_ims<T: ImsElement>(
         .map_err(h5)?;
     file.add_attr_array::<u32>("NumberOfDataSets", &[1])
         .map_err(h5)?;
-    stage("metadata queued");
     file.flush().map_err(h5)?;
     drop(file);
-    stage("file closed");
+    if options.verbose {
+        eprintln!(
+            "ims: file closed at {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
+    }
 
     Ok(ImsReport {
         level_sizes: layout.sizes.clone(),
         chunk_shapes: layout.chunks.clone(),
         ranges,
+        time_points,
         chunks: chunks_written,
         file_bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
         seconds: started.elapsed().as_secs_f64(),
     })
+}
+
+/// `DataSetTimes` as Imaris writes it: `Time` = compound `{ID, Birth,
+/// Death, IDTimeBegin}` (all i64; Birth/Death in ns after `TimeBegin`), one
+/// row per time point, and `TimeBegin` = compound `{ID i64, ObjectTimeBegin
+/// 256-byte NULLTERM string}` with one row `{0, "YYYY-MM-DD HH:MM:SS.fffffffff"}`.
+fn write_times(file: &mut WritableFile, times: &ImsTimes) -> Result<()> {
+    use hdf5_pure_rust::engine::writer::{CompoundFieldSpec, DtypeSpec};
+    let field = |name: &str, offset: u32, dtype: DtypeSpec| CompoundFieldSpec {
+        name: name.to_string(),
+        offset,
+        dtype,
+    };
+    let time_type = DtypeSpec::Compound {
+        size: 32,
+        fields: vec![
+            field("ID", 0, DtypeSpec::I64),
+            field("Birth", 8, DtypeSpec::I64),
+            field("Death", 16, DtypeSpec::I64),
+            field("IDTimeBegin", 24, DtypeSpec::I64),
+        ],
+    };
+    let mut rows = Vec::with_capacity(32 * times.birth_ns.len());
+    for t in 0..times.birth_ns.len() {
+        for v in [t as i64, times.birth_ns[t], times.death_ns[t], 0] {
+            rows.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let begin_type = DtypeSpec::Compound {
+        size: 8 + 256,
+        fields: vec![
+            field("ID", 0, DtypeSpec::I64),
+            field(
+                "ObjectTimeBegin",
+                8,
+                DtypeSpec::FixedAsciiString {
+                    len: 256,
+                    padding: 0,
+                },
+            ),
+        ],
+    };
+    let mut begin = vec![0u8; 8 + 256];
+    let text = format_datetime(times.begin_ns, 9);
+    begin[8..8 + text.len()].copy_from_slice(text.as_bytes());
+    let mut group = file.create_groups("/DataSetTimes").map_err(h5)?;
+    group
+        .new_dataset_builder("Time")
+        .shape(&[times.birth_ns.len() as u64])
+        .write_raw_with_dtype(time_type, &rows)
+        .map_err(h5)?;
+    let mut group = file.group("/DataSetTimes").map_err(h5)?;
+    group
+        .new_dataset_builder("TimeBegin")
+        .shape(&[1])
+        .write_raw_with_dtype(begin_type, &begin)
+        .map_err(h5)?;
+    Ok(())
 }
 
 fn nonempty(value: &str, fallback: &str) -> String {
@@ -1352,8 +1637,9 @@ fn write_info(
     metadata: &ImsMetadata,
     layout: &ImsLayout,
     ranges: &[(f64, f64)],
+    times: &ImsTimes,
 ) -> Result<()> {
-    let date = metadata.recording_date.clone().unwrap_or_else(now_string);
+    let date = times.time_point(0);
     let size = layout.sizes[0];
     let sections: Vec<(String, Vec<(String, String)>)> = {
         let mut out = Vec::new();
@@ -1419,14 +1705,18 @@ fn write_info(
             ));
         }
         out.push((String::from("Log"), vec![("Entries".into(), "0".into())]));
-        out.push((
-            String::from("TimeInfo"),
-            vec![
-                ("DatasetTimePoints".into(), "1".into()),
-                ("FileTimePoints".into(), "1".into()),
-                ("TimePoint1".into(), date),
-            ],
-        ));
+        // `DatasetTimePoints` is what Imaris and ImarisWriter write; the
+        // format description spells it `DataSetTimePoints`. Both are written.
+        let count = times.birth_ns.len().to_string();
+        let mut time_info = vec![
+            ("DatasetTimePoints".to_string(), count.clone()),
+            ("DataSetTimePoints".to_string(), count.clone()),
+            ("FileTimePoints".to_string(), count),
+        ];
+        for t in 0..times.birth_ns.len() {
+            time_info.push((format!("TimePoint{}", t + 1), times.time_point(t)));
+        }
+        out.push((String::from("TimeInfo"), time_info));
         out
     };
     for (section, attrs) in sections {
@@ -1572,7 +1862,10 @@ mod ome {
         pub dtype: Dtype,
         pub shape: [usize; 3],
         pub metadata: ImsMetadata,
-        images: Vec<AttachedImage>,
+        /// The image's time point indices exported, in order.
+        pub times: Vec<usize>,
+        /// `[time][channel]`.
+        images: Vec<Vec<AttachedImage>>,
     }
 
     fn hex_color(hex: &str) -> Option<[f32; 3]> {
@@ -1604,39 +1897,100 @@ mod ome {
         read(".zattrs").and_then(|v2| v2.get("omero").cloned())
     }
 
+    /// Seconds per unit of an OME-NGFF time axis unit.
+    pub fn seconds_per_unit(unit: &str) -> Option<f64> {
+        Some(match unit.trim() {
+            "second" | "s" => 1.0,
+            "millisecond" | "ms" => 1e-3,
+            "microsecond" | "us" | "µs" => 1e-6,
+            "nanosecond" | "ns" => 1e-9,
+            "minute" | "min" => 60.0,
+            "hour" | "h" => 3600.0,
+            "day" | "d" => 86400.0,
+            _ => return None,
+        })
+    }
+
     impl OmeZarrExport {
         /// Open time point `time` of the image at `root`, every channel.
         pub fn open(root: impl Into<PathBuf>, time: usize) -> Result<Self> {
+            Self::open_times(root, Some(vec![time]))
+        }
+
+        /// Open every time point of the image at `root` (one when it has no
+        /// `t` axis), every channel.
+        pub fn open_series(root: impl Into<PathBuf>) -> Result<Self> {
+            Self::open_times(root, None)
+        }
+
+        /// Open the listed time points (all when `None`), every channel.
+        /// Time point spacing comes from the `t` axis scale and unit (a
+        /// missing unit is read as seconds; no `t` scale gives 1 s).
+        pub fn open_times(root: impl Into<PathBuf>, times: Option<Vec<usize>>) -> Result<Self> {
             let root = root.into();
-            let first = OmeVolumePyramid::open(root.clone(), 0, time)?;
-            let image_root = first.image_root().to_path_buf();
-            let channel_count = first
-                .image()
-                .axes()
-                .iter()
-                .position(|axis| axis.name.eq_ignore_ascii_case("c"))
-                .map(|axis| first.image().datasets()[0].shape[axis])
-                .unwrap_or(1);
-            let level = &first.levels()[0];
+            let probe = OmeVolumePyramid::open(
+                root.clone(),
+                0,
+                times
+                    .as_ref()
+                    .map_or(0, |t| t.first().copied().unwrap_or(0)),
+            )?;
+            let image = probe.image();
+            let axis_of = |name: &str| {
+                image
+                    .axes()
+                    .iter()
+                    .position(|axis| axis.name.eq_ignore_ascii_case(name))
+            };
+            let dataset0 = &image.datasets()[0];
+            let channel_count = axis_of("c").map(|a| dataset0.shape[a]).unwrap_or(1);
+            let time_axis = axis_of("t");
+            let time_count = time_axis.map(|a| dataset0.shape[a]).unwrap_or(1);
+            let times = times.unwrap_or_else(|| (0..time_count).collect());
+            if times.is_empty() {
+                return Err(Error::invalid("no time points selected"));
+            }
+            if let Some(&bad) = times.iter().find(|&&t| t >= time_count) {
+                return Err(Error::invalid(format!(
+                    "time point {bad} requested, the image has {time_count}"
+                )));
+            }
+            let interval_s = match time_axis {
+                Some(a) => {
+                    let unit = image.axes()[a].unit.as_deref().unwrap_or("second");
+                    let per_unit = seconds_per_unit(unit).ok_or_else(|| {
+                        Error::invalid(format!("time axis unit {unit:?} is not a time unit"))
+                    })?;
+                    let scale = dataset0.scale.get(a).copied().unwrap_or(1.0);
+                    if scale > 0.0 {
+                        scale * per_unit
+                    } else {
+                        1.0
+                    }
+                }
+                None => 1.0,
+            };
+            let level = &probe.levels()[0];
             // A level without length units is taken to be in micrometres.
             let voxel_size_um = level.scale_um().unwrap_or(level.scale);
             let factor = [0, 1, 2].map(|a| voxel_size_um[a] / level.scale[a]);
             let origin_um = [0, 1, 2].map(|a| level.translation[a] * factor[a]);
-            let mut images = Vec::with_capacity(channel_count);
+            let image_root = probe.image_root().to_path_buf();
+            let mut images = Vec::with_capacity(times.len());
             let mut dtype = None;
-            for c in 0..channel_count {
-                let pyramid = if c == 0 {
-                    first.clone()
-                } else {
-                    OmeVolumePyramid::open(root.clone(), c, time)?
-                };
-                let image = pyramid.attached_level(0)?;
-                let (d, _) = image.metadata()?;
-                if dtype.is_some_and(|known| known != d) {
-                    return Err(Error::invalid("channels differ in element type"));
+            for &t in &times {
+                let mut row = Vec::with_capacity(channel_count);
+                for c in 0..channel_count {
+                    let pyramid = OmeVolumePyramid::open(root.clone(), c, t)?;
+                    let attached = pyramid.attached_level(0)?;
+                    let (d, _) = attached.metadata()?;
+                    if dtype.is_some_and(|known| known != d) {
+                        return Err(Error::invalid("channels differ in element type"));
+                    }
+                    dtype = Some(d);
+                    row.push(attached);
                 }
-                dtype = Some(d);
-                images.push(image);
+                images.push(row);
             }
             let omero = omero(&image_root);
             let colors = default_colors(channel_count);
@@ -1667,8 +2021,7 @@ mod ome {
                     }
                 })
                 .collect();
-            let name = first
-                .image()
+            let name = image
                 .multiscale()
                 .get("name")
                 .and_then(|n| n.as_str())
@@ -1684,6 +2037,7 @@ mod ome {
                         })
                         .unwrap_or_else(|| String::from("image"))
                 });
+            let t0 = times[0] as f64;
             Ok(Self {
                 root: image_root,
                 dtype: dtype.unwrap_or(Dtype::U16),
@@ -1695,14 +2049,23 @@ mod ome {
                     origin_um,
                     channels,
                     recording_date: None,
+                    time_offsets_s: Some(
+                        times
+                            .iter()
+                            .map(|&t| (t as f64 - t0) * interval_s)
+                            .collect(),
+                    ),
+                    time_interval_s: interval_s,
                 },
+                times,
                 images,
             })
         }
 
-        /// Level-0 channels as typed sources.
-        pub fn channels<T: VoxelElement + Clone>(&self) -> Vec<OmeZarrChannel<T>> {
-            self.images
+        /// Sources of one time point (index into [`Self::times`]), one per
+        /// channel.
+        pub fn channels<T: VoxelElement + Clone>(&self, time: usize) -> Vec<OmeZarrChannel<T>> {
+            self.images[time]
                 .iter()
                 .map(|image| OmeZarrChannel {
                     image: image.clone(),
@@ -1713,25 +2076,31 @@ mod ome {
         }
 
         /// Export to `path` with this image's metadata (as edited by the
-        /// caller). Integer types other than u8/u16 and f64 are refused:
-        /// convert them first.
+        /// caller). Imaris stores u8, u16, u32 and f32 voxels; other element
+        /// types are refused.
         pub fn write(&self, path: &Path, options: &ImsOptions) -> Result<ImsReport> {
             fn go<T: ImsElement + VoxelElement>(
                 this: &OmeZarrExport,
                 path: &Path,
                 options: &ImsOptions,
             ) -> Result<ImsReport> {
-                let channels = this.channels::<T>();
-                let sources: Vec<&dyn RegionSource<T>> =
-                    channels.iter().map(|c| c as &dyn RegionSource<T>).collect();
-                write_ims(path, &sources, &this.metadata, options)
+                let channels: Vec<Vec<OmeZarrChannel<T>>> = (0..this.times.len())
+                    .map(|t| this.channels::<T>(t))
+                    .collect();
+                let sources: Vec<Vec<&dyn RegionSource<T>>> = channels
+                    .iter()
+                    .map(|row| row.iter().map(|c| c as &dyn RegionSource<T>).collect())
+                    .collect();
+                write_ims_series(path, &sources, &this.metadata, options)
             }
             match self.dtype {
                 Dtype::U8 => go::<u8>(self, path, options),
                 Dtype::U16 => go::<u16>(self, path, options),
+                Dtype::U32 => go::<u32>(self, path, options),
                 Dtype::F32 => go::<f32>(self, path, options),
                 other => Err(Error::invalid(format!(
-                    "Imaris stores u8, u16, u32 or f32 voxels; {other:?} is not exported"
+                    "Imaris stores u8, u16, u32 or f32 voxels (the format has no other \
+                     voxel type); this image is {other:?}"
                 ))),
             }
         }
@@ -1739,7 +2108,7 @@ mod ome {
 }
 
 #[cfg(feature = "zarr")]
-pub use ome::{OmeZarrChannel, OmeZarrExport};
+pub use ome::{seconds_per_unit, OmeZarrChannel, OmeZarrExport};
 
 #[cfg(test)]
 mod tests {
@@ -1792,28 +2161,68 @@ mod tests {
 
     #[test]
     fn exact_histogram_bins_min_and_max_at_the_ends() {
-        let mut h = Histogram::new::<u16>();
+        let mut h = Histogram::new::<u16>((0.0, 0.0));
         h.add([10u16, 10, 20, 1000].into_iter());
-        let (min, max, bins) = h.finish();
-        assert_eq!((min, max), (10.0, 1000.0));
-        assert_eq!(bins[0], 2);
-        assert_eq!(bins[255], 1);
-        assert_eq!(bins.iter().sum::<u64>(), 4);
+        let out = h.finish();
+        assert_eq!((out.min, out.max), (10.0, 1000.0));
+        assert_eq!(out.bins[0], 2);
+        assert_eq!(out.bins[255], 1);
+        assert_eq!(out.bins.iter().sum::<u64>(), 4);
+        assert_eq!(out.bins1024[1023], 1);
     }
 
     #[test]
-    fn float_histogram_grows_both_ways() {
-        let mut h = Histogram::new::<f32>();
-        h.add([1.0f32, 1.0].into_iter());
-        h.add([0.5f32, 2.0].into_iter());
-        let mut other = Histogram::new::<f32>();
-        other.add([-100.0f32, 50.0, f32::NAN].into_iter());
-        h.merge(&other);
-        let (min, max, bins) = h.finish();
-        assert_eq!((min, max), (-100.0, 50.0));
-        assert_eq!(bins.iter().sum::<u64>(), 6);
-        assert_eq!(bins[0], 1);
-        assert_eq!(bins[255], 1);
+    fn ranged_histograms_are_exact_over_the_given_range() {
+        let mut h = Histogram::new::<f32>((-100.0, 50.0));
+        h.add([-100.0f32, 50.0, 0.0, f32::NAN].into_iter());
+        let out = h.finish();
+        assert_eq!((out.min, out.max), (-100.0, 50.0));
+        assert_eq!(out.bins.iter().sum::<u64>(), 3);
+        assert_eq!((out.bins[0], out.bins[255]), (1, 1));
+        assert_eq!(out.bins[histogram_bin(0.0, -100.0, 50.0, 256, false)], 1);
+        let mut h = Histogram::new::<u32>((5.0, 4_000_000_000.0));
+        h.add([5u32, 4_000_000_000, 2_000_000_002].into_iter());
+        let out = h.finish();
+        assert_eq!((out.bins[0], out.bins[127], out.bins[255]), (1, 1, 1));
+        assert_eq!(out.bins1024[1023], 1);
+    }
+
+    #[test]
+    fn date_times_round_trip() {
+        let ns = parse_datetime("2018-10-22 13:11:02.181").unwrap();
+        assert_eq!(format_datetime(ns, 3), "2018-10-22 13:11:02.181");
+        assert_eq!(format_datetime(ns, 9), "2018-10-22 13:11:02.181000000");
+        assert_eq!(
+            format_datetime(parse_datetime("2000-02-29T23:59:59").unwrap(), 3),
+            "2000-02-29 23:59:59.000"
+        );
+        assert_eq!(parse_datetime("1970-01-01 00:00:00").unwrap(), 0);
+        assert!(parse_datetime("2018-13-01 00:00:00").is_err());
+    }
+
+    #[test]
+    fn times_from_offsets_and_interval() {
+        let mut m = ImsMetadata::plain(1);
+        m.recording_date = Some("2018-10-22 13:11:02.181".into());
+        m.time_offsets_s = Some(vec![1.114, 3.947, 6.443]);
+        let t = ImsTimes::from_metadata(&m, 3).unwrap();
+        assert_eq!(
+            t.birth_ns,
+            vec![1_114_000_000, 3_947_000_000, 6_443_000_000]
+        );
+        assert_eq!(
+            t.death_ns,
+            vec![3_947_000_000, 6_443_000_000, 8_939_000_000]
+        );
+        assert_eq!(t.time_point(0), "2018-10-22 13:11:03.295");
+        m.time_offsets_s = None;
+        m.time_interval_s = 0.5;
+        assert_eq!(
+            ImsTimes::from_metadata(&m, 2).unwrap().time_point(1),
+            "2018-10-22 13:11:02.681"
+        );
+        m.time_interval_s = 0.0;
+        assert!(ImsTimes::from_metadata(&m, 2).is_err());
     }
 
     #[test]

@@ -2,23 +2,31 @@
 # SPDX-License-Identifier: MIT
 """Check an Imaris 5.5 (.ims) file written by `blockflow-ims` with h5py.
 
-    validate_ims.py OUT.ims [--zarr IMAGE.ome.zarr] [--time T] [--reader]
+    validate_ims.py OUT.ims [--zarr IMAGE.ome.zarr] [--times T,T,...] [--reader]
 
-* structure: root, DataSet, DataSetInfo and Thumbnail groups and attributes;
-  every text attribute a 1-D array of 1-byte NULLTERM C strings;
-* per level and channel: Data chunked + gzip, padded to whole chunks with
-  zeros, ImageSize* attributes, a 256-bin u64 Histogram summing to the voxel
-  count with HistogramMin/Max equal to the data range;
+* structure: root, DataSet, DataSetInfo, DataSetTimes and Thumbnail groups
+  and attributes; every text attribute a 1-D array of 1-byte NULLTERM C
+  strings; voxel type one of u8, u16, u32, f32;
+* time: TimeInfo (DatasetTimePoints, FileTimePoints, TimePoint1..N strictly
+  increasing) agrees with DataSetTimes/Time {ID, Birth, Death, IDTimeBegin}
+  and DataSetTimes/TimeBegin;
+* per level, time point and channel: Data chunked + gzip, padded to whole
+  chunks with zeros, ImageSize* attributes, Histogram (256) and, for 16/32-bit
+  data, Histogram1024 equal to the histograms recomputed from the data (u8,
+  u16 over the level's own range; u32, f32 over the time point's level-0
+  range), HistogramMin/Max accordingly;
 * pyramid: level sizes follow the Imaris halving rule and every level equals
-  the 2x mean (f32 sum, truncated) of the level above it;
-* with --zarr: level 0 of every channel equals the OME-Zarr level 0;
+  the f64 2x mean (truncated for integers) of the level above;
+* with --zarr: level 0 of every channel and time point equals the OME-Zarr
+  level 0 (time points --times, default all);
 * with --reader: the independent `imaris_ims_file_reader` package opens the
-  file and reads the same voxels and resolutions.
+  file and reads the same voxels and resolutions at every level and time.
 
-Reads in z slabs, so memory stays bounded for large files. Exits non-zero on
-the first failed check.
+Reads in z slabs, so memory stays bounded for large files. Exits non-zero
+when any check failed.
 """
 import argparse
+import datetime
 import sys
 
 import h5py
@@ -58,26 +66,44 @@ def pyramid_sizes(xyz, max_voxels):
 
 
 def downsample(src, size):
-    """Mean of 2-windows along halved axes: f32 sum, truncated cast."""
+    """f64 mean of 2-windows along halved axes; truncated for integers."""
     z, y, x = size
     steps = [2 if src.shape[a] // 2 == size[a] and src.shape[a] != size[a] else 1 for a in range(3)]
-    s = src[: z * steps[0], : y * steps[1], : x * steps[2]].astype(np.float32)
-    acc = np.zeros(size, np.float32)
+    s = src[: z * steps[0], : y * steps[1], : x * steps[2]].astype(np.float64)
+    acc = np.zeros(size, np.float64)
     for dz in range(steps[0]):
         for dy in range(steps[1]):
             for dx in range(steps[2]):
                 acc += s[dz::steps[0], dy::steps[1], dx::steps[2]]
-    mean = acc / np.float32(steps[0] * steps[1] * steps[2])
+    mean = acc / float(steps[0] * steps[1] * steps[2])
     if np.issubdtype(src.dtype, np.integer):
         return np.trunc(mean).astype(src.dtype)
     return mean.astype(src.dtype)
+
+
+def bins_of(values, lo, hi, nbins, integer):
+    """Bin indices as blockflow-ims assigns them (see histogram_bin):
+    floor((v - lo) * nbins / (hi - lo)) over the closed range, clamped."""
+    if hi <= lo:
+        return np.zeros(values.shape, np.int64)
+    if integer:
+        v = values.astype(np.uint64) - np.uint64(lo)
+        # v < 2^32 and nbins <= 1024: the product fits in u64.
+        b = (v * np.uint64(nbins)) // np.uint64(int(hi) - int(lo))
+    else:
+        b = np.floor((values.astype(np.float64) - lo) / (hi - lo) * nbins)
+    return np.minimum(b, nbins - 1).astype(np.int64)
+
+
+def parse_dt(s):
+    return datetime.datetime.strptime(s[:26] if len(s) > 26 else s, "%Y-%m-%d %H:%M:%S.%f")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ims")
     ap.add_argument("--zarr")
-    ap.add_argument("--time", type=int, default=0)
+    ap.add_argument("--times", help="the zarr's time point of each file time point, comma-separated")
     ap.add_argument("--reader", action="store_true")
     ap.add_argument("--slab", type=int, default=64)
     args = ap.parse_args()
@@ -102,9 +128,6 @@ def main():
     print(f"image {X}x{Y}x{Z} (x,y,z), {noc} channel(s), voxel {vox} um, extent {ext}")
     for k in ("Name", "Description", "RecordingDate"):
         text(img, k)
-    ti = info["TimeInfo"]
-    check(text(ti, "FileTimePoints") == "1" and text(ti, "DatasetTimePoints") == "1", "TimeInfo")
-    text(ti, "TimePoint1")
     text(info["ImarisDataSet"], "Creator")
     text(info["Log"], "Entries")
     for c in range(noc):
@@ -116,9 +139,38 @@ def main():
     th = f["Thumbnail/Data"]
     check(th.dtype == np.uint8 and th.shape == (256, 1024), "Thumbnail")
 
+    # Time.
     ds = f["DataSet"]
+    nt = len(ds["ResolutionLevel 0"])
+    ti = info["TimeInfo"]
+    check(text(ti, "FileTimePoints") == str(nt) and text(ti, "DatasetTimePoints") == str(nt), "TimeInfo counts")
+    stamps = [text(ti, f"TimePoint{t + 1}") for t in range(nt)]
+    check(all(len(s) == 23 for s in stamps), "TimePoint format YYYY-MM-DD HH:MM:SS.mmm")
+    dts = [parse_dt(s) for s in stamps]
+    check(all(a < b for a, b in zip(dts, dts[1:])), "TimePoints strictly increasing")
+    check(text(img, "RecordingDate") == stamps[0], "RecordingDate == TimePoint1")
+    tt = f["DataSetTimes/Time"][()]
+    tb = f["DataSetTimes/TimeBegin"][()]
+    check(tt.dtype.names == ("ID", "Birth", "Death", "IDTimeBegin") and all(tt.dtype[k] == np.int64 for k in tt.dtype.names),
+          f"DataSetTimes/Time type {tt.dtype}")
+    check(tb.dtype.names == ("ID", "ObjectTimeBegin") and tb.dtype["ObjectTimeBegin"].itemsize == 256 and tb.shape == (1,),
+          f"DataSetTimes/TimeBegin type {tb.dtype} {tb.shape}")
+    begin = tb[0]["ObjectTimeBegin"].decode()
+    check(len(begin) == 29, f"TimeBegin {begin!r} has 9 fraction digits")
+    b0 = parse_dt(begin[:26])
+    check(len(tt) == nt and list(tt["ID"]) == list(range(nt)) and not tt["IDTimeBegin"].any(), "Time IDs")
+    for t in range(nt):
+        want = b0 + datetime.timedelta(microseconds=int(tt["Birth"][t]) // 1000)
+        check(want.strftime("%Y-%m-%d %H:%M:%S.%f")[:23] == stamps[t], f"TimePoint{t + 1} {stamps[t]} != TimeBegin + Birth {want}")
+        check(tt["Death"][t] > tt["Birth"][t] and (t + 1 == nt or tt["Death"][t] == tt["Birth"][t + 1]), f"Death of {t}")
+    print(f"{nt} time point(s): {stamps[0]} .. {stamps[-1]}, TimeBegin {begin}")
+
     levels = len(ds)
-    esize = ds["ResolutionLevel 0/TimePoint 0/Channel 0/Data"].dtype.itemsize
+    d0 = ds["ResolutionLevel 0/TimePoint 0/Channel 0/Data"]
+    check(d0.dtype in (np.uint8, np.uint16, np.uint32, np.float32), f"voxel type {d0.dtype}")
+    esize = d0.dtype.itemsize
+    integer = np.issubdtype(d0.dtype, np.integer)
+    exact = esize <= 2
     sizes = pyramid_sizes((X, Y, Z), (1 << 20) // esize)
     check(levels == len(sizes), f"levels {levels} != rule {len(sizes)}")
     print(f"{levels} levels: " + ", ".join(f"{s}" for s in sizes))
@@ -130,51 +182,77 @@ def main():
         ms = g.attrs["ome"]["multiscales"][0] if "ome" in g.attrs else g.attrs["multiscales"][0]
         axes = [a["name"].lower() for a in ms["axes"]]
         arr = g[ms["datasets"][0]["path"]]
+        ztimes = [int(v) for v in args.times.split(",")] if args.times else list(range(nt))
 
-        def src(c, z0, z1):
+        def src(t, c, z0, z1):
             key = []
             for a in axes:
-                key.append({"t": args.time, "c": c, "z": slice(z0, z1)}.get(a, slice(None)))
+                key.append({"t": ztimes[t], "c": c, "z": slice(z0, z1)}.get(a, slice(None)))
             return np.asarray(arr[tuple(key)])
 
-    for r in range(levels):
+    for t in range(nt):
         for c in range(noc):
-            g = ds[f"ResolutionLevel {r}/TimePoint 0/Channel {c}"]
-            d = g["Data"]
-            sx, sy, sz = (int(text(g, f"ImageSize{a}")) for a in "XYZ")
-            check((sx, sy, sz) == sizes[r], f"L{r}C{c} ImageSize {(sx, sy, sz)} != {sizes[r]}")
-            check(d.chunks is not None and d.compression == "gzip", f"L{r}C{c} not chunked gzip")
-            check(all(d.shape[a] % d.chunks[a] == 0 for a in range(3)), f"L{r}C{c} not padded to chunks")
-            check(all(d.shape[a] >= (sz, sy, sx)[a] and d.shape[a] - (sz, sy, sx)[a] < d.chunks[a] for a in range(3)),
-                  f"L{r}C{c} padding size")
-            h = g["Histogram"][()]
-            check(h.dtype == np.uint64 and h.shape == (256,), f"L{r}C{c} Histogram type")
-            check(int(h.sum()) == sx * sy * sz, f"L{r}C{c} Histogram sum {int(h.sum())} != {sx * sy * sz}")
-            hmin, hmax = float(text(g, "HistogramMin")), float(text(g, "HistogramMax"))
-            # Data range, padding, and equality with the source or the level above.
-            lo, hi = np.inf, -np.inf
-            prev = ds[f"ResolutionLevel {r - 1}/TimePoint 0/Channel {c}/Data"] if r else None
-            psz = sizes[r - 1] if r else None
-            zstep = 2 if r and psz[2] // 2 == sz and psz[2] != sz else 1
-            slab = max(1, args.slab // zstep)
-            for z0 in range(0, sz, slab):
-                z1 = min(sz, z0 + slab)
-                block = d[z0:z1, :sy, :sx]
-                lo, hi = min(lo, float(block.min())), max(hi, float(block.max()))
-                if r == 0 and src is not None:
-                    check(np.array_equal(block, src(c, z0, z1)), f"L0C{c} z {z0}:{z1} differs from zarr")
-                if r > 0:
-                    above = prev[z0 * zstep:z1 * zstep, :psz[1], :psz[0]]
-                    want = downsample(above, (z1 - z0, sy, sx))
-                    check(np.array_equal(block, want), f"L{r}C{c} z {z0}:{z1} is not the 2x mean of L{r - 1}")
-            # Written with 3 decimals, as Imaris does.
-            check(abs(lo - hmin) <= 1e-3 and abs(hi - hmax) <= 1e-3, f"L{r}C{c} HistogramMin/Max {hmin},{hmax} != data {lo},{hi}")
-            for z0 in range(0, d.shape[0], args.slab):
-                pad = d[z0:z0 + args.slab]
-                inner = pad.copy()
-                inner[: max(0, min(sz - z0, pad.shape[0])), :sy, :sx] = 0
-                check(not inner.any(), f"L{r}C{c} padding not zero")
-            print(f"L{r} C{c}: size {(sx, sy, sz)} stored {d.shape} chunks {d.chunks} range [{lo}, {hi}] ok")
+            lvl0_range = None
+            for r in range(levels):
+                g = ds[f"ResolutionLevel {r}/TimePoint {t}/Channel {c}"]
+                d = g["Data"]
+                tag = f"L{r}T{t}C{c}"
+                sx, sy, sz = (int(text(g, f"ImageSize{a}")) for a in "XYZ")
+                check((sx, sy, sz) == sizes[r], f"{tag} ImageSize {(sx, sy, sz)} != {sizes[r]}")
+                check(d.dtype == d0.dtype, f"{tag} dtype")
+                check(d.chunks is not None and d.compression == "gzip", f"{tag} not chunked gzip")
+                check(all(d.shape[a] % d.chunks[a] == 0 for a in range(3)), f"{tag} not padded to chunks")
+                check(all(d.shape[a] >= (sz, sy, sx)[a] and d.shape[a] - (sz, sy, sx)[a] < d.chunks[a] for a in range(3)),
+                      f"{tag} padding size")
+                prev = ds[f"ResolutionLevel {r - 1}/TimePoint {t}/Channel {c}/Data"] if r else None
+                psz = sizes[r - 1] if r else None
+                zstep = 2 if r and psz[2] // 2 == sz and psz[2] != sz else 1
+                slab = max(1, args.slab // zstep)
+                lo, hi = np.inf, -np.inf
+                for z0 in range(0, sz, slab):
+                    z1 = min(sz, z0 + slab)
+                    block = d[z0:z1, :sy, :sx]
+                    fin = block[np.isfinite(block)] if not integer else block
+                    if fin.size:
+                        lo, hi = min(lo, float(fin.min())), max(hi, float(fin.max()))
+                    if r == 0 and src is not None:
+                        check(np.array_equal(block, src(t, c, z0, z1)), f"{tag} z {z0}:{z1} differs from zarr")
+                    if r > 0:
+                        above = prev[z0 * zstep:z1 * zstep, :psz[1], :psz[0]]
+                        want = downsample(above, (z1 - z0, sy, sx))
+                        check(np.array_equal(block, want, equal_nan=not integer),
+                              f"{tag} z {z0}:{z1} is not the 2x mean of L{r - 1}")
+                if r == 0:
+                    lvl0_range = (lo, hi)
+                hlo, hhi = (lo, hi) if exact else lvl0_range
+                if hlo > hhi:
+                    hlo = hhi = 0.0
+                hmin, hmax = float(text(g, "HistogramMin")), float(text(g, "HistogramMax"))
+                # Written with 3 decimals, as Imaris does.
+                check(abs(hlo - hmin) <= 1e-3 * max(1, abs(hlo)) and abs(hhi - hmax) <= 1e-3 * max(1, abs(hhi)),
+                      f"{tag} HistogramMin/Max {hmin},{hmax} != {hlo},{hhi}")
+                for name, nbins in (("Histogram", 256), ("Histogram1024", 1024)):
+                    if name == "Histogram1024" and esize == 1:
+                        check(name not in g, f"{tag} unexpected {name}")
+                        continue
+                    h = g[name][()]
+                    check(h.dtype == np.uint64 and h.shape == (nbins,), f"{tag} {name} type")
+                    want = np.zeros(nbins, np.uint64)
+                    for z0 in range(0, sz, slab):
+                        block = d[z0:min(sz, z0 + slab), :sy, :sx].ravel()
+                        if not integer:
+                            block = block[np.isfinite(block)]
+                        want += np.bincount(bins_of(block, hlo, hhi, nbins, integer), minlength=nbins).astype(np.uint64)
+                    check(np.array_equal(h, want), f"{tag} {name} differs from the data's")
+                    if name == "Histogram1024":
+                        check(abs(float(text(g, "HistogramMin1024")) - hmin) < 1e-9
+                              and abs(float(text(g, "HistogramMax1024")) - hmax) < 1e-9, f"{tag} {name} range")
+                for z0 in range(0, d.shape[0], args.slab):
+                    pad = d[z0:z0 + args.slab]
+                    inner = pad.copy()
+                    inner[: max(0, min(sz - z0, pad.shape[0])), :sy, :sx] = 0
+                    check(not inner.any(), f"{tag} padding not zero")
+                print(f"{tag}: size {(sx, sy, sz)} stored {d.shape} chunks {d.chunks} range [{lo}, {hi}] ok")
     f.close()
 
     if args.reader:
@@ -182,23 +260,26 @@ def main():
         im = ims(args.ims, squeeze_output=False)
         print(f"imaris_ims_file_reader: shape {im.shape} levels {im.ResolutionLevels} "
               f"resolution {im.resolution} dtype {im.dtype}")
-        check(im.shape == (1, noc, Z, Y, X), "reader shape")
-        check(im.ResolutionLevels == levels, "reader levels")
+        check(im.shape == (nt, noc, Z, Y, X), "reader shape")
+        check(im.ResolutionLevels == levels and im.TimePoints == nt and im.Channels == noc, "reader counts")
         with h5py.File(args.ims, "r") as f2:
             for r in range(levels):
                 sx, sy, sz = sizes[r]
                 im.change_resolution_lock(r)
-                for c in range(noc):
-                    zc = sz // 2
-                    got = np.asarray(im[0, c, zc, :, :]).squeeze()
-                    want = f2[f"DataSet/ResolutionLevel {r}/TimePoint 0/Channel {c}/Data"][zc, :sy, :sx]
-                    check(got.shape == want.shape and np.array_equal(got, want), f"reader L{r}C{c} z={zc}")
+                for t in range(nt):
+                    for c in range(noc):
+                        zc = sz // 2
+                        got = np.asarray(im[t, c, zc, :, :]).squeeze()
+                        want = f2[f"DataSet/ResolutionLevel {r}/TimePoint {t}/Channel {c}/Data"][zc, :sy, :sx]
+                        check(got.shape == want.shape and np.array_equal(got, want, equal_nan=not integer),
+                              f"reader L{r}T{t}C{c} z={zc}")
                 print(f"reader L{r}: {im.metaData[r, 0, 0, 'shape']} resolution {im.metaData[r, 0, 0, 'resolution']} ok")
         if src is not None:
             im.change_resolution_lock(0)
-            for c in range(noc):
-                z = Z // 3
-                check(np.array_equal(np.asarray(im[0, c, z]).squeeze(), src(c, z, z + 1)[0]), f"reader vs zarr C{c}")
+            for t in range(nt):
+                for c in range(noc):
+                    z = Z // 3
+                    check(np.array_equal(np.asarray(im[t, c, z]).squeeze(), src(t, c, z, z + 1)[0]), f"reader vs zarr T{t}C{c}")
 
     if failures:
         print(f"{len(failures)} check(s) failed")
