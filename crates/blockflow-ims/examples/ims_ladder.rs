@@ -14,6 +14,9 @@
 //   L7  64^3 u8, 3 time points 60 s apart, gzip 2
 //   L8  64^3 f32, gzip 2
 //   L9  64^3 u32, gzip 2
+//   bisect  L1's content once per object-header style, into OUT_DIR/bisect:
+//           B0 none of the libhdf5-style options, B1-B6 one option each,
+//           X1-X6 all but one, BZ all (the default)
 // The synthetic volumes are the same function of (z, y, x) everywhere: a
 // bright ball, a dimmer shell, a ramp in x and a 8-voxel grid in y/z, so
 // orientation and scaling are visible in Imaris.
@@ -23,8 +26,8 @@ use std::path::{Path, PathBuf};
 use blockflow::error::{Error, Result};
 use blockflow::region::{Region, RegionSource};
 use blockflow_ims::{
-    write_ims_series, ArraySource, ImsElement, ImsMetadata, ImsOptions, OmeZarrChannel,
-    OmeZarrExport,
+    write_ims_series, ArraySource, HeaderStyle, ImsElement, ImsMetadata, ImsOptions,
+    OmeZarrChannel, OmeZarrExport,
 };
 use ndarray::{Array3, ArrayD};
 
@@ -52,8 +55,8 @@ fn volume<T: ImsElement>(n: usize, c: usize, t: usize, to: impl Fn(f64) -> T) ->
 }
 
 struct Rung<'a> {
-    name: &'static str,
-    file: &'static str,
+    name: &'a str,
+    file: &'a str,
     options: ImsOptions,
     out: &'a Path,
 }
@@ -145,6 +148,50 @@ fn main() -> Result<()> {
     let u8v = |v: f64| (v * 255.0).round() as u8;
     let u16v = |v: f64| (v * 4000.0).round() as u16;
 
+    if wanted.iter().any(|w| w == "bisect") {
+        let dir = out.join("bisect");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::invalid(format!("{}: {e}", dir.display())))?;
+        let all = HeaderStyle::libhdf5();
+        let none = HeaderStyle::default();
+        type Toggle = fn(&mut HeaderStyle, bool);
+        let options_list: [(&str, Toggle); 6] = [
+            ("timestamps", |s, on| s.timestamps = on),
+            ("attrinfo", |s, on| s.attr_info = on),
+            ("constflags", |s, on| s.constant_flags = on),
+            ("chunk0", |s, on| {
+                s.group_chunk0_reserve = if on { 1024 } else { 0 }
+            }),
+            ("compoundv3", |s, on| s.compound_v3 = on),
+            ("maxdims", |s, on| s.max_dims = on),
+        ];
+        let mut variants: Vec<(String, HeaderStyle)> = vec![("B0_none".into(), none)];
+        for (i, (label, toggle)) in options_list.iter().enumerate() {
+            let mut style = none;
+            toggle(&mut style, true);
+            variants.push((format!("B{}_only_{label}", i + 1), style));
+        }
+        for (i, (label, toggle)) in options_list.iter().enumerate() {
+            let mut style = all;
+            toggle(&mut style, false);
+            variants.push((format!("X{}_all_but_{label}", i + 1), style));
+        }
+        variants.push(("BZ_all".into(), all));
+        let volume = volume(64, 0, 0, u8v).into_dyn();
+        for (label, style) in variants {
+            let file = format!("{label}.ims");
+            let rung = Rung {
+                name: &label,
+                file: &file,
+                options: ImsOptions {
+                    header_style: style,
+                    ..options(0, Some(1))
+                },
+                out: &dir,
+            };
+            write(&rung, &[vec![volume.clone()]], &metadata("L1", 1))?;
+        }
+    }
     if want("L1") {
         let rung = Rung {
             name: "L1",

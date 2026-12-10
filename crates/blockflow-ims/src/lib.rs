@@ -105,6 +105,7 @@ use std::path::Path;
 use std::sync::mpsc::sync_channel;
 use std::time::Instant;
 
+pub use hdf5_pure_rust::HeaderStyle;
 use hdf5_pure_rust::{ChunkIndexChoice, ChunkedDatasetStream, H5Type, WritableFile};
 use ndarray::{ArrayD, ArrayViewD};
 use rayon::prelude::*;
@@ -312,6 +313,13 @@ pub struct ImsOptions {
     /// writer does, so every Imaris version can open the file. When false,
     /// chunk indexes are HDF5 1.10 fixed arrays.
     pub hdf5_18_compatible: bool,
+    /// Object-header layout. The default, [`HeaderStyle::libhdf5`], writes
+    /// headers as libhdf5 (and so Imaris and ImarisWriter) does: timestamps,
+    /// attribute-info messages, constant message flags, each group's links
+    /// and attributes in its first header chunk, version-3 compound types.
+    /// Imaris 11 opened none of the files written without them (2026-12-10
+    /// ladder; see examples/ims_ladder.rs for the bisection set).
+    pub header_style: HeaderStyle,
     /// Override the resolution levels' sizes; testing only.
     pub max_levels: Option<usize>,
     /// Report progress to stderr.
@@ -325,6 +333,7 @@ impl Default for ImsOptions {
             shuffle: false,
             read_unit_bytes: 256 << 20,
             hdf5_18_compatible: true,
+            header_style: HeaderStyle::libhdf5(),
             max_levels: None,
             verbose: false,
         }
@@ -1258,7 +1267,7 @@ pub fn write_ims_series<T: ImsElement>(
         })
         .collect();
 
-    let mut file = WritableFile::create(path).map_err(h5)?;
+    let mut file = WritableFile::create_with_style(path, options.header_style).map_err(h5)?;
     let index = if options.hdf5_18_compatible {
         ChunkIndexChoice::BTreeV1
     } else {
