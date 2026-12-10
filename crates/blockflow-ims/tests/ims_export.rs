@@ -391,3 +391,93 @@ fn f32_time_series_two_points() {
         1 << 30,
     );
 }
+
+/// Every object (group or dataset) reachable from `path` in `file`, with its
+/// object-header address.
+fn objects(file: &File, path: &str, out: &mut Vec<(String, u64)>) {
+    let group = file.group(path).unwrap();
+    out.push((path.to_string(), group.addr()));
+    for name in group.member_names().unwrap() {
+        let child = if path == "/" {
+            format!("/{name}")
+        } else {
+            format!("{path}/{name}")
+        };
+        if let Ok(dataset) = file.dataset(&child) {
+            out.push((child, dataset.addr()));
+        } else {
+            objects(file, &child, out);
+        }
+    }
+}
+
+/// Regression (2026-12-10): Imaris 11 does not open a file in which an
+/// object with attributes lacks an attribute-info message, so every such
+/// object must carry one, even when the header style asks for none.
+#[test]
+fn every_object_with_attributes_has_attribute_info() {
+    use hdf5_pure_rust::format::object_header::{ObjectHeader, MSG_ATTRIBUTE, MSG_ATTR_INFO};
+    use hdf5_pure_rust::io::reader::HdfReader;
+    use hdf5_pure_rust::HeaderStyle;
+
+    let dir = std::env::temp_dir().join(format!(
+        "blockflow-ims-test-{}-attrinfo",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let shape = (40, 33, 35);
+    let data: Vec<Array3<u16>> = (0..2)
+        .map(|c| Array3::from_shape_fn(shape, |(z, y, x)| (z * 31 + y * 7 + x + c * 100) as u16))
+        .collect();
+    let arrays: Vec<ArrayD<u16>> = data.iter().map(|a| a.clone().into_dyn()).collect();
+    let sources: Vec<ArraySource<u16>> =
+        arrays.iter().map(|a| ArraySource::new(a.view())).collect();
+    let row: Vec<&dyn RegionSource<u16>> = sources
+        .iter()
+        .map(|s| s as &dyn RegionSource<u16>)
+        .collect();
+    for (label, style) in [
+        ("default", HeaderStyle::libhdf5()),
+        ("bare", HeaderStyle::default()),
+    ] {
+        let path = dir.join(format!("{label}.ims"));
+        let options = ImsOptions {
+            header_style: style,
+            ..ImsOptions::default()
+        };
+        write_ims_series(
+            &path,
+            &[row.clone(), row.clone()],
+            &ImsMetadata::plain(2),
+            &options,
+        )
+        .unwrap();
+        let file = File::open(&path).unwrap();
+        let mut found = Vec::new();
+        objects(&file, "/", &mut found);
+        let mut reader = HdfReader::new(std::fs::File::open(&path).unwrap());
+        let mut with_attrs = 0;
+        for (name, addr) in &found {
+            let header = ObjectHeader::read_at(&mut reader, *addr).unwrap();
+            let has = |t: u16| header.messages.iter().any(|m| m.msg_type == t);
+            // Dense attribute storage (more than 8, e.g. DataSetInfo/Image)
+            // has only the attribute-info message, pointing at its heap.
+            if has(MSG_ATTRIBUTE) || has(MSG_ATTR_INFO) {
+                with_attrs += 1;
+            }
+            if has(MSG_ATTRIBUTE) {
+                assert!(
+                    has(MSG_ATTR_INFO),
+                    "{label}: {name} has attributes but no attribute-info message"
+                );
+            }
+        }
+        // Root, the six DataSetInfo sections, 2 time points x 2 channel groups
+        // (the volume is small enough for one resolution level).
+        assert!(
+            with_attrs == 1 + 6 + 4,
+            "{label}: only {with_attrs} objects with attributes"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

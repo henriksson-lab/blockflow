@@ -35,9 +35,12 @@ Exports a volume to an **Imaris 5.5 `.ims`** file (HDF5) with a full resolution 
 - **Coordinates.** `ExtMin = origin − spacing/2` (outer edge of voxel 0; OME `translation` is the voxel centre),
   `ExtMax = ExtMin + n·spacing`, in µm; index 0 = x.
 
-`Data` with `--gzip 0` has no filter at all. Links, dataspaces and fill-value messages are encoded as libhdf5 writes
-them (ASCII link names, maximum dimensions stored, allocation time incremental for chunked and late for contiguous
-datasets), as in Imaris-written files.
+`Data` with `--gzip 0` has no filter at all. Object headers are written as libhdf5 writes them
+(`ImsOptions::header_style`, default `HeaderStyle::libhdf5()`): ASCII link names, timestamps, attribute-info messages,
+constant message flags, group links and attributes in the first header chunk, version-3 compound types, stored maximum
+dimensions, incremental allocation for chunked datasets. **Attribute-info messages are required:** Imaris 11 (HDF5
+2.0.0) refuses a file in which an object with attributes has none ("Unknown File Format"), although libhdf5 itself
+reads it; a ladder bisection on 2026-12-10 isolated it, so it is always written and a test checks it.
 
 **Compatibility ladder.** `examples/ims_ladder.rs` writes small rungs (64³ u8 raw, gzip, pyramid, u16 two-channel,
 an OME-Zarr crop, time series, f32, u32) for stepping up one feature at a time in Imaris; `tools/ims_ladder_l0.py
