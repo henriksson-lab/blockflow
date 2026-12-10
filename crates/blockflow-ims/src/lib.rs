@@ -105,7 +105,6 @@ use std::path::Path;
 use std::sync::mpsc::sync_channel;
 use std::time::Instant;
 
-pub use hdf5_pure_rust::HeaderStyle;
 use hdf5_pure_rust::{ChunkIndexChoice, ChunkedDatasetStream, H5Type, WritableFile};
 use ndarray::{ArrayD, ArrayViewD};
 use rayon::prelude::*;
@@ -313,18 +312,6 @@ pub struct ImsOptions {
     /// writer does, so every Imaris version can open the file. When false,
     /// chunk indexes are HDF5 1.10 fixed arrays.
     pub hdf5_18_compatible: bool,
-    /// Object-header layout. The default, [`HeaderStyle::libhdf5`], writes
-    /// headers as libhdf5 (and so Imaris and ImarisWriter) does: timestamps,
-    /// attribute-info messages, constant message flags, each group's links
-    /// and attributes in its first header chunk, version-3 compound types,
-    /// stored maximum dimensions.
-    ///
-    /// `attr_info` is always written whatever this says: Imaris 11 (HDF5
-    /// 2.0.0) rejects a file ("Unknown File Format", no thumbnail) when an
-    /// object with attributes has no attribute-info message; the 2026-12-10
-    /// bisection (`examples/ims_ladder.rs bisect`) showed it is the one
-    /// option that matters. The others only match libhdf5 more closely.
-    pub header_style: HeaderStyle,
     /// Override the resolution levels' sizes; testing only.
     pub max_levels: Option<usize>,
     /// Report progress to stderr.
@@ -338,7 +325,6 @@ impl Default for ImsOptions {
             shuffle: false,
             read_unit_bytes: 256 << 20,
             hdf5_18_compatible: true,
-            header_style: HeaderStyle::libhdf5(),
             max_levels: None,
             verbose: false,
         }
@@ -1272,12 +1258,11 @@ pub fn write_ims_series<T: ImsElement>(
         })
         .collect();
 
-    // Imaris needs attribute-info messages (see `ImsOptions::header_style`).
-    let style = HeaderStyle {
-        attr_info: true,
-        ..options.header_style
-    };
-    let mut file = WritableFile::create_with_style(path, style).map_err(h5)?;
+    // Plain file creation, as ImarisWriter's H5Fcreate: hdf5-pure-rust
+    // writes object headers as libhdf5 does (timestamps, attribute-info
+    // messages, ...). Imaris 11 needs the attribute-info messages: without
+    // them it reports "Unknown File Format" (2026-12-10 ladder bisection).
+    let mut file = WritableFile::create(path).map_err(h5)?;
     let index = if options.hdf5_18_compatible {
         ChunkIndexChoice::BTreeV1
     } else {

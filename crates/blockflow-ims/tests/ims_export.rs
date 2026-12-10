@@ -413,12 +413,12 @@ fn objects(file: &File, path: &str, out: &mut Vec<(String, u64)>) {
 
 /// Regression (2026-12-10): Imaris 11 does not open a file in which an
 /// object with attributes lacks an attribute-info message, so every such
-/// object must carry one, even when the header style asks for none.
+/// object must carry one (libhdf5 adds it with the first attribute,
+/// H5O__attr_create).
 #[test]
 fn every_object_with_attributes_has_attribute_info() {
     use hdf5_pure_rust::format::object_header::{ObjectHeader, MSG_ATTRIBUTE, MSG_ATTR_INFO};
     use hdf5_pure_rust::io::reader::HdfReader;
-    use hdf5_pure_rust::HeaderStyle;
 
     let dir = std::env::temp_dir().join(format!(
         "blockflow-ims-test-{}-attrinfo",
@@ -436,15 +436,9 @@ fn every_object_with_attributes_has_attribute_info() {
         .iter()
         .map(|s| s as &dyn RegionSource<u16>)
         .collect();
-    for (label, style) in [
-        ("default", HeaderStyle::libhdf5()),
-        ("bare", HeaderStyle::default()),
-    ] {
+    for label in ["default"] {
         let path = dir.join(format!("{label}.ims"));
-        let options = ImsOptions {
-            header_style: style,
-            ..ImsOptions::default()
-        };
+        let options = ImsOptions::default();
         write_ims_series(
             &path,
             &[row.clone(), row.clone()],
