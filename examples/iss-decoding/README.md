@@ -9,6 +9,106 @@ contrasts. The strongest normalized channel wins each cycle. Confidence is the
 fractional margin over the runner-up. A cycle with no positive contrast is
 written as `?`.
 
+## Run Slide A with Blockflow
+
+Copy [slide-a.toml](slide-a.toml) to a run directory. Download the stitched
+TIFFs and the headerless barcode-to-gene codebook into a `slide-a/`
+subdirectory beside it. The dataset is available at
+https://doi.org/10.6084/m9.figshare.7246952 and the codebook at
+https://raw.githubusercontent.com/Moldia/in_situ_seq/master/input_example/NatMeth/ID_NatMeth.csv.
+
+From the Blockflow checkout, run
+`cargo run --release -p blockflow-iss -- --run-manifest /path/to/slide-a.toml`.
+Blockflow tiles the TIFFs, aligns cycles using DAPI, calls and assigns spots,
+and writes a new OME-Zarr reference with the RoZT point table inside it.
+Open `slide-a.ome.zarr` in RoZT and select the `iss_spots` point layer.
+
+For your own stitched acquisition, list one unsigned grayscale projected TIFF
+per cycle and color. The plane paths in `input.grid.cycles` are relative to
+`input.path`, and the signal list follows `input.colors`. Choose a grid
+large enough to cover every plane. Smaller planes are padded on the right
+and bottom. All inputs must share the same pixel pitch, orientation, and
+origin before per-field cycle alignment. If the rounds already align,
+set `registration.mode = "already_aligned"` and omit DAPI. A representative
+first-cycle image or anchor TIFF can serve as `reference_tiff`. That image
+controls output dimensions, so use one with the intended analysis footprint.
+With an existing registered OME-Zarr, omit `reference_tiff` and set
+`output.image` to the existing store. For TIFFs saved per field, use the
+prepared SpaceTX interface below.
+
+## Publish an ISS point table for RoZT
+
+For prepared projected TIFFs in SpaceTX, save this as `run.toml` and run
+`cargo run --release -p blockflow-iss -- --run-manifest /path/to/run.toml`.
+Paths are relative to the manifest. The same command assigns genes and
+publishes the points, so a separate export command is unnecessary.
+
+```toml
+schema_version = 1
+
+[input]
+format = "spacetx"
+path = "prepared/experiment.json"
+colors = "ACGT"
+# fields = ["fov_000", "fov_001"]
+
+[registration]
+mode = "dapi_translation"   # or "already_aligned"
+
+[placement]
+mode = "spacetx_pixel_bounds"
+# clip_padding = true       # Slide A's padded right and bottom tiles
+
+[assignment]
+codebook = "barcode_to_gene.csv"
+
+[output]
+image = "registered.ome.zarr"
+layer = "iss_spots"
+
+# [detection]
+# threshold = 0.0015
+# peak_calls = true
+# anchor_minimum = 0.045
+
+# [detection.anchors]
+# fov_000 = "anchor-fov_000.tif"
+# fov_001 = "anchor-fov_001.tif"
+```
+
+The existing OME-Zarr image defines the level-zero reference frame. Only
+declare `spacetx_pixel_bounds` when `xc` and `yc` are integer, half-open
+bounds in that image's pixels, `[origin, origin + plane size]`. When bounds
+use other units or conventions, use explicit origins instead:
+
+```toml
+[placement]
+mode = "field_origins"
+origins = { fov_000 = [0, 0], fov_001 = [2000, 0] } # [x, y] in reference pixels
+```
+
+Both modes assume the field and the reference image have the same pixel
+spacing and orientation. Placement offsets are nonnegative integers. The
+runner validates them against the reference dimensions. Enable
+`clip_padding` only for known trailing padding so detections outside the
+image are counted and dropped. DAPI registration aligns cycles within a
+field. Each optional anchor TIFF must already be in its field's
+first-cycle frame. Fields without a dedicated anchor use the maximum
+projection across sequencing cycles and channels.
+
+Supply a headerless CSV whose first two columns are barcode and gene,
+with one exact mapping per barcode. The point table retains incomplete and
+unlisted calls with an explicit assignment status. Open the `iss_spots`
+point layer in RoZT.
+The run publishes `table.csv` and `run.json` together under
+`registered.ome.zarr/tables/iss_spots/`. The run record includes resolved
+settings, SHA-256 hashes of the source files, measured cycle offsets in
+`(dy, dx)` order, and per-field call counts. To publish another run, pick a different layer name.
+
+Both readers expect projected planes. Microscope export, projection,
+and any acquisition stitching happen before decoding. The legacy SpaceTX
+command shown below still produces its original CSV.
+
 ## Run on the Lee 2024 organoid benchmark
 
 The image input is the SpaceTX directory containing `experiment.json`,
@@ -17,12 +117,10 @@ cycle/channel. Data preparation for the benchmark used Moldia's ISS2025 to
 project the z-stacks, stitch the acquisition fields, and align the cycles.
 This allows both callers to use the same input pixels when comparing spots
 and colors. The output is streamed across FOVs while each FOV is resident in
-memory. For this benchmark the example reads the prepared TIFFs directly. The local
-`img2omezarr` tool is available to convert future microscopy acquisitions when
-preparing an OME-Zarr workflow.
+memory.
 
 ```sh
-data=/husky/otherdataset/teresa/felice/lee-2024-iss-test/iss2025-reference/R1/decoding
+data=/path/to/iss2025-reference/R1/decoding
 cargo run --release -p blockflow-iss -- \
   "$data/1_SpaceTX_format" \
   --reference "$data/2_decoded/R1_decoded.csv" \

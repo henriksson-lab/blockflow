@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{BufReader, BufWriter};
+use std::io::{BufReader, BufWriter, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -17,10 +17,23 @@ use ndarray::{Array2, Array3, Axis, Zip};
 use serde::{Deserialize, Serialize};
 use tiff::decoder::{Decoder, DecodingResult};
 
+mod grid;
+mod run;
+
+use run::{FieldGeometry, InputFiles, Manifest, Publication};
+
+const DEFAULT_THRESHOLD: f64 = 0.0015;
+const DEFAULT_ANCHOR_MINIMUM: f64 = 0.045;
+const DEFAULT_MATCH_RADIUS: i32 = 2;
+
 #[derive(Parser)]
 struct Args {
+    /// Run a configured ISS workflow and publish a reviewable table.
+    #[arg(long, exclusive = true)]
+    run_manifest: Option<PathBuf>,
     /// Directory containing the SpaceTX experiment.json.
-    experiment: PathBuf,
+    #[arg(required_unless_present = "run_manifest")]
+    experiment: Option<PathBuf>,
     /// Output spot CSV, or - for standard output.
     #[arg(short, long, default_value = "-")]
     output: PathBuf,
@@ -31,7 +44,7 @@ struct Args {
     #[arg(long, default_value = "ABCDE")]
     colors: String,
     /// Minimum scale-normalized bright-blob response (unit-range input).
-    #[arg(long, default_value_t = 0.0015)]
+    #[arg(long, default_value_t = DEFAULT_THRESHOLD)]
     threshold: f64,
     /// Apply optional per-FOV translation estimated from the nuclei channel.
     #[arg(long)]
@@ -40,7 +53,7 @@ struct Args {
     #[arg(long)]
     anchor: Option<PathBuf>,
     /// Minimum local top-hat support for a dedicated anchor, in normalized TIFF units.
-    #[arg(long, default_value_t = 0.045)]
+    #[arg(long, default_value_t = DEFAULT_ANCHOR_MINIMUM)]
     anchor_minimum: f64,
     /// Call from local background-corrected peaks and rank by strength and color purity.
     #[arg(long)]
@@ -49,7 +62,7 @@ struct Args {
     #[arg(long)]
     reference: Option<PathBuf>,
     /// Maximum match distance in pixels.
-    #[arg(long, default_value_t = 2)]
+    #[arg(long, default_value_t = DEFAULT_MATCH_RADIUS)]
     match_radius: i32,
 }
 
@@ -89,7 +102,7 @@ struct Plane {
     coordinates: Coordinates,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 struct Coordinates {
     xc: [f64; 2],
     yc: [f64; 2],
@@ -116,13 +129,21 @@ struct ReferenceSpot {
     target: String,
 }
 
-fn json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    let read = || -> Result<T> { Ok(serde_json::from_reader(BufReader::new(File::open(path)?))?) };
-    read().with_context(|| format!("reading {}", path.display()))
+fn json<T: serde::de::DeserializeOwned>(path: &Path, inputs: &mut InputFiles) -> Result<T> {
+    serde_json::from_slice(&inputs.read(path)?)
+        .with_context(|| format!("reading {}", path.display()))
 }
 
-fn tiff(path: &Path) -> Result<Array2<f32>> {
-    let mut decoder = Decoder::new(BufReader::new(File::open(path)?))?;
+fn tiff(path: &Path, inputs: &mut InputFiles) -> Result<Array2<f32>> {
+    if inputs.capture {
+        read_tiff(Cursor::new(inputs.read(path)?))
+    } else {
+        read_tiff(BufReader::new(File::open(path)?))
+    }
+}
+
+fn read_tiff(reader: impl Read + Seek) -> Result<Array2<f32>> {
+    let mut decoder = Decoder::new(reader)?;
     let (width, height) = decoder.dimensions()?;
     let pixels = match decoder.read_image()? {
         DecodingResult::U16(data) => data.into_iter().map(|p| f32::from(p) / 65535.0).collect(),
@@ -139,10 +160,12 @@ fn decode(
     tile: &str,
     path: &Path,
     nuclei: Option<&Path>,
+    anchor: Option<&Path>,
     colors: &[char],
     args: &Args,
-) -> Result<Vec<Spot>> {
-    let set: TileSet = json(path)?;
+    inputs: &mut InputFiles,
+) -> Result<(Vec<Spot>, FieldGeometry)> {
+    let set: TileSet = json(path, inputs)?;
     let Shape { r, c, z } = set.shape;
     ensure!(
         r > 0 && c == colors.len() && z == 1,
@@ -162,7 +185,7 @@ fn decode(
             "duplicate plane"
         );
     }
-    let origin = &planes[0].context("missing first plane")?.coordinates;
+    let origin = planes[0].context("missing first plane")?.coordinates;
     let mut images = Vec::with_capacity(planes.len());
     for plane in planes {
         let plane = plane.context("missing cycle/channel plane")?;
@@ -171,22 +194,23 @@ fn decode(
             "planes must be registered on the same grid"
         );
         let file = path.with_file_name(&plane.file);
-        images.push(tiff(&file).with_context(|| format!("reading {}", file.display()))?);
+        images.push(tiff(&file, inputs).with_context(|| format!("reading {}", file.display()))?);
     }
 
     let (height, width) = images[0].dim();
-    if let Some(nuclei) = nuclei {
-        register_cycles(tile, nuclei, &mut images, r, c)?;
-    }
+    let cycle_offsets = if let Some(nuclei) = nuclei {
+        register_cycles(tile, nuclei, &mut images, r, c, inputs)?
+    } else {
+        Vec::new()
+    };
     ensure!(
         images.iter().all(|plane| plane.dim() == (height, width)),
         "plane sizes differ"
     );
-    let dedicated_anchor = args
-        .anchor
-        .as_ref()
+    let dedicated_anchor = anchor
         .map(|path| {
-            let image = tiff(path).with_context(|| format!("reading {}", path.display()))?;
+            let image =
+                tiff(path, inputs).with_context(|| format!("reading {}", path.display()))?;
             ensure!(
                 image.dim() == (height, width),
                 "anchor and primary plane sizes differ"
@@ -326,7 +350,15 @@ fn decode(
             quality_all_cycles: serde_json::to_string(&quality)?,
         });
     }
-    Ok(spots)
+    Ok((
+        spots,
+        FieldGeometry {
+            shape: [height, width],
+            bounds: origin,
+            rounds: r,
+            cycle_offsets,
+        },
+    ))
 }
 
 fn top_hat(image: Array2<f32>) -> Result<Array2<f32>> {
@@ -359,8 +391,9 @@ fn register_cycles(
     images: &mut [Array2<f32>],
     rounds: usize,
     channels: usize,
-) -> Result<()> {
-    let set: TileSet = json(path)?;
+    inputs: &mut InputFiles,
+) -> Result<Vec<[f64; 2]>> {
+    let set: TileSet = json(path, inputs)?;
     ensure!(
         set.shape.r == rounds && set.shape.c == 1 && set.shape.z == 1,
         "expected one nuclei plane per cycle"
@@ -377,9 +410,9 @@ fn register_cycles(
             "duplicate nuclei plane"
         );
     }
-    let load = |round: usize| {
+    let mut load = |round: usize| {
         let file = paths[round].context("missing nuclei plane")?;
-        Ok::<_, anyhow::Error>(tiff(&path.with_file_name(file))?.mapv(f64::from))
+        Ok::<_, anyhow::Error>(tiff(&path.with_file_name(file), inputs)?.mapv(f64::from))
     };
     let reference = load(0)?;
     let shape = images[0].dim();
@@ -388,9 +421,15 @@ fn register_cycles(
         "nuclei and color plane sizes differ"
     );
     let identity = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
+    let mut offsets = vec![[0.0, 0.0]];
     for (index, cycle) in images.chunks_exact_mut(channels).enumerate().skip(1) {
         let moving = load(index)?;
         let [dy, dx] = phase_correlation(reference.view(), moving.view())?;
+        ensure!(
+            dy.is_finite() && dx.is_finite(),
+            "non-finite registration offset for {tile}"
+        );
+        offsets.push([dy, dx]);
         eprintln!(
             "{tile} cycle {} nuclei offset (dy, dx): ({dy:.3}, {dx:.3})",
             index + 1
@@ -409,7 +448,7 @@ fn register_cycles(
             *image = aligned;
         }
     }
-    Ok(())
+    Ok(offsets)
 }
 
 fn contrast(
@@ -524,8 +563,16 @@ impl Score {
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let parsed = Args::parse();
     ensure!(!cfg!(debug_assertions), "run the example with --release");
+    let mut inputs = InputFiles::default();
+    let (manifest, args, _prepared) = if let Some(path) = &parsed.run_manifest {
+        inputs.capture = true;
+        let (manifest, args, prepared) = Manifest::load(path, &mut inputs)?;
+        (Some(manifest), args, prepared)
+    } else {
+        (None, parsed, None)
+    };
     ensure!(
         args.threshold.is_finite() && args.threshold > 0.0,
         "threshold must be positive and finite"
@@ -537,23 +584,27 @@ fn main() -> Result<()> {
         colors.len() >= 2 && unique.len() == colors.len() && !colors.contains(&'?'),
         "provide at least two distinct color symbols, excluding '?'"
     );
-    let experiment: Experiment = json(&args.experiment.join("experiment.json"))?;
-    let primary = args.experiment.join(experiment.images.primary);
+    let experiment_dir = args
+        .experiment
+        .as_ref()
+        .context("missing SpaceTX experiment directory")?;
+    let experiment: Experiment = json(&experiment_dir.join("experiment.json"), &mut inputs)?;
+    let primary = experiment_dir.join(experiment.images.primary);
     let nuclei = if args.register {
-        let path = args.experiment.join(
+        let path = experiment_dir.join(
             experiment
                 .images
                 .nuclei
                 .context("missing nuclei manifest")?,
         );
-        let manifest: Fovs = json(&path)?;
+        let manifest: Fovs = json(&path, &mut inputs)?;
         Some((path, manifest.contents))
     } else {
         None
     };
-    let manifest: Fovs = json(&primary)?;
+    let manifest_fovs: Fovs = json(&primary, &mut inputs)?;
     let selected_count = if args.fov.is_empty() {
-        manifest.contents.len()
+        manifest_fovs.contents.len()
     } else {
         args.fov
             .iter()
@@ -569,7 +620,10 @@ fn main() -> Result<()> {
         "anchor minimum must be finite and nonnegative"
     );
     for name in &args.fov {
-        ensure!(manifest.contents.contains_key(name), "unknown FOV {name}");
+        ensure!(
+            manifest_fovs.contents.contains_key(name),
+            "unknown FOV {name}"
+        );
     }
     let mut references = BTreeMap::<String, Vec<ReferenceSpot>>::new();
     if let Some(path) = &args.reference {
@@ -579,10 +633,75 @@ fn main() -> Result<()> {
         }
     }
 
-    let output: Box<dyn std::io::Write> = if args.output == Path::new("-") {
+    let mut publication = manifest
+        .map(|config| {
+            ensure!(selected_count > 0, "no fields in this run");
+            Publication::begin(config, &manifest_fovs.contents, &mut inputs)
+        })
+        .transpose()?;
+    let mut writer = if publication.is_none() {
+        Some(legacy_writer(&args.output)?)
+    } else {
+        None
+    };
+    let mut score = Score::default();
+    for (tile, path) in &manifest_fovs.contents {
+        if !args.fov.is_empty() && !args.fov.contains(tile) {
+            continue;
+        }
+        let nuclei_path = nuclei
+            .as_ref()
+            .map(|(path, fovs)| {
+                fovs.get(tile)
+                    .map(|entry| path.with_file_name(entry))
+                    .context("missing nuclei FOV")
+            })
+            .transpose()?;
+        let anchor = publication
+            .as_ref()
+            .and_then(|run| run.anchor_for(tile))
+            .or(args.anchor.as_deref());
+        let (spots, geometry) = decode(
+            tile,
+            &primary.with_file_name(path),
+            nuclei_path.as_deref(),
+            anchor,
+            &colors,
+            &args,
+            &mut inputs,
+        )
+        .with_context(|| format!("decoding {tile}"))?;
+        eprintln!("{tile}: {} spots", spots.len());
+        if args.reference.is_some() {
+            let reference = references.get(tile).map_or(&[][..], Vec::as_slice);
+            score.add(&spots, reference, args.match_radius);
+        }
+        if let Some(publication) = &mut publication {
+            publication.write_field(tile, geometry, &spots)?;
+        }
+        if let Some(writer) = &mut writer {
+            for spot in spots {
+                writer.serialize(spot)?;
+            }
+        }
+    }
+    if let Some(publication) = publication {
+        publication.finish(&inputs)?;
+    }
+    if let Some(mut writer) = writer {
+        writer.flush()?;
+    }
+    if args.reference.is_some() {
+        score.report();
+    }
+    Ok(())
+}
+
+fn legacy_writer(path: &Path) -> Result<csv::Writer<Box<dyn std::io::Write>>> {
+    let output: Box<dyn std::io::Write> = if path == Path::new("-") {
         Box::new(std::io::stdout().lock())
     } else {
-        Box::new(BufWriter::new(File::create(&args.output)?))
+        Box::new(BufWriter::new(File::create(path)?))
     };
     let mut writer = csv::WriterBuilder::new()
         .has_headers(false)
@@ -598,39 +717,5 @@ fn main() -> Result<()> {
         "quality_minimum",
         "quality_all_cycles",
     ])?;
-    let mut score = Score::default();
-    for (tile, path) in &manifest.contents {
-        if !args.fov.is_empty() && !args.fov.contains(tile) {
-            continue;
-        }
-        let nuclei_path = nuclei
-            .as_ref()
-            .map(|(path, fovs)| {
-                fovs.get(tile)
-                    .map(|entry| path.with_file_name(entry))
-                    .context("missing nuclei FOV")
-            })
-            .transpose()?;
-        let spots = decode(
-            tile,
-            &primary.with_file_name(path),
-            nuclei_path.as_deref(),
-            &colors,
-            &args,
-        )
-        .with_context(|| format!("decoding {tile}"))?;
-        eprintln!("{tile}: {} spots", spots.len());
-        if args.reference.is_some() {
-            let reference = references.get(tile).map_or(&[][..], Vec::as_slice);
-            score.add(&spots, reference, args.match_radius);
-        }
-        for spot in spots {
-            writer.serialize(spot)?;
-        }
-    }
-    writer.flush()?;
-    if args.reference.is_some() {
-        score.report();
-    }
-    Ok(())
+    Ok(writer)
 }
