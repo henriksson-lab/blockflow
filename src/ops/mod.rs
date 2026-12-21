@@ -78,6 +78,7 @@
 // | `destriping` | wavelet–Fourier (Münch 2009) and variational (VSNR, Fehrenbach 2012) destriping beside `destripe`'s wedge, in an additive or multiplicative (log) model, on `yx`, `zx` or `zy` planes | the first op whose **planes need not be sections**: the whole-plane reach is declared on whichever two axes the caller picks, so streaks through depth are stripes too; and the first Chambolle–Pock solve here |
 // | `dic` | DIC normalisation, phase reconstruction (Tikhonov-regularised inverse of the shear derivative, Fourier domain), a smoothness map (isotropic texture energy) with a centre-surround nucleus-likeness, and a shell-free shear estimate from gradient moments | the first ops parameterised by a **calibrated direction**: one bright-edge angle, measured per movie (`eggshell`, or `GradientMoments`), orients the integration — and the first in-plane barrier that is a Fourier transform of each whole plane (`DicIntegrateOp`: reach `All` in `y, x`, none in `z`) |
 // | `eggshell` | the eggshell of an embryo: per-plane ellipse (texture rays, outermost thin line, ridge), an ellipsoid across planes, its mask, and the edge-contrast samples a DIC calibration fits `a + b·cos(φ − θ)` to | **resident calibration geometry**, not an op: a few planes per movie reduced to seven numbers that later ops take as parameters (the two-run form of `docs/GUIDE.md` §4.3); the conic fit is Halir & Flusser's direct least squares under a deterministic RANSAC |
+// | `halo` | tile-local edge levels and measured exponential halo tails across a mask boundary, spread to smooth fields | the first op whose **per-tile model is fitted from a profile over a distance image** and kept only when it passes tests on the voxels themselves: a profile phase, a barrier that fits candidates and has every block count its negative-band voxels, and a barrier that writes the tail. Tiles are a lattice anchored at the volume origin, so the fits do not depend on the block grid; the fragments are merged in block order, so a reduce is the same however the blocks are walked |
 //
 // Four modules here have no row, and this is the list saying which and why —
 // under the rule above, an absence has to be a statement rather than a gap in
@@ -351,6 +352,7 @@ pub mod features;
 /// lattice do not exist.
 pub mod fft;
 pub mod fill;
+pub mod halo;
 pub(crate) mod histogram;
 pub mod intensity_statistics;
 pub mod interest;
