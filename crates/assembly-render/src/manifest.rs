@@ -7,6 +7,10 @@
 //! part of a vertical-only flattening map, composed), then
 //! `p = (q_x, q_y, q_z + off(q))` with `off` a tabulated inverse of the camera-z
 //! displacement (trilinear, clamped), then `source_um = anchor + 1000 p`.
+//!
+//! A piece with a finishing field (`field` entry, `crate::field`) replaces the affine `q` by the field chain
+//! `q = layer_um_to_q_mm (L + D(L), 1)`, `L = out_um_to_layer_um (X, Y, Z, 1)`; the field document is read once per
+//! piece at load. Pieces without one (and manifests without fields) take exactly the affine path.
 
 use std::path::{Path, PathBuf};
 
@@ -110,6 +114,8 @@ pub struct Piece {
     pub anchor_um: [f64; 3],
     pub m: [[f64; 4]; 3],
     pub off: Grid3,
+    /// finishing field chain (`field` entry), if any
+    pub field: Option<crate::field::PieceField>,
     pub z_base_um: f64,
     pub thickness_um: f64,
     /// clip box (um): x, y, z half-open on voxel centres
@@ -206,6 +212,10 @@ impl Manifest {
                     }
                 }
                 let clip = &p["clip_um"];
+                let field = match p.get("field") {
+                    Some(f) if f.is_object() => Some(crate::field::PieceField::load(f, dir)?),
+                    _ => None,
+                };
                 Ok(Piece {
                     id: p["id"].as_str().unwrap().to_string(),
                     label: p["label"].as_u64().unwrap() as u16,
@@ -216,6 +226,7 @@ impl Manifest {
                     anchor_um: f3(&src["anchor_um_xyz"])?,
                     m,
                     off,
+                    field,
                     z_base_um: p["gate"]["z_base_um"].as_f64().unwrap(),
                     thickness_um: p["gate"]["thickness_um"].as_f64().unwrap(),
                     clip: [f2(&clip["x"]), f2(&clip["y"]), f2(&clip["z"])],
@@ -248,9 +259,12 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 }
 
 impl Piece {
-    /// Output voxel centre (um) -> q (frame mm), affine.
+    /// Output voxel centre (um) -> q (frame mm): affine, or through the piece's field chain.
     #[inline]
     pub fn q(&self, x: f64, y: f64, z: f64) -> [f64; 3] {
+        if let Some(f) = &self.field {
+            return f.q([x, y, z]);
+        }
         let m = &self.m;
         [
             m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3],

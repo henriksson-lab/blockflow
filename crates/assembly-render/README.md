@@ -2,6 +2,8 @@
 
 `assembly-render render MANIFEST.json --pitch UM --out X.ome.zarr [--region x0,y0,z0,x1,y1,z1] [--labels] [--source-channel] [--blend mean|feather] [--intensity FILE] [--threads N] ...`
 
+`assembly-render probe MANIFEST.json field_probe.json` (the per-piece map against the exporter's reference chain)
+
 Renders an assembly of pieces into one sharded multiscale OME-Zarr 0.5. Each piece is a source OME-Zarr pyramid with a
 rigid pose, disk stacking and a vertical-only flattening map, all described by an `assembly_render_manifest_v1`
 (produced by the imaging repository's `disk_fit/assembly_manifest.py`). This is a standalone tool, not a blockflow
@@ -11,12 +13,37 @@ op/pipeline.
 
 For an output voxel centre (X, Y, Z) in µm:
 
-1. `q = M_p · (X, Y, Z, 1)` is the composed affine: canvas → piece flat frame (G_p), height in the disk → w (top face hi
+1. `q = M_p · (X, Y, Z, 1)` is the composed affine (a piece with a finishing field: see below): canvas → piece flat frame (G_p), height in the disk → w (top face hi
    or lo), and the flattening map's rigid part.
 2. `p = (q_x, q_y, q_z + off_p(q))`, where `off_p` is the tabulated inverse of the camera-z displacement (float32
    `.npy`, trilinear).
 3. `source_um = anchor + 1000 p` is converted to a voxel index at the chosen source level using that level's
    scale/translation. The level is the coarsest with voxel ≤ 1.05 × pitch, or `--source-level`.
+
+### Finishing fields
+
+A piece entry with a `field` (written when the exporter is given the finishing fields) replaces step 1 by the finish
+frame's chain:
+
+```text
+L  = out_um_to_layer_um · (X, Y, Z, 1)     the piece's review-layer point (µm, frame layer_physical_um)
+L' = L + D(L)                              D: the bspline_displacement_v1 document fields/<piece>.json, all its axes
+                                           (ROZT's pull semantics; two-axis documents are constant in z, D_z = 0)
+q  = layer_um_to_q_mm · (L', 1)            then steps 2-3 as without a field
+```
+
+`D` is evaluated from the format's published convention (uniform cubic B-spline, knot origin offset −1, controls
+outside the grid zero, base grid plus levels summed; nested or `f64le/f32le_shuffle_zlib_base64` grids), pinned to
+ROZT's evaluator by `tests/field_chain.rs` (same numbers as the imaging repository's `ulf_core::manifest` test). Each
+document is read once per piece when the manifest is loaded; nothing is evaluated per tile beyond the per-voxel chain.
+`assembly-render probe MANIFEST field_probe.json` compares the renderer's map with the exporter's reference chain
+(`PieceChain::source_um`) at its probe points. Manifests without fields render exactly as before (byte-identical).
+
+Mirrored pieces (final pose mirrored against the review layer) take the z flip of the finish frame the fields were
+fitted in, encoded in `out_um_to_layer_um` by the exporter (`ulf_core::frames::MirrorFrame`). Under the `legacy`
+mirror rule that frame places a mirrored piece `nrow − T/pitch` rows (40–120 µm) higher than a re-render of the
+review layers in the final frame (organ_mosaic) and than the field-free chain; under the `thickness` rule they agree.
+This is a known difference of legacy-frame results, not of the renderer.
 
 A piece contributes only:
 - inside its clip box (tissue bbox ± 1 mm, as `organ_mosaic.py`; z half-open on voxel centres);

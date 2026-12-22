@@ -417,6 +417,12 @@ impl<'a> Renderer<'a> {
         if self.cfg.source_channel || self.cfg.labels {
             attrs["source_index"] = self.source_index();
         }
+        let fields: Vec<Value> = self.man.pieces.iter().filter_map(|p| p.field.as_ref().map(|f| json!({"id": p.id, "file": f.file, "mirrored": f.mirrored}))).collect();
+        if !fields.is_empty() {
+            // recorded only when the manifest has fields (field-free outputs keep their attrs)
+            attrs["assembly_render"]["fields"] = json!({"pieces": fields,
+                "chain": "q = layer_um_to_q_mm (L + D(L), 1), L = out_um_to_layer_um (X, Y, Z, 1), D = bspline_displacement_v1 (pull, all axes)"});
+        }
         write_group(&self.cfg.dir, attrs)?;
         for (l, lay) in self.img.iter().enumerate() {
             lay.create(&self.level_dir(l), &["t", "c", "z", "y", "x"])?;

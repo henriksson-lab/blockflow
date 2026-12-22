@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! `assembly-render render MANIFEST --pitch UM --out X.ome.zarr [options]`
+//! `assembly-render probe MANIFEST POINTS.json` (the map at probe points vs expected source positions)
 //!
 //! Options:
 //!   --region x0,y0,z0,x1,y1,z1   render only blocks meeting this box (um, output frame)
@@ -58,8 +59,39 @@ fn main() {
     }
 }
 
+/// `assembly-render probe MANIFEST POINTS.json`: the renderer's map at given output points, compared with expected
+/// source positions. POINTS: `{"pieces": {id: {"x_um": [[X, Y, Z], ...], "source_um": [[x, y, z], ...]}}}` (the
+/// imaging exporter's `field_probe.json`, from `PieceChain::source_um`). Prints per piece the largest difference (um).
+fn probe(man_path: &Path, pts_path: &Path) -> Result<()> {
+    let man = Manifest::load(man_path)?;
+    let pts = read_json(pts_path)?;
+    let mut out = serde_json::Map::new();
+    let mut worst = 0f64;
+    for (id, e) in pts["pieces"].as_object().ok_or(Error("probe: no pieces".into()))? {
+        let pc = man.pieces.iter().find(|p| &p.id == id).ok_or(Error(format!("probe: piece {id} not in the manifest")))?;
+        let xs = e["x_um"].as_array().ok_or(Error("probe: x_um".into()))?;
+        let want = e["source_um"].as_array().ok_or(Error("probe: source_um".into()))?;
+        let mut m = 0f64;
+        for (x, w) in xs.iter().zip(want) {
+            let x: Vec<f64> = x.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+            let p = pc.p(pc.q(x[0], x[1], x[2]));
+            for a in 0..3 {
+                let s = pc.anchor_um[a] + 1000.0 * p[a];
+                m = m.max((s - w[a].as_f64().unwrap()).abs());
+            }
+        }
+        worst = worst.max(m);
+        out.insert(id.clone(), json!({"n": xs.len(), "max_abs_um": m, "field": pc.field.is_some()}));
+    }
+    println!("{}", serde_json::to_string_pretty(&json!({"max_abs_um": worst, "pieces": out}))?);
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
+    if a.len() == 3 && a[0] == "probe" {
+        return probe(Path::new(&a[1]), Path::new(&a[2]));
+    }
     if a.len() < 2 || a[0] != "render" {
         usage();
     }
