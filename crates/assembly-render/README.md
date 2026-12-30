@@ -32,9 +32,8 @@ L' = L + D(L)                              D: the bspline_displacement_v1 docume
 q  = layer_um_to_q_mm · (L', 1)            then steps 2-3 as without a field
 ```
 
-`D` is evaluated from the format's published convention (uniform cubic B-spline, knot origin offset −1, controls
-outside the grid zero, base grid plus levels summed; nested or `f64le/f32le_shuffle_zlib_base64` grids), pinned to
-ROZT's evaluator by `tests/field_chain.rs` (same numbers as the imaging repository's `ulf_core::manifest` test). Each
+`D` is evaluated by [blockflow-bspline](../blockflow-bspline), shared with ROZT and ULF.
+The field chain has fixed numerical references in `tests/field_chain.rs`. Each
 document is read once per piece when the manifest is loaded; nothing is evaluated per tile beyond the per-voxel chain.
 `assembly-render probe MANIFEST field_probe.json` compares the renderer's map with the exporter's reference chain
 (`PieceChain::source_um`) at its probe points. Manifests without fields render exactly as before (byte-identical).

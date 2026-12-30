@@ -2,41 +2,44 @@
 //! Finishing fields of a piece: `bspline_displacement_v1` documents (ROZT's deformation format), evaluated as the
 //! manifest's `field` entry prescribes.
 //!
-//! Written from the format's published convention (newvolim `docs/design/BSPLINE_TRANSFORM_LAYERS.md`, "Exact
-//! convention"), not from its code: for a point `p` (um, along the document's axes) and each grid (the base and every
-//! level, summed), `t = (p - origin) / spacing`, `b = floor(t)`, `f = t - b`; control indices `b-1 .. b+2` contribute
-//! with the uniform cubic B-spline weights `(1-f)^3/6, (3f^3 - 6f^2 + 4)/6, (-3f^3 + 3f^2 + 3f + 1)/6, f^3/6`;
-//! controls outside the stored grid are zero. Two-axis documents are constant along the third axis. `ctrl_um` is
-//! nested arrays `[component][(z)][y][x]` or the encoded form (`f64le_shuffle_zlib_base64` / `f32le_...`).
-//!
 //! The chain of a piece with a field (`PieceField::q`): `L = out_um_to_layer_um (X, Y, Z, 1)`, `L' = L + D(L)` (all
 //! axes of the document: ROZT's pull semantics), `q = layer_um_to_q_mm (L', 1)`; then the flattening as without a
 //! field. The imaging repository's `ulf_core::manifest::PieceChain::source_um` is the reference; `tests/field_chain.rs`
 //! pins both to the same numbers.
 
-use std::io::Read;
-
+use blockflow_bspline::BSplineDisplacementV1;
 use serde_json::Value;
 
 use crate::zarr::{err, Error, Result};
 
-/// One control grid over `n` (2 or 3) axes.
-#[derive(Clone, Debug)]
-struct Grid {
-    origin: [f64; 3],
-    spacing: [f64; 3],
-    /// knots per axis in axis order (x-like first), unused axes 1
-    shape: [usize; 3],
-    /// component-major: `((c * s2 + k) * s1 + i) * s0 + j` with (j, i, k) along axes 0, 1, 2
-    ctrl: Vec<f64>,
-}
-
-/// A `bspline_displacement_v1` document.
+/// Adapt the field's declared axis order to the manifest's XYZ coordinates.
 #[derive(Clone, Debug)]
 pub struct Bspline {
-    /// the frame axis (0 = x, 1 = y, 2 = z) of each document axis
+    field: BSplineDisplacementV1,
     axes: Vec<usize>,
-    grids: Vec<Grid>,
+}
+
+impl Bspline {
+    pub fn from_json(doc: &Value) -> Result<Self> {
+        let field: BSplineDisplacementV1 = serde::Deserialize::deserialize(doc).map_err(|e| Error(format!("field: {e}")))?;
+        field.validate().map_err(|e| Error(format!("field: {e}")))?;
+        let axes = field.field_axes().map_err(Error)?;
+        Ok(Self { field, axes })
+    }
+
+    /// Displacement in frame axes (x, y, z), in micrometres.
+    pub fn displacement(&self, p: [f64; 3]) -> [f64; 3] {
+        let mut local = [0.0; 3];
+        for (i, &axis) in self.axes.iter().enumerate() {
+            local[i] = p[axis];
+        }
+        let displacement = self.field.displacement3(local);
+        let mut xyz = [0.0; 3];
+        for (i, &axis) in self.axes.iter().enumerate() {
+            xyz[axis] = displacement[i];
+        }
+        xyz
+    }
 }
 
 fn nums(v: &Value, what: &str) -> Result<Vec<f64>> {
@@ -45,207 +48,6 @@ fn nums(v: &Value, what: &str) -> Result<Vec<f64>> {
         .iter()
         .map(|x| x.as_f64().ok_or(Error(format!("field: {what}: not a number"))))
         .collect()
-}
-
-fn b64(s: &str) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(s.len() * 3 / 4);
-    let (mut acc, mut nb) = (0u32, 0u32);
-    for c in s.bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            b'=' | b'\n' | b'\r' | b' ' => continue,
-            _ => return err("field: bad base64"),
-        } as u32;
-        acc = (acc << 6) | v;
-        nb += 6;
-        if nb >= 8 {
-            nb -= 8;
-            out.push((acc >> nb) as u8);
-        }
-    }
-    Ok(out)
-}
-
-/// `ctrl_um`: nested arrays, or an encoded grid; values in `[component][(z)][y][x]` order and the shape found
-fn ctrl_values(v: &Value) -> Result<(Vec<f64>, Vec<usize>)> {
-    if let Some(enc) = v.get("encoding").and_then(Value::as_str) {
-        let shape: Vec<usize> = nums(&v["shape"], "ctrl_um.shape")?.iter().map(|x| *x as usize).collect();
-        let raw = b64(v["data"].as_str().ok_or(Error("field: encoded ctrl_um without data".into()))?)?;
-        let mut z = Vec::new();
-        flate2::read::ZlibDecoder::new(&raw[..]).read_to_end(&mut z)?;
-        let w = match enc {
-            "f64le_shuffle_zlib_base64" => 8,
-            "f32le_shuffle_zlib_base64" => 4,
-            _ => return err(&format!("field: unknown ctrl_um encoding {enc}")),
-        };
-        let n: usize = shape.iter().product();
-        if z.len() != n * w {
-            return err("field: encoded ctrl_um size does not match its shape");
-        }
-        // un-shuffle: byte b of value i is at b * n + i
-        let vals = (0..n)
-            .map(|i| {
-                let mut bytes = [0u8; 8];
-                for b in 0..w {
-                    bytes[b] = z[b * n + i];
-                }
-                if w == 8 {
-                    f64::from_le_bytes(bytes)
-                } else {
-                    f32::from_le_bytes(bytes[..4].try_into().unwrap()) as f64
-                }
-            })
-            .collect();
-        return Ok((vals, shape));
-    }
-    let mut shape = vec![];
-    let mut cur = v;
-    while let Some(a) = cur.as_array() {
-        shape.push(a.len());
-        if a.is_empty() {
-            break;
-        }
-        cur = &a[0];
-    }
-    let mut vals = Vec::new();
-    fn flat(v: &Value, out: &mut Vec<f64>) -> Result<()> {
-        match v {
-            Value::Array(a) => a.iter().try_for_each(|x| flat(x, out)),
-            x => {
-                out.push(x.as_f64().ok_or(Error("field: ctrl_um: not a number".into()))?);
-                Ok(())
-            }
-        }
-    }
-    flat(v, &mut vals)?;
-    Ok((vals, shape))
-}
-
-impl Bspline {
-    pub fn from_json(doc: &Value) -> Result<Bspline> {
-        if doc["type"] != "bspline_displacement_v1" {
-            return err("field: not a bspline_displacement_v1 document");
-        }
-        if doc.get("frame").and_then(Value::as_str).unwrap_or("layer_physical_um") != "layer_physical_um"
-            || doc.get("basis").and_then(Value::as_str).unwrap_or("uniform_cubic_bspline") != "uniform_cubic_bspline"
-            || doc.get("knot_origin_offset").and_then(Value::as_i64).unwrap_or(-1) != -1
-        {
-            return err("field: unsupported frame / basis / knot_origin_offset");
-        }
-        if doc.get("min_reader_version").and_then(Value::as_i64).unwrap_or(1) > 3 {
-            return err("field: min_reader_version > 3");
-        }
-        let axes: Vec<usize> = match doc.get("axes") {
-            None => vec![0, 1],
-            Some(a) => a
-                .as_array()
-                .ok_or(Error("field: axes".into()))?
-                .iter()
-                .map(|x| match x.as_str() {
-                    Some("x") => Ok(0),
-                    Some("y") => Ok(1),
-                    Some("z") => Ok(2),
-                    _ => err("field: axes must name x, y, z"),
-                })
-                .collect::<Result<_>>()?,
-        };
-        let n = axes.len();
-        if !(n == 2 || n == 3) {
-            return err("field: 2 or 3 axes");
-        }
-        let grid = |g: &Value| -> Result<Grid> {
-            let o = nums(&g["origin_um"], "origin_um")?;
-            let s = nums(&g["spacing_um"], "spacing_um")?;
-            // shape is [ny, nx] / [nz, ny, nx]: reversed axis order
-            let sh: Vec<usize> = nums(&g["shape"], "shape")?.iter().map(|x| *x as usize).collect();
-            if o.len() != n || s.len() != n || sh.len() != n || s.iter().any(|x| !(*x > 0.0)) {
-                return err("field: origin / spacing / shape do not match the axes");
-            }
-            let (ctrl, csh) = ctrl_values(&g["ctrl_um"])?;
-            let mut want = vec![n];
-            want.extend(sh.iter().copied());
-            if csh != want || ctrl.len() != want.iter().product::<usize>() || ctrl.iter().any(|x| !x.is_finite()) {
-                return err("field: ctrl_um does not have shape [components][(nz)][ny][nx]");
-            }
-            let mut shape = [1usize; 3];
-            let (mut origin, mut spacing) = ([0.0; 3], [1.0; 3]);
-            for a in 0..n {
-                shape[a] = sh[n - 1 - a];
-                origin[a] = o[a];
-                spacing[a] = s[a];
-            }
-            Ok(Grid { origin, spacing, shape, ctrl })
-        };
-        let mut grids = vec![grid(doc)?];
-        if let Some(ls) = doc.get("levels").and_then(Value::as_array) {
-            for l in ls {
-                grids.push(grid(l)?);
-            }
-        }
-        Ok(Bspline { axes, grids })
-    }
-
-    /// Displacement (um, frame axes x, y, z) at frame point `p` (um).
-    pub fn displacement(&self, p: [f64; 3]) -> [f64; 3] {
-        let n = self.axes.len();
-        let mut out = [0.0; 3];
-        for g in &self.grids {
-            // per document axis: first contributing control index and the four weights
-            let mut b0 = [0i64; 3];
-            let mut w = [[0.0f64; 4]; 3];
-            for a in 0..3 {
-                if a >= n {
-                    w[a] = [0.0, 1.0, 0.0, 0.0];
-                    b0[a] = -1;
-                    continue;
-                }
-                let t = (p[self.axes[a]] - g.origin[a]) / g.spacing[a];
-                let b = t.floor();
-                let f = t - b;
-                let (f2, f3) = (f * f, f * f * f);
-                w[a] = [
-                    (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0,
-                    (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0,
-                    (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0,
-                    f3 / 6.0,
-                ];
-                b0[a] = b as i64 - 1;
-            }
-            let [s0, s1, s2] = g.shape;
-            let plane = s0 * s1 * s2;
-            for c in 0..n {
-                let base = c * plane;
-                let mut acc = 0.0;
-                for dk in 0..4 {
-                    let k = b0[2] + dk as i64;
-                    if w[2][dk] == 0.0 || k < 0 || k >= s2 as i64 {
-                        continue;
-                    }
-                    for di in 0..4 {
-                        let i = b0[1] + di as i64;
-                        if i < 0 || i >= s1 as i64 {
-                            continue;
-                        }
-                        let wki = w[2][dk] * w[1][di];
-                        let row = base + (k as usize * s1 + i as usize) * s0;
-                        for dj in 0..4 {
-                            let j = b0[0] + dj as i64;
-                            if j < 0 || j >= s0 as i64 {
-                                continue;
-                            }
-                            acc += wki * w[0][dj] * g.ctrl[row + j as usize];
-                        }
-                    }
-                }
-                out[self.axes[c]] += acc;
-            }
-        }
-        out
-    }
 }
 
 /// A piece's field chain (manifest `pieces[].field`).

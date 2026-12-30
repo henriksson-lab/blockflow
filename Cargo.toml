@@ -4,6 +4,7 @@
 members = [
     ".",
     "crates/blockflow-progress",
+    "crates/blockflow-bspline",
     "crates/blockflow-cluster",
     "crates/blockflow-image-dataset",
     "crates/drifting-distillation",

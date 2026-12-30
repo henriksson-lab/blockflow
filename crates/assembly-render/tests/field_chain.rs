@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The field evaluation pinned to the imaging repository's reference: `ulf_core::manifest` test `field_eval_pinned`
-//! evaluates the same synthetic document (three axes, one level) through ROZT's evaluator and asserts these numbers.
+//! evaluates the same synthetic document (three axes, one level) through the shared evaluator and asserts these numbers.
 //! Real manifests are checked with `assembly-render probe MANIFEST field_probe.json` against
 //! `PieceChain::source_um`.
 
@@ -44,4 +44,19 @@ fn field_eval_pinned() {
             assert!((d[a] - want[a]).abs() < 1e-9, "{p:?}: {d:?} vs {want:?}");
         }
     }
+}
+
+#[test]
+fn field_axes_map_both_coordinates_and_vectors() {
+    // At knot zero each axis contributes 4/6. The unused Y axis must have no effect.
+    let mut doc = json!({
+        "type": "bspline_displacement_v1", "axes": ["z", "x"],
+        "origin_um": [70.0, 10.0], "spacing_um": [2.0, 3.0],
+        "shape": [1, 1], "ctrl_um": [[[9.0]], [[-18.0]]]
+    });
+    let field = Bspline::from_json(&doc).unwrap();
+    assert_eq!(field.displacement([10.0, 200.0, 70.0]), [-8.0, 0.0, 4.0]);
+    assert_eq!(field.displacement([10.0, 200.0, 74.0]), [0.0; 3]);
+    doc["axes"] = json!(["x", "x"]);
+    assert!(Bspline::from_json(&doc).is_err());
 }
