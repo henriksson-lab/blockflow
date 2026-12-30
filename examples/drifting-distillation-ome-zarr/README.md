@@ -10,9 +10,8 @@ inferred from intensity. No independent per-block distillation op is introduced.
 
 ## Shared runtime
 
-The repository uses **PyTorch/LibTorch 2.10.0 and tch/torch-sys 0.23.0** for both
-this trainer and Burn's optional LibTorch backend. See the narrow
-[Burn compatibility patch](../../vendor/burn-tch/UPSTREAM.md). LibTorch remains
+This trainer uses **PyTorch/LibTorch 2.10.0 and tch/torch-sys 0.23.0**. LibTorch
+remains
 optional for Blockflow: ordinary `--features zarr` builds do not need it.
 Follow the trainer's environment setup, then use its `tools/with_libtorch.py`
 wrapper for Rust commands involving the tensor runtime. Binaries now live in

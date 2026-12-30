@@ -1,5 +1,9 @@
 # DAPI transfer-training experiment
 
+The results recorded here were trained with Burn's LibTorch backend, which Burn 0.23
+removed. The commands below use the CUDA backend instead, so a repeat will not be
+numerically identical.
+
 This example trains YOLO directly from an OME-Zarr DAPI plane and a Cellpose
 label image. It reads both arrays through one `ZarrEnvironment`, derives boxes
 from the label pixels in each haloed crop, and uses the native object table's
@@ -15,8 +19,8 @@ selects tiles evenly across the remaining spatial partitions.
 Always build and run this example in release mode:
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr \
   --train-tiles 64 --validation-tiles 16 \
   --inspect-only
@@ -32,8 +36,8 @@ pseudo-labels. Gradient norm clipping is enabled by this example and can be
 disabled with `--gradient-clip 0` for controlled comparisons.
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr \
   --weights /path/to/yolov11n.safetensors \
   --reset-class-head \
@@ -70,8 +74,8 @@ Reload and score a checkpoint on the recorded validation split without touching
 the frozen test partition:
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr \
   --weights /path/to/run/best.bpk --output /path/to/run \
   --train-tiles 256 --validation-tiles 64 --test-tiles 64 \
@@ -95,8 +99,8 @@ evaluates the test partition. Its YAML defines Cartesian axes and
 successive-halving rounds; omitted axes retain the ordinary training setting.
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr \
   --weights /path/to/dapi-best.bpk \
   --output /path/to/sweep \
@@ -127,8 +131,8 @@ fork, but it is a new run.
 Choose the full schedule horizon in the first stage:
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr --output /path/to/run \
   --weights /path/to/yolov11n.safetensors --reset-class-head \
   --train-tiles 256 --validation-tiles 64 --test-tiles 64 \
@@ -139,8 +143,8 @@ Continue it in 20-epoch stages. The original schedule horizon is read from the
 checkpoint, so it does not need to be repeated:
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr --output /path/to/run \
   --resume /path/to/run \
   --train-tiles 256 --validation-tiles 64 --test-tiles 64 \
@@ -196,8 +200,8 @@ samples are shuffled deterministically each epoch. This retains I/O locality
 without keeping a smaller resident training subset.
 
 ```bash
-LIBTORCH_USE_PYTORCH=1 cargo run --release \
-  -p blockflow-yolo-ome-zarr --features libtorch --bin yolo-dapi-train -- \
+cargo run --release \
+  -p blockflow-yolo-ome-zarr --features cuda --bin yolo-dapi-train -- \
   --zarr /path/to/image.zarr --output /path/to/run \
   --weights /path/to/best.bpk \
   --train-tiles all --validation-tiles 256 --test-tiles 256 \

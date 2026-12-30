@@ -205,9 +205,7 @@ fn where_the_detector_spends_its_time() {
             },
         )
         .collect();
-    let tile = PathBuf::from(std::env::var("CELL_DENSITY_TILE").unwrap_or_else(|_| {
-        "/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles/tile_05x06.zarr".to_string()
-    }));
+    let tile = PathBuf::from(std::env::var("CELL_DENSITY_TILE").expect("set CELL_DENSITY_TILE"));
     let (start, shape) = match std::env::var("CELL_DENSITY_WINDOW") {
         Ok(text) => {
             let triple = |part: &str| -> [usize; 3] {

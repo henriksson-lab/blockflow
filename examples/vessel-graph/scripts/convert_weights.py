@@ -9,7 +9,7 @@ filling") for where they come from and why they are loaded at run time.
 
     python convert_weights.py IN.pth OUT.safetensors
 
-Needs torch (the `clearmap-gt2` env). The output holds every tensor of the
+Needs torch. The output holds every tensor of the
 state dict as little-endian float32 under its state-dict name, and the script
 checks that it reads back equal to the input.
 """

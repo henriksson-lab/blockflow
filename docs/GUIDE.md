@@ -601,6 +601,5 @@ lossless CHW float32 NumPy patches and a hashed manifest without LibTorch.
 The optional `drifting-distillation --features blockflow` trainer can read the
 same selections in-process. See the [worked example](../examples/drifting-distillation-ome-zarr/README.md).
 Its optimizer is global and still retains all positive features; the adapter
-bounds source reads, not training memory. The workspace's optional tensor
-consumers now share tch 0.23 / LibTorch 2.10; ordinary Blockflow builds do not
-require that runtime.
+bounds source reads, not training memory. That trainer needs tch 0.23 /
+LibTorch 2.10; ordinary Blockflow builds do not require that runtime.

@@ -23,11 +23,8 @@ fi
 cd "$repo"
 python3 examples/yolo-ome-zarr/benchmark/prepare.py \
   --source "$source_dir" --output "$output" --images 16 --repeats 2
-torch_lib=$(python3 -c 'import pathlib, torch; print(pathlib.Path(torch.__file__).parent / "lib")')
-export LIBTORCH_USE_PYTORCH=1
-export LD_LIBRARY_PATH="${torch_lib}${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 cargo build --release -p blockflow-yolo-ome-zarr \
-  --no-default-features --features libtorch
+  --no-default-features --features cuda
 
 for run in 1 2 3; do
   target/release/yolo-ome-zarr \

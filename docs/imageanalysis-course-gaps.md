@@ -11,7 +11,7 @@ work, checked against current source on 2026-11-13; it does not commit to adding
 all course topics.
 
 Course links assume the local layout `github/course/imageanalysis` beside
-`github/claude/blockflow`, corresponding to the requested checkout at
+`github/software/blockflow`, corresponding to the requested checkout at
 `/home/mahogny/github/course/imageanalysis`. Blockflow links stay inside this
 repository. The older [ops survey](ops-survey/README.md) describes useful design
 constraints, but some of its original absence claims have been overtaken by code.

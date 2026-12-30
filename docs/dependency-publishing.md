@@ -7,9 +7,9 @@ The 2026-10-26 fix follows this dependency order:
 | Repository | Working checkout | Revision / branch to push |
 | --- | --- | --- |
 | `mahogny/gemm` | `/data/henriksson/github/claude/gemm` | `a9ea398a74911f4a0cc79261044cbdf4ce9efd91`, branch `main` |
-| `mahogny/candle` | `/data/henriksson/github/claude/candle` | `0998c8c655ae84330149ddbff509916254b887a1`, branch `integration/stardist-clearmap-ops` |
+| `mahogny/candle` | `/data/henriksson/github/claude/candle` | `0998c8c655ae84330149ddbff509916254b887a1` |
 | `henriksson-lab/sam2-rs` | `/data/henriksson/github/claude/sam2-rs` | `edb4cb76cfd85bdc69915893a9addea7ebe3bd62`, branch `main` |
-| `henriksson-lab/blockflow` | `/data/henriksson/github/claude/blockflow` | this fix, branch `main` |
+| `henriksson-lab/blockflow` | `/data/henriksson/github/software/blockflow` | this fix, branch `main` |
 
 The GEMM fork is <https://github.com/mahogny/gemm>, created from <https://github.com/sarah-quinones/gemm>. The old `sarah-ek/gemm` upstream URL redirects there. The patch was transferred unchanged into the standalone GEMM checkout: its `origin` points to `git@github.com:mahogny/gemm.git`. Push its `main` branch normally; the pinned patch commit is unchanged. The old nested checkout is no longer the working location for publishing this fork.
 

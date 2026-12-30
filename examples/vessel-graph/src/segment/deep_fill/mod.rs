@@ -54,7 +54,7 @@
 //! without it [`DeepFillParams`] and the CLI options exist but running one is
 //! refused. The weights are not part of this crate: they are the reference's
 //! `cnn_binary_vessel_filling.pth`, converted to safetensors by
-//! `reference-clearmap/convert_weights.py`, and read from a path given at run
+//! `scripts/convert_weights.py`, and read from a path given at run
 //! time (see the README for why).
 //!
 //! [`BlockOp`]: blockflow::op::BlockOp
@@ -230,7 +230,7 @@ impl DeepFillSetup {
                  --deep-fill-weights <file.safetensors> (or set {WEIGHTS_VARIABLE}), \
                  or switch it off with --no-deep-fill. The weights are the reference's \
                  cnn_binary_vessel_filling.pth, converted by \
-                 reference-clearmap/convert_weights.py"
+                 scripts/convert_weights.py"
             ))),
         }
     }

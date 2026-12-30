@@ -348,6 +348,10 @@ expresses the only concurrency training needs between storage and the GPU.
 
 ## GPU training path
 
+> Burn 0.23 removed its LibTorch backend, and the `libtorch` feature described below
+> went with it. The measurements are kept as recorded; only the CubeCL CUDA path
+> remains in current builds.
+
 The first-class `libtorch` feature in `YOLOv11-rs` is the training backend. The
 CubeCL feature remains available, but direct convolution is not the performance
 baseline on this GPU.

@@ -8,8 +8,7 @@ The implemented Cellpose-to-YOLO transfer workflow, release command, and first
 DAPI experiment are documented in [`DAPI_TRAINING.md`](DAPI_TRAINING.md).
 
 The `yolo-dapi-train` binary also builds without GPU features for `--help` and
-`--inspect-only`. Training, evaluation and sweeps require `--features libtorch`
-or `--features cuda`; portable builds report this requirement at runtime.
+`--inspect-only`. Training, evaluation and sweeps require `--features cuda`; portable builds report this requirement at runtime.
 
 This is the normal Blockflow entry point for the YOLO fragment operation. It
 reads an OME-Zarr level through `ZarrEnvironment`, assembles the fragment phase
@@ -18,17 +17,14 @@ detections by their centre, merges fragment rows, and writes an indexed NGFF
 object table. A CSV can also be written for tools that have not yet adopted the
 native table reader.
 
-The GPU path uses Burn's LibTorch backend. It requires PyTorch 2.10 with
-CUDA and uses four workers to overlap Zarr reading and preparation with model
-inference. The workspace pins `tch`/`torch-sys` 0.23.0 through the
-[shared compatibility patch](../../vendor/burn-tch/UPSTREAM.md). Activate the
-PyTorch 2.10 environment before building, and run in release mode:
+The GPU path uses Burn's CUDA backend and four workers to overlap Zarr reading
+and preparation with model inference. Burn 0.23 no longer has a LibTorch backend,
+so the former `libtorch` feature is gone; timings recorded with it are from
+earlier revisions. Run in release mode:
 
 ```bash
-export LIBTORCH_USE_PYTORCH=1
-export LD_LIBRARY_PATH="$(python3 -c 'import pathlib, torch; print(pathlib.Path(torch.__file__).parent / "lib")')${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 cargo run --release -p blockflow-yolo-ome-zarr \
-  --no-default-features --features libtorch -- \
+  --no-default-features --features cuda -- \
   --zarr image.zarr \
   --weights model.safetensors \
   --config default_args.yaml \
@@ -120,10 +116,8 @@ python examples/yolo-ome-zarr/benchmark/prepare.py \
   --source /path/to/COCO/images/val2017 \
   --output .tmp/yolo-benchmark --images 16 --repeats 2
 
-export LIBTORCH_USE_PYTORCH=1
-export LD_LIBRARY_PATH="$(python3 -c 'import pathlib, torch; print(pathlib.Path(torch.__file__).parent / "lib")')${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 cargo run --release -p blockflow-yolo-ome-zarr \
-  --no-default-features --features libtorch -- \
+  --no-default-features --features cuda -- \
   --zarr .tmp/yolo-benchmark/input.zarr \
   --weights /path/to/model.safetensors \
   --config /path/to/default_args.yaml \

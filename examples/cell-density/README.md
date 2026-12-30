@@ -9,7 +9,8 @@ sample's frame (`--annotation`) it does the same in the sample's frame. Either
 way it adds region, hemisphere and distance-to-surface columns, drops cells in
 a surface crust, counts cells per region, and renders a density map.
 
-Originally developed as part of a ClearMap reimplementation.
+"The reference" below is an earlier Python implementation this example was
+compared with; the comparison is archived outside this repository.
 
 ## Pipeline
 
@@ -237,44 +238,7 @@ appears on every hemisphere seen, with zero cells where there are none.
   intensity weights; `--level` collapses a child; a two-step chain composes
   and floor rounding picks the floor voxel; an atlas of another shape, or
   whose reference is not the moving image, is refused.
-- **Atlas space, real** (`tests/cells_registered_real.rs`, ignored;
-  `reference-atlas/compare_atlas.py` for the reference side). osf-cztq2
-  cFos `tile_01x02`, window `512 × 640 × 640` from `256,192,192` (210 M
-  voxels), defaults (threshold 500): 329 459 basins, **21 997 cells in the
-  size band**, through the native chain signal mosaic → autofluorescence →
-  atlas (`registration/ours/chain`). The chain's signal is a nominal-grid
-  mosaic of the cFos tiles at 25 µm, so the tile is placed at its mosaic
-  offset: tile `(r, c) = (1, 2)` starts at mosaic voxel
-  `round([0, r · 1471, c · 1368] / 25) = [0, 59, 109]`, holding the tile's
-  level 4 (translation `[9, 12.1875, 12.1875]` µm) resampled to 25 µm, so
-  `--sample-offset-um = 25 · start − t4 = -9,1462.8125,2712.8125`. (The
-  mosaic's resample stretches a tile by under 1%, at most half a mosaic voxel
-  at its far edge; both sides below use the same sample coordinates.) The same
-  cells through the reference's own `Elastix.transform_points` with its
-  elastix transforms (`registration/clearmap/`, signal → auto → atlas) and
-  labelled its way (truncation):
-  - atlas positions 25 µm apart (median; 95th percentile 49 µm), the same as
-    the two registrations' grid points in that box (21 µm median, the same
-    mean offset), so the difference is the registration's;
-  - **same finest region for 90.3% of cells**, same major region 97.0%,
-    same hemisphere 100%; for scale, the reference's own coordinates
-    labelled by nearest voxel instead of truncation keep 90.2%, so the
-    finest labels move with any half-voxel change;
-  - per-region counts: summed |difference| 6.1% of cells over 61 regions
-    (5.6% with `--atlas-rounding floor`); major regions Isocortex −0.8%,
-    STR +3.4%, CTXsp −0.2%, fiber tracts +4.9%, VS 0%, OLF −14% (344 vs
-    401 cells);
-  - crust at 3 voxels: the same keep/drop decision for 99.9% of cells;
-  - region volumes: identical voxel counts for all 60 rows;
-  - density (radius 5) against the reference's `Voxelization.voxelize`:
-    correlation 0.991, totals within 0.1%.
-  - Time: the whole run 101 s wall, 16 GB peak (detection 88-90 s); the atlas
-    part (atlas and reference check, mapping of 329 459 cells, lookups,
-    region volumes, density) adds about 5.5 s and 2.5 GB, measured on a small
-    crop with and without `--registration`; the reference's two transformix
-    calls took 1.2 s for the 21 997 filtered cells (it maps only those).
-- **Real crop** (ignored; `CELL_DENSITY_TILE` overrides the default
-  `/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles/tile_05x06.zarr`):
+- **Real crop** (ignored; set `CELL_DENSITY_TILE` to the tile):
   Brain-39L tile 05x06, `z 1792..2048, y 640..1024, x 16..400` (37.7 M
   voxels, `uint16`). Defaults at the earlier foreground (`--threshold 700`;
   the numbers in this and the next items were measured at 700; at the
@@ -321,16 +285,12 @@ appears on every hemisphere seen, with zero cells where there are none.
   the old path again. Doubling the halo to 32 moves 16 of the 648 058 sizes
   (worst 10 voxels) and no flag, so the default halo has converged
   (44 GB peak, 49 min on the loaded machine).
-- **Time and memory**, against the reference on the same machine, run back
-  to back by `reference-clearmap/run.sh` (2026-10-19, 40 threads against its
-  10 processes, load average 5-11; outputs in
+- **Time and memory** (2026-10-19, 40 threads, load average 5-11; outputs in
   `/husky/henriksson/lightsheet-reference/cells-perf/`):
 
   | | wall | user + sys | peak (tree PSS) |
   |---|---|---|---|
-  | crop, reference | 7.2 s | 64 s | 2.2 GB |
   | crop, ours | 6.4 s | 37 s | 2.0 GB |
-  | whole tile, reference | 81 s | 779 s | 7.0 GB |
   | whole tile, ours | 99 s | 807 s | 5.6 GB |
   | whole tile, ours before the changes below | 1 767 s | 11 282 s | 44 GB |
 

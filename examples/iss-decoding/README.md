@@ -9,6 +9,79 @@ contrasts. The strongest normalized channel wins each cycle. Confidence is the
 fractional margin over the runner-up. A cycle with no positive contrast is
 written as `?`.
 
+## Publish an ISS point table for RoZT
+
+For prepared projected TIFFs in SpaceTX, save this as `run.toml` and run
+`cargo run --release -p blockflow-iss -- --run-manifest /path/to/run.toml`.
+Paths are relative to the manifest. The same command assigns genes and
+publishes the points, so a separate export command is unnecessary.
+
+```toml
+schema_version = 1
+
+[input]
+format = "spacetx"
+path = "prepared/experiment.json"
+colors = "ACGT"
+# fields = ["fov_000", "fov_001"]
+
+[registration]
+mode = "dapi_translation"   # or "already_aligned"
+
+[placement]
+mode = "spacetx_pixel_bounds"
+# clip_padding = true       # Slide A's padded right and bottom tiles
+
+[assignment]
+codebook = "barcode_to_gene.csv"
+
+[output]
+image = "registered.ome.zarr"
+layer = "iss_spots"
+
+# [detection]
+# threshold = 0.0015
+# peak_calls = true
+# anchor_minimum = 0.045
+
+# [detection.anchors]
+# fov_000 = "anchor-fov_000.tif"
+# fov_001 = "anchor-fov_001.tif"
+```
+
+The existing OME-Zarr image defines the level-zero reference frame. Only
+declare `spacetx_pixel_bounds` when `xc` and `yc` are integer, half-open
+bounds in that image's pixels, `[origin, origin + plane size]`. When bounds
+use other units or conventions, use explicit origins instead:
+
+```toml
+[placement]
+mode = "field_origins"
+origins = { fov_000 = [0, 0], fov_001 = [2000, 0] } # [x, y] in reference pixels
+```
+
+Both modes assume the field and the reference image have the same pixel
+spacing and orientation. Placement offsets are nonnegative integers. The
+runner validates them against the reference dimensions. Enable
+`clip_padding` only for known trailing padding so detections outside the
+image are counted and dropped. DAPI registration aligns cycles within a
+field. Each optional anchor TIFF must already be in its field's
+first-cycle frame. Fields without a dedicated anchor use the maximum
+projection across sequencing cycles and channels.
+
+Supply a headerless CSV whose first two columns are barcode and gene,
+with one exact mapping per barcode. The point table retains incomplete and
+unlisted calls with an explicit assignment status. Open the `iss_spots` point layer in RoZT.
+The run publishes `table.csv` and `run.json` together under
+`registered.ome.zarr/tables/iss_spots/`. The run record includes resolved
+settings, SHA-256 hashes of the files read for decoding and the reference
+image metadata, measured cycle offsets in `(dy, dx)` order, and per-field
+call counts. To publish another run, pick a different layer name.
+
+SpaceTX is the prepared-input reader for this version. Microscope
+export, projection and stitching happen upstream. The legacy SpaceTX
+command shown below still produces its original CSV.
+
 ## Run on the Lee 2024 organoid benchmark
 
 The image input is the SpaceTX directory containing `experiment.json`,

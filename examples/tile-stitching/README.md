@@ -3,8 +3,10 @@
 Stitches overlapping light-sheet tiles into one OME-Zarr volume: a rigid
 alignment of each pair of neighbouring tiles, a per-slice ("wobbly") alignment
 that follows the in-plane drift of the tiles along the stack, and a
-weighted-mean fusion. Originally developed as part of a ClearMap
-reimplementation.
+weighted-mean fusion.
+
+"The reference" below is an earlier Python implementation this example was
+compared with; the comparison is archived outside this repository.
 
 ## Pipeline
 
@@ -117,7 +119,7 @@ converter's job (`img2omezarr`, whose `set-positions` writes the translations
 into existing conversions: from a table, a grid, or the originals' LaVision
 stage positions).
 
-The conversions under `/husky/otherdataset/teresa/clearmap_em` themselves carry
+The original conversions themselves carry
 no translations, so read directly they need `--overlap` (osf-cztq2: `120,120`,
 measured from the whole-sample stitch). Their metadata-only mirrors under
 `/husky/henriksson/lightsheet-reference/positions/` carry them: osf-sa3x8's
@@ -245,9 +247,8 @@ Under a binding cap the allocator's mmap threshold is fixed at 4 MiB, so the
 large buffers it frees are handed back rather than kept in its arenas. The
 results do not depend on the cap.
 
-The search defaults are the reference's shipped ones (ClearMap 3.1's
-`config/defaults/v3.1/stitching.yml`): rigid +-30 in x and y and +-20 in z;
-per slice +-30 in x and +-15 in y. The library's `MeasureParams::default()`
+The search defaults are the reference's shipped ones: rigid +-30 in x
+and y and +-20 in z; per slice +-30 in x and +-15 in y. The library's `MeasureParams::default()`
 and `RigidParams::default()` match.
 
 ## Output
@@ -305,8 +306,7 @@ and `RigidParams::default()` match.
   the other methods, and identical output across block lattices that cut the
   seam (`tests/stitch_fuse.rs`).
 
-Real data (`--ignored`; tiles from `TILE_STITCHING_TILES`, default the OSF
-`sa3x8` conversion under `/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles`),
+Real data (`--ignored`; tiles of the OSF `sa3x8` conversion, from `TILE_STITCHING_TILES`),
 release build, 2026-10-18:
 
 | run | result |
@@ -342,12 +342,6 @@ throughout). In every case, every file of the output is byte-identical:
 | osf-sa3x8, 9 tiles, level 1 whole (`1686 x 1839 x 570`) | 313 s -> 79 s | 405 s -> 278 s | 11.0 -> 2.5 GB |
 | osf-sa3x8, level-0 box `512 x 512 x 256`, 1 level | 22.3 s -> 3.9 s | 21.0 s -> 11.5 s | 2.88 -> 0.87 GB |
 | osf-sa3x8 `--tile-dir`, level 1, z 600..840, align + resident fuse | 16.4 s -> 15.3 s | 70.6 s -> 43.7 s | 1.39 -> 1.39 GB |
-
-Against ClearMap 3.1 on a 3 x 3 grid (`reference-clearmap/`, both at the
-shipped search ranges, the reference with two of its defects corrected): rigid
-positions identical; per-slice measurements identical in 919 of 921 aligned
-slices; seam offsets within a voxel in 97% (y) and 93% (x) of planes, median
-0; fused Pearson r 0.99.
 
 Measured 2026-10-22 (machine load 10-45, so wall times are approximate):
 before is the CLI that held every tile, and after the alignment the fused

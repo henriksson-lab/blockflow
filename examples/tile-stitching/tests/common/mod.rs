@@ -90,10 +90,8 @@ pub fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Where the real tiles live: `TILE_STITCHING_TILES`, or the moved OSF
-/// `sa3x8` conversion.
+/// Where the real tiles live: `TILE_STITCHING_TILES` (the OSF `sa3x8`
+/// conversion).
 pub fn real_tiles_root() -> PathBuf {
-    std::env::var("TILE_STITCHING_TILES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles"))
+    PathBuf::from(std::env::var("TILE_STITCHING_TILES").expect("set TILE_STITCHING_TILES"))
 }

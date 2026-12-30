@@ -6,7 +6,7 @@ license = "MIT"
 description = "Anisotropy-aware 3D center detector for dense volumetric microscopy"
 
 [dependencies]
-burn = { version = "0.22.0-pre.2", default-features = false, features = ["std"] }
+burn = { version = "=0.23.0-pre.4", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
-yolov11 = { git = "https://github.com/henriksson-lab/YOLOv11-rs.git", rev = "a9bc208a234a30422efcde47efc5dece4af735e9" }
+yolov11 = { git = "https://github.com/henriksson-lab/YOLOv11-rs.git", rev = "94934041f3bddf535ba099bfb899cc81b8bd6f04" }

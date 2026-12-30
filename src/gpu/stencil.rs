@@ -283,7 +283,7 @@ mod gpu {
     use super::{Colouring, VoteSweep, VoteSweepOp};
     use crate::dtype::Dtype;
     use crate::error::{Error, Result};
-    use crate::gpu::device::{check_indexable, device, launch_shape, Rt};
+    use crate::gpu::device::{check_indexable, device, launch_shape};
     use crate::gpu::{admit, Accelerated, DevicePolicy, GpuKernel};
     use crate::op::Anchor;
     use crate::voxels::Voxels;
@@ -433,7 +433,7 @@ mod gpu {
             // SAFETY: the three buffers hold `n0 * n1 * n2` elements, and the
             // kernel indexes them only below that.
             unsafe {
-                vote_sweep_kernel::launch_unchecked::<Rt>(
+                vote_sweep_kernel::launch_unchecked(
                     gpu.client(),
                     count,
                     dim,

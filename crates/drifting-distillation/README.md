@@ -31,10 +31,9 @@ weight-access conditions.
   upstream's dense distance matrices and are not out-of-core algorithms.
 - Validated, atomic image/Adam checkpoint generations.
 
-The crate is part of Blockflow's workspace. Both it and Burn's optional LibTorch
-backend use **tch/torch-sys 0.23.0 and PyTorch/LibTorch 2.10.0**. The narrow
-[Burn compatibility patch](../../vendor/burn-tch/UPSTREAM.md) updates the pinned
-backend's dependency without changing its tensor implementation. LibTorch is
+The crate is part of Blockflow's workspace and uses **tch/torch-sys 0.23.0 and
+PyTorch/LibTorch 2.10.0** directly; nothing else in the workspace needs LibTorch,
+which is
 still optional for ordinary Blockflow builds. Native C++ is limited to the
 LibTorch/autograd bridge and precision/state helpers; training logic is Rust.
 Python exports artifacts and regenerates reference fixtures; it is not called

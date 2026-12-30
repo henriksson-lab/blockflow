@@ -22,8 +22,8 @@ There are two fits, both in blockflow's `ops::align`:
 - **Gauss-Newton** (`run`, `resident`): the block-planned fit, for the
   `--model`/`--metric` options and for parameter files with other optimisers.
 
-Originally developed as part of a ClearMap reimplementation; the reference
-named below is ClearMap 3.1.
+"The reference" below is an earlier Python implementation this example was
+compared with; the comparison is archived outside this repository.
 
 ## Pipeline (stochastic)
 
@@ -153,7 +153,7 @@ prepared to the sample's orientation (as the reference's
 
 ```text
 cargo build --release -p blockflow-atlas-registration
-A=…/ClearMap/Resources/Alignment
+A=…   # directory of the elastix parameter files
 
 # autofluorescence -> atlas, the reference's files
 target/release/atlas-registration register \
@@ -328,26 +328,6 @@ on every axis, the fit lands within a quarter of a moving voxel. On
 osf-sa3x8's nine-tile strip in its autofluorescence (lightsheet-pipeline
 README) the centres collapse the affine and the frames do not overlap; the
 measured or searched translation registers it.
-
-**Against the reference's elastix run** (`reference-clearmap/`, full numbers
-in its README): osf-cztq2 autofluorescence resampled to 25 µm (248 × 478 × 285)
-→ ABA 2017 25 µm reference prepared for this sample (256 × 528 × 320), both
-sides with `align_affine.txt` then `align_bspline.txt`, unmodified:
-
-| | elastix | native |
-|---|---|---|
-| correlation, fixed vs warped reference, after affine / B-spline | 0.659 / 0.655 | 0.663 / 0.657 |
-| mutual information (64 bins), after affine / B-spline | 0.490 / 0.528 | 0.493 / 0.537 |
-| fit time, affine / B-spline, 40 threads | 75 s / 436 s | 6.6 s / 53 s |
-| whole command (with warps and outputs) | 532 s | 76 s |
-
-Warped annotation, native against elastix, Dice per major region after the
-B-spline: 0.90 (fiber tracts) to 0.98 (midbrain, striatum, cerebellum), whole
-brain 0.994 (elastix's own affine against its B-spline: 0.44 to 0.90). Point grid (31 497 points inside the sample) through both: median
-16 µm, 95th percentile 51 µm apart — the same as two native runs with
-different seeds (16 and 49 µm), so within the method's own sampling noise; the
-B-spline itself moves points by a median of 173 µm. Through the two-step chain
-(signal → autofluorescence → atlas): median 17 µm, 95th percentile 50 µm.
 
 **Synthetic** (`tests/register_stochastic.rs`): the reference's two files read
 setting by setting; refused settings named; a known shift recovered by the

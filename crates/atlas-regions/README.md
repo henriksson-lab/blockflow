@@ -6,8 +6,6 @@ preparation. Shared by the cell-density, vessel-graph and atlas-registration
 examples. The library needs no blockflow features; the `zarr` feature adds
 OME-Zarr reading and writing of atlases and the `atlas-prepare` CLI.
 
-Originally developed as part of a ClearMap reimplementation.
-
 ## Pipeline
 
 1. Read the region tree into an `Ontology` (from values, or from an Allen-style
@@ -213,8 +211,7 @@ object table or OME-Zarr is up to the example that uses them.
 - Orientation is checked against the reference's `orientation.py`
   (`orient`, `orient_points`, `orient_shape`, `orient_resolution`, both
   directions) for twelve orientations on a 4 x 3 x 2 array:
-  `tests/orientation_reference.rs`, fixture from
-  `scripts/orientation_fixtures.py`. All agree exactly.
+  `tests/orientation_reference.rs`, with a recorded fixture. All agree exactly.
 - Preparation against the reference's `prepare_annotation_files` body on the
   2017 Allen atlas with orientation `(1, -2, 3)` and slicing `z 0:256` (its
   CellMap example): annotation, hemispheres and reference identical; distance

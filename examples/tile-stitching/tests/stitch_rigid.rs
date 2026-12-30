@@ -439,7 +439,7 @@ fn the_rigid_step_recovers_the_transverse_offset_of_cropped_tiles() {
 /// Two neighbouring real tiles, cropped to 240 planes: the rigid step keeps the
 /// nominal x spacing and finds a transverse correction inside the search range.
 #[test]
-#[ignore = "reads two light-sheet tiles (about 500 MB) from TILE_STITCHING_TILES or /husky; run with --release --ignored"]
+#[ignore = "reads two light-sheet tiles (about 500 MB) from TILE_STITCHING_TILES; run with --release --ignored"]
 fn a_real_pair_is_aligned_within_the_search_range() {
     let root = common::real_tiles_root();
     let paths = [root.join("tile_04x05.zarr"), root.join("tile_04x06.zarr")];

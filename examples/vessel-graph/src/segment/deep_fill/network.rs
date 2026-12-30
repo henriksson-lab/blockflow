@@ -97,7 +97,7 @@ pub(super) struct Stored {
 }
 
 /// Read every tensor of a safetensors file. Only `F32` tensors are accepted:
-/// the reference's weights are float32, and `reference-clearmap/convert_weights.py`
+/// the reference's weights are float32, and `scripts/convert_weights.py`
 /// writes them so.
 pub(super) fn read_safetensors(path: &Path) -> Result<BTreeMap<String, Stored>> {
     let bytes = fs::read(path).map_err(|error| {
@@ -109,7 +109,7 @@ pub(super) fn read_safetensors(path: &Path) -> Result<BTreeMap<String, Stored>> 
     let bad = |what: &str| {
         Error::invalid(format!(
             "{} is not a safetensors file ({what}); convert the reference's \
-             `cnn_binary_vessel_filling.pth` with reference-clearmap/convert_weights.py",
+             `cnn_binary_vessel_filling.pth` with scripts/convert_weights.py",
             path.display()
         ))
     };

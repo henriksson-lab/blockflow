@@ -72,7 +72,7 @@ pub struct DecodedLog {
 
 /// The schema identifier a v1 document must carry, and the only version this
 /// decoder claims to understand.
-const SCHEMA: &str = "clearmap-rs.block_ops.order_log";
+const SCHEMA: &str = "blockflow.order_log";
 const VERSION: u64 = 1;
 
 /// The schema's own reader, borrowed rather than reimplemented.

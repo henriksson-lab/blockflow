@@ -16,7 +16,7 @@
 // Survey: what was there
 // ----------------------
 // * **Burn / CubeCL at the pinned rev.** blockflow's Burn fork
-//   (`e20ada6`, 0.22.0-pre.2) pins CubeCL git rev `4834896` (0.11.0-pre.2). In
+//   (`8d15ad1`, 0.23.0-pre.4) pins CubeCL git rev `455ceb0` (0.12.0-pre.4). In
 //   this CubeCL a kernel is a Rust function under `#[cube(launch_unchecked)]`
 //   taking `&[T]` / `&mut [T]` buffers, plain scalars, and `#[comptime]`
 //   arguments that specialise it (one compiled kernel per value). It is launched

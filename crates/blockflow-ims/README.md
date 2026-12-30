@@ -50,5 +50,5 @@ against the 2× mean of the level above, level 0 of every time point against the
 through the independent `imaris_ims_file_reader` package. `examples/time_series_demo.rs` writes a three-time-point
 file from one OME-Zarr through the API.
 
-Its own Cargo workspace: it depends on the sibling `hdf5-pure-rust` checkout by path, which blockflow's workspace
-(and CI) must never resolve. Build with `cargo build --release --manifest-path crates/blockflow-ims/Cargo.toml`.
+Its own Cargo workspace: blockflow's lockfile, features and CI stay untouched. `hdf5-pure-rust` comes from
+GitHub at a fixed commit (see `Cargo.toml`). Build with `cargo build --release --manifest-path crates/blockflow-ims/Cargo.toml`.

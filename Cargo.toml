@@ -1,6 +1,5 @@
-# Its own workspace: this crate is a sibling of `clearmap-rs`, not a member of
-# it. The dependency direction is one-way and enforced here — `blockflow` has no
-# `clearmap-rs` dependency and must never acquire one.
+# Its own workspace. Applications depend on `blockflow`; it must never depend on
+# one of them.
 [workspace]
 members = [
     ".",
@@ -8,7 +7,6 @@ members = [
     "crates/blockflow-cluster",
     "crates/blockflow-image-dataset",
     "crates/drifting-distillation",
-    "vendor/burn-tch",
     "crates/blockflow-example-support",
     "crates/blockflow-label-edit",
     "crates/blockflow-embedding",
@@ -269,7 +267,7 @@ csv = { version = "1", optional = true }
 image = { version = "0.25", optional = true }
 ndarray16 = { package = "ndarray", version = "0.16", optional = true }
 cellpose = { git = "https://github.com/henriksson-lab/cellpose-rs.git", rev = "4e428d0d20da2b6ac7f12b59d8f3263d2e9c362f", optional = true }
-stardist-rs = { git = "https://github.com/henriksson-lab/stardist-rs.git", rev = "20cb2375f53540ad0f2b490d4e8a7f65d96c95ee", optional = true }
+stardist-rs = { git = "https://github.com/henriksson-lab/stardist-rs.git", rev = "97919aa289043883fe6cead41388792652e8b2b2", optional = true }
 # SAM and the StarDist patches share one exact Candle source identity. Optional
 # dependencies are still resolved on non-SAM builds: never use sibling paths here.
 sam2-rs = { git = "https://github.com/henriksson-lab/sam2-rs.git", rev = "9ec5f99fb3629d6221a1af34a9c1362433df6ac1", optional = true }
@@ -277,27 +275,27 @@ sam2-candle-core = { package = "candle-core", git = "https://github.com/mahogny/
 sam2-candle-nn = { package = "candle-nn", git = "https://github.com/mahogny/candle.git", rev = "b176948c8df61615c17599578c2f3e0622684834", optional = true }
 sam1-candle-transformers = { package = "candle-transformers", git = "https://github.com/mahogny/candle.git", rev = "b176948c8df61615c17599578c2f3e0622684834", optional = true }
 yolo3d-model = { package = "yolo3d", path = "crates/yolo3d", optional = true }
-burn = { version = "0.22.0-pre.2", default-features = false, features = ["std"], optional = true }
-burn-store = { version = "0.22.0-pre.2", default-features = false, features = ["std", "safetensors"], optional = true }
+burn = { version = "=0.23.0-pre.4", default-features = false, features = ["std"], optional = true }
+burn-store = { version = "=0.23.0-pre.4", default-features = false, features = ["std", "safetensors"], optional = true }
 candle-core = { version = "0.11", optional = true }
-yolov11 = { git = "https://github.com/henriksson-lab/YOLOv11-rs.git", rev = "a9bc208a234a30422efcde47efc5dece4af735e9", optional = true }
-# Resolver guard for `burn/{wgpu,cuda}` through `cubecl -> pliron 0.17`.
-# `pliron 0.17.0` declares `pliron-derive = "0"`, so a lock-free resolve pairs
-# it with whatever 0.x is newest on the index — 0.18 as of this writing — whose
-# macro expansion targets paths that only exist in a newer `pliron`. This exact
-# requirement is what that `"0"` unifies onto instead. It is half of the fix:
-# a fresh resolve also brings in a *second* `pliron` (0.18, via `pliron-llvm`'s
-# own `pliron = "0"`) that pins `pliron-derive = "=0.18.0"` and would drag the
-# 0.17 one along with it, and only a `cargo update -p pliron@0.18.0 --precise
-# 0.17.0` against the lockfile can fold that; the `cellpose-yolo` row of
-# `.github/workflows/ci.yml` does exactly that and says why. Keep the pair on
-# 0.17 until the Burn/CubeCL stack moves together.
-pliron-derive = { version = "=0.17.0", optional = true }
+yolov11 = { git = "https://github.com/henriksson-lab/YOLOv11-rs.git", rev = "94934041f3bddf535ba099bfb899cc81b8bd6f04", optional = true }
+# Resolver guard for `burn/{wgpu,cuda}` through `cubecl -> pliron 0.20`.
+# `pliron` declares its own `pliron-derive` loosely, so a lock-free resolve can
+# pair it with a newer one whose macros target paths that `pliron` does not
+# have. This exact requirement is what that unifies onto instead. A fresh
+# resolve can also bring in a second, newer `pliron`; the `cellpose-yolo` row of
+# `.github/workflows/ci.yml` folds that. Keep the pair on the version CubeCL's
+# workspace pins, and move it together with Burn.
+pliron-derive = { version = "=0.20.0", optional = true }
+# The same kind of guard for the CUDA features: `pliron-llvm` 0.20 does not
+# compile against llvm-sys 231.0.6, which a fresh resolve picks. The features are
+# the ones CubeCL sets, so nothing here looks for or links an installed LLVM.
+llvm-sys = { version = "=231.0.1", optional = true, features = ["no-llvm-linking", "disable-alltargets-init"] }
 # `src/gpu`: CubeCL kernels for non-ML block ops. The same git source and rev
 # Burn's workspace pins, so with `burn/cuda` also on the two share one CubeCL
 # and nothing new is fetched. No runtime is chosen here; `gpu-cuda` /
 # `gpu-wgpu` choose one. See `src/gpu/mod.rs` for why CubeCL over cudarc+NVRTC.
-cubecl = { git = "https://github.com/tracel-ai/cubecl", rev = "48348968468e433235be3db6e7c344c34bc446c0", optional = true }
+cubecl = { git = "https://github.com/tracel-ai/cubecl", rev = "455ceb02ef9e04e4f4f124c1c435223e0ae645ac", optional = true }
 
 # `strategy`'s memory admission: `malloc_trim` between waves of blocks when a
 # run is near its memory cap, so that the resident set it measures is the
@@ -371,12 +369,11 @@ sam = ["model-segment", "dep:sam2-rs", "dep:sam2-candle-core", "dep:sam2-candle-
 sam-cuda = ["sam", "sam2-rs/cuda", "sam2-candle-core/cuda", "sam2-candle-nn/cuda"]
 cellpose-cuda = ["cellpose", "cellpose/cuda"]
 stardist-candle-cuda = ["stardist", "dep:candle-core", "stardist-rs/candle-cuda"]
-stardist-cuda = ["stardist", "burn/cuda", "dep:pliron-derive"]
+stardist-cuda = ["stardist", "burn/cuda", "dep:pliron-derive", "dep:llvm-sys"]
 yolo3d = ["model-segment", "dep:burn", "burn/flex", "dep:yolo3d-model"]
-yolo3d-cuda = ["yolo3d", "burn/cuda", "dep:pliron-derive"]
+yolo3d-cuda = ["yolo3d", "burn/cuda", "dep:pliron-derive", "dep:llvm-sys"]
 yolo = ["zarr", "dep:anyhow", "dep:csv", "dep:image", "dep:burn", "burn/wgpu", "dep:burn-store", "dep:yolov11", "dep:pliron-derive"]
-yolo-cuda = ["yolo", "burn/cuda", "yolov11/cuda"]
-yolo-libtorch = ["yolo", "burn/tch"]
+yolo-cuda = ["yolo", "burn/cuda", "yolov11/cuda", "dep:llvm-sys"]
 # GPU compute for non-ML block ops (`src/gpu`). Off by default, and off is the
 # reference: the CPU implementation of every accelerated op is the definition,
 # and without these features no GPU dependency is compiled. `gpu` is the
@@ -384,7 +381,7 @@ yolo-libtorch = ["yolo", "burn/tch"]
 # parity tests on this project's RTX 5000; wgpu through Vulkan). `pliron-derive`
 # is the resolver guard described at its dependency entry.
 gpu = ["dep:cubecl", "dep:pliron-derive"]
-gpu-cuda = ["gpu", "cubecl/cuda"]
+gpu-cuda = ["gpu", "cubecl/cuda", "dep:llvm-sys"]
 gpu-wgpu = ["gpu", "cubecl/wgpu"]
 # The distribution **server** and the three binaries. Deliberately narrow: the
 # protocol, the coordinator's whole state machine, the handout policy, the cache
@@ -530,12 +527,9 @@ opt-level = 2
 inherits = "release"
 debug-assertions = true
 
-[patch."https://github.com/mahogny/burn.git"]
-burn-tch = { path = "vendor/burn-tch" }
-
 [patch.crates-io]
-burn = { git = "https://github.com/mahogny/burn.git", rev = "e20ada6837eaadf59e2e78efd572788c178c9bd5" }
-burn-store = { git = "https://github.com/mahogny/burn.git", rev = "e20ada6837eaadf59e2e78efd572788c178c9bd5" }
+burn = { git = "https://github.com/mahogny/burn.git", rev = "8d15ad1dbd38d0035432b9c02fb5031f841a8623" }
+burn-store = { git = "https://github.com/mahogny/burn.git", rev = "8d15ad1dbd38d0035432b9c02fb5031f841a8623" }
 candle-core = { git = "https://github.com/mahogny/candle.git", rev = "b176948c8df61615c17599578c2f3e0622684834" }
 candle-kernels = { git = "https://github.com/mahogny/candle.git", rev = "b176948c8df61615c17599578c2f3e0622684834" }
 candle-metal-kernels = { git = "https://github.com/mahogny/candle.git", rev = "b176948c8df61615c17599578c2f3e0622684834" }

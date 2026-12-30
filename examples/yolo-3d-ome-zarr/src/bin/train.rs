@@ -6,8 +6,8 @@ use std::time::Instant;
 use anyhow::bail;
 use blockflow::ome_zarr::OmeVolumePyramid;
 use blockflow::{AttachedImage, Environment, ImageId, Region, ZarrEnvironment};
-use burn::grad_clipping::GradientClippingConfig;
-use burn::module::{AutodiffModule, Module};
+use burn::grad_clipping::GradientClipping;
+use burn::module::Module;
 use burn::optim::{momentum::MomentumConfig, GradientsParams, SgdConfig};
 use burn::prelude::{Device, Tensor};
 #[cfg(feature = "cuda")]
@@ -327,8 +327,8 @@ fn main() -> anyhow::Result<()> {
             dampening: 0.0,
             nesterov: true,
         }))
-        .with_gradient_clipping(Some(GradientClippingConfig::Norm(args.gradient_clip)))
-        .init();
+        .init()
+        .with_grad_clipping(GradientClipping::Norm(args.gradient_clip));
     let strides = detector_config.cumulative_strides();
     let mut best_center_ap = history
         .rows

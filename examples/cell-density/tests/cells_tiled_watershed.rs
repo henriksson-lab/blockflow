@@ -178,17 +178,14 @@ fn the_tiled_watershed_is_close_to_the_whole_volume_flood() {
     assert_eq!(single_basins, whole_basins);
 }
 
-/// The Brain-39L 05x06 crop of the README. Needs the converted tile, by
-/// default under `/husky/otherdataset/teresa/clearmap_em` (`CELL_DENSITY_TILE`
-/// overrides it); `CELL_DENSITY_WATERSHEDS` lists extra `tile;halo` pairs
+/// The Brain-39L 05x06 crop of the README. Needs
+/// `CELL_DENSITY_TILE` set to the converted tile; `CELL_DENSITY_WATERSHEDS` lists extra `tile;halo` pairs
 /// (`z,y,x;z,y,x` separated by spaces). A timing, so `--release --ignored
 /// --nocapture`.
 #[test]
 #[ignore = "reads a real tile (CELL_DENSITY_TILE) and measures time; run with --release --ignored"]
 fn tiled_against_whole_on_a_real_crop() {
-    let tile = PathBuf::from(std::env::var("CELL_DENSITY_TILE").unwrap_or_else(|_| {
-        "/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles/tile_05x06.zarr".to_string()
-    }));
+    let tile = PathBuf::from(std::env::var("CELL_DENSITY_TILE").expect("set CELL_DENSITY_TILE"));
     if !tile.exists() {
         eprintln!("skipping: {} is not on this machine", tile.display());
         return;

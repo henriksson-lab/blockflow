@@ -203,14 +203,6 @@ struct Args {
 
 fn finish_process() -> anyhow::Result<()> {
     std::io::stdout().flush()?;
-    // Long-running LibTorch autodiff clients have finished writing every
-    // report and checkpoint at this point, but C++ CUDA teardown can segfault.
-    // Exit after the explicit flush instead of running those atexit handlers.
-    #[cfg(feature = "libtorch")]
-    unsafe {
-        libc::_exit(0);
-    }
-    #[cfg(not(feature = "libtorch"))]
     Ok(())
 }
 
@@ -1263,29 +1255,25 @@ fn persist_split(output: &Path, resume: Option<&Path>, split: &serde_json::Value
 // Keep data inspection available in portable builds. Only training/evaluation
 // needs a GPU backend; selecting it is a runtime requirement, not a build error.
 fn training_device() -> Result<Device> {
-    #[cfg(feature = "libtorch")]
-    {
-        Ok(Device::libtorch_cuda(burn::tensor::DeviceIndex::Default).autodiff())
-    }
-    #[cfg(all(feature = "cuda", not(feature = "libtorch")))]
+    #[cfg(feature = "cuda")]
     {
         Ok(Device::cuda(burn::tensor::DeviceIndex::Default).autodiff())
     }
-    #[cfg(not(any(feature = "cuda", feature = "libtorch")))]
+    #[cfg(not(feature = "cuda"))]
     {
         anyhow::bail!(
-            "yolo-dapi-train training/evaluation requires --features libtorch or cuda; \
-             --inspect-only is available without either feature"
+            "yolo-dapi-train training/evaluation requires --features cuda; \
+             --inspect-only is available without it"
         )
     }
 }
 
-#[cfg(all(test, not(any(feature = "cuda", feature = "libtorch"))))]
+#[cfg(all(test, not(feature = "cuda")))]
 mod backend_tests {
     #[test]
     fn portable_build_reports_missing_training_backend() {
         let error = super::training_device().expect_err("no GPU backend was compiled");
-        assert!(error.to_string().contains("--features libtorch or cuda"));
+        assert!(error.to_string().contains("--features cuda"));
         assert!(error.to_string().contains("--inspect-only"));
     }
 }

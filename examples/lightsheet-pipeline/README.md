@@ -10,9 +10,10 @@ CellMap/TubeMap scripts run it:
    level-0 boxes of the fused volume, with `--registration <chain>`, so atlas
    positions come out of the frames with no hand-given offset.
 
-A driver script over the examples' binaries, not a crate yet (the start of
-item F of `docs/plans/LIGHTSHEET_FEATURE_PLAN.md`). Originally developed as part of a
-ClearMap reimplementation; "the reference" is ClearMap 3.1.
+A driver script over the examples' binaries, not a crate yet. The two elastix
+parameter files are not part of this repository; set `ALIGNMENT_DIR`.
+"The reference" below is an earlier Python implementation this example was
+compared with; the comparison is archived outside this repository.
 
 ## Run
 
@@ -128,8 +129,7 @@ auto -> atlas 0.660 / 0.543 after the B-spline (earlier 0.657 / 0.537).
 
 **Against the earlier hand-offset run** (`cells-atlas/`: the same window of
 tile 01x02, placed by `--sample-offset-um` in a nominal-grid 25 µm mosaic
-registered through its own chain), `checks/compare_hand_offset.py`, output in
-`cells/comparison-hand-offset.json`:
+registered through its own chain):
 
 - detection: 21 813 of 21 997 old cells (99.2%) match a new one within 2
   voxels, with zero median offset: the box (`CELL_TILE=01x02`,
@@ -150,11 +150,6 @@ registered through its own chain), `checks/compare_hand_offset.py`, output in
     sits half a 25 µm voxel minus half a raw voxel from the raw image's, which
     is registered here: (25 - 5) / 2 = 10 µm in y and x, as seen (z, -4 µm,
     less so).
-- Against the reference's own elastix chain and labelling of the old cells
-  (`clearmap/tile_01x02_crop/cells_reference.csv`): median 36 µm, 95th
-  percentile 53 µm, mean shift (-19, -9, +1) µm; same finest region 89.3% (the
-  hand-offset run against it: median 25 µm, 90.3%). The extra distance is the same frame
-  difference as above plus the reference's own registration noise.
 
 ## osf-sa3x8 (vessels)
 
@@ -242,8 +237,7 @@ runs from above the dorsal surface about 0.5 mm into the cortex.
   the vendor pitch is 2% longer than the stitched one, more than the row
   search covers (a stitch from them leaves the y step at its nominal 1472.7
   µm). Its conversions therefore carry grid positions (written 2026-10-22,
-  `img2omezarr set-positions --overlap 119,120 --grid-unit voxel` on
-  `/husky/otherdataset/teresa/clearmap_em/osf-cztq2/cFos`, the previous
+  `img2omezarr set-positions --overlap 119,120 --grid-unit voxel`; the previous
   `zarr.json` files backed up in
   `/husky/henriksson/lightsheet-reference/round3/E/backup-cztq2-zarr-json/`).
   On a metadata mirror the dry run warned of nothing, and `align` from them

@@ -1,12 +1,8 @@
 # Imaris 5.5 (.ims) export for blockflow sources.
 #
-# **Its own workspace, on purpose.** It depends on the sibling checkout of
-# `hdf5-pure-rust` by path (the streamed-chunk API it needs is not released),
-# and blockflow's workspace must never resolve a sibling path: Cargo resolves
-# optional and member dependencies even when unused, so a CI checkout of
-# blockflow alone would fail. Kept out of that graph, blockflow's lockfile,
-# features and CI are untouched. When hdf5-pure-rust is published (or pushed),
-# this can become a feature of blockflow with a git `rev` dependency.
+# Its own workspace, so blockflow's lockfile, features and CI are untouched.
+# `hdf5-pure-rust` comes from GitHub at a fixed commit, because the
+# streamed-chunk API this crate needs is not released on crates.io.
 [workspace]
 
 
@@ -32,7 +28,7 @@ zarr = ["blockflow/zarr"]
 [dependencies]
 blockflow = { path = "../.." }
 # BSD-3-Clause, pure Rust: no libhdf5.
-hdf5-pure-rust = { path = "../../../hdf5-pure-rust", default-features = false }
+hdf5-pure-rust = { git = "https://github.com/henriksson-lab/hdf5-pure-rs.git", rev = "38ab6ad898d052274270c3f4a9fed6a986675a90", default-features = false }
 ndarray = "0.17"
 rayon = "1"
 serde_json = "1"

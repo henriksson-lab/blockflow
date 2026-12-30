@@ -2,11 +2,10 @@
 // Original work for this crate.
 
 //! How alike two images on one lattice are: the numbers `register` records
-//! after each stage and the comparison with the reference reports.
+//! after each stage.
 //!
 //! Both are over every voxel of the lattice, background included, which is
-//! what a registration of a whole sample is judged on. `compare.py` in
-//! `reference-clearmap/` computes the same two numbers the same way.
+//! what a registration of a whole sample is judged on.
 
 use ndarray::Array3;
 

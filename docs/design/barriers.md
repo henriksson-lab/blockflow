@@ -1164,9 +1164,8 @@ untouched and still worth repeating: nothing here has been measured against
 
 ## 11. The completeness check, priced
 
-*Written by the work that closed the three deferrals recorded in the session
-log kept outside this repository — `clearmap-rs/forme2.md` §24, which is not
-part of this crate and is named here only so the provenance is followable.
+*Written by the work that closed the three deferrals recorded in a session
+log kept outside this repository.
 Nothing above is edited.*
 
 ### 11.1 The check ran once per input stream, and should run once per phase

@@ -251,10 +251,7 @@ fn the_csr_is_the_edge_list_indexed() {
 
 /// Real data: the skeleton of a 96 x 96 x 32 vessel crop.
 fn fixture_root() -> PathBuf {
-    PathBuf::from(
-        std::env::var("VESSEL_GRAPH_FIXTURES")
-            .unwrap_or_else(|_| "/husky/henriksson/clearmap-img/outputs".to_string()),
-    )
+    PathBuf::from(std::env::var("VESSEL_GRAPH_FIXTURES").expect("set VESSEL_GRAPH_FIXTURES"))
 }
 
 #[test]

@@ -55,6 +55,10 @@ only retained detections.
 
 ## Optimization order
 
+> Burn 0.23 removed its LibTorch backend, and the `yolo-libtorch` feature described below
+> went with it. The measurements are kept as recorded; only the CubeCL CUDA path
+> remains in current builds.
+
 1. **Use a cuDNN-class convolution backend. Completed.** The `yolo-libtorch`
    feature runs the same Burn graph through PyTorch/LibTorch 2.9 and cuDNN. Its
    model forward is about 7.5 ms per image, compared with 27-29 ms for CubeCL.

@@ -78,7 +78,7 @@ fn a_pair_without_a_common_slice_is_refused() {
 /// Two neighbouring real tiles: the measurement runs end to end on real
 /// signal and aligns most measured slices.
 #[test]
-#[ignore = "reads two light-sheet tiles (about 500 MB) from TILE_STITCHING_TILES or /husky; run with --release --ignored"]
+#[ignore = "reads two light-sheet tiles (about 500 MB) from TILE_STITCHING_TILES; run with --release --ignored"]
 fn measure_layout_runs_on_a_real_pair() {
     let root = common::real_tiles_root();
     let paths = [root.join("tile_04x05.zarr"), root.join("tile_04x06.zarr")];

@@ -737,9 +737,10 @@ fn the_cli_stitches_a_directory_and_fuses_a_box_in_the_same_frame() {
 /// The converted tiles at hand: their names give the grids, and their
 /// metadata carries no positions, so an overlap is needed (see the README).
 #[test]
-#[ignore = "reads the metadata of the OSF conversions under /husky/otherdataset/teresa/clearmap_em; run with --release --ignored"]
+#[ignore = "reads the metadata of the OSF conversions under OSF_CONVERSIONS; run with --release --ignored"]
 fn the_osf_conversions_give_their_grids_from_their_names() {
-    let root = Path::new("/husky/otherdataset/teresa/clearmap_em");
+    let root =
+        std::path::PathBuf::from(std::env::var("OSF_CONVERSIONS").expect("set OSF_CONVERSIONS"));
     let cfos = root.join("osf-cztq2/cFos");
     if !cfos.exists() {
         eprintln!("no {}; skipped", cfos.display());

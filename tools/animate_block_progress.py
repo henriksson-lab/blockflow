@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 #
-# Original work for this crate. Not translated from ClearMap.
+# Original work for this crate.
 #
 # Animate a block-ops execution log, so a schedule can be *seen*.
 #
@@ -10,7 +10,7 @@
 # way round: a crate cannot sensibly ask its own consumer for a script.
 #
 # The input is the JSON written by the crate's `export.rs` (schema
-# `clearmap-rs.block_ops.order_log`, version 1 — the name is kept stable across
+# `blockflow.order_log`, version 1 — the name is kept stable across
 # the crate extraction, because it is a wire format and consumers key on it);
 # that module's header is the contract and this script is one of its consumers.
 #
@@ -19,7 +19,7 @@
 # `--view 2d` (the default) draws the block grid flat, one square per cell, and
 # accepts **two** logs side by side. Produce the pair with:
 #
-#     cd /home/mahogny/github/claude/blockflow
+#     cd /home/mahogny/github/software/blockflow
 #     cargo run --release --bin block_progress_export -- OUTDIR [blocks-per-side]
 #
 # which writes `block_major.json` and `phase_major.json` for the same workflow
@@ -69,9 +69,8 @@
 # WHICH PYTHON
 # ------------
 # Use the **base** conda env (`python3`, /home/mahogny/miniconda3/bin/python),
-# which has manim 0.20.1. Do *not* use `clearmap-gt2` — that is the graph-tool
-# environment for ClearMap parity work and has no manim. Picking the wrong one
-# is the easy mistake here, hence this paragraph.
+# which has manim 0.20.1. Other conda environments on the
+# development machine have no manim.
 #
 #     python3 tools/animate_block_progress.py tools/sample_block_progress.json
 #
@@ -139,7 +138,7 @@ def vwidth(mobject) -> float:
 
 # --------------------------------------------------------------- the log --
 
-SCHEMA = "clearmap-rs.block_ops.order_log"
+SCHEMA = "blockflow.order_log"
 SUPPORTED_VERSION = 1
 
 # Above this many blocks, `--view 3d` refuses to start. Not a limit of the

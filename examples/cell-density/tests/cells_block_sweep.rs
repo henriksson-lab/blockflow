@@ -96,12 +96,9 @@ fn a_uint16_input_is_the_same_answer_as_its_f64_widening() {
 }
 
 /// The Brain-39L 05x06 crop used for the README's validation numbers. Needs
-/// the converted tile, by default under `/husky/otherdataset/teresa/clearmap_em`
-/// (`CELL_DENSITY_TILE` overrides it); a timing, so `--release --ignored`.
+/// `CELL_DENSITY_TILE` set to the converted tile; a timing, so `--release --ignored`.
 fn real_tile() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var("CELL_DENSITY_TILE").unwrap_or_else(|_| {
-        "/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles/tile_05x06.zarr".to_string()
-    }));
+    let path = PathBuf::from(std::env::var("CELL_DENSITY_TILE").expect("set CELL_DENSITY_TILE"));
     if path.exists() {
         Some(path)
     } else {

@@ -8,7 +8,8 @@ graph. Every step that reads a volume is planned over blocks with blockflow
 (the skeleton's thinning holds the volume, two bytes a voxel, only where that
 fits `--thin-memory-mb`); see [Out of core](#out-of-core).
 
-Originally developed as part of a ClearMap reimplementation.
+"The reference" below is an earlier Python implementation this example was
+compared with; the comparison is archived outside this repository.
 
 ## Pipeline
 
@@ -157,25 +158,21 @@ zero.
 **Dropout.** The reference never puts its network in evaluation mode, so its
 three dropout layers (p 0.15) stay on at inference: its filled mask changes
 from run to run, and it fills about half again as many voxels as the network
-in evaluation mode does (see [Validation](#deep-vessel-filling-against-the-reference)).
+in evaluation mode does .
 This port is the network in evaluation mode, deterministic.
 
-**The weights** are not part of this repository. They are the reference's
-`ClearMap/ImageProcessing/machine_learning/vessel_filling/resources/cnn_binary_vessel_filling.pth`
-(a PyTorch state dict, 1.1 MB), which the reference ships inside its GPLv3
-repository with no separate licence or terms for the weights (its `setup.py`
-says MIT, its `LICENSE` GPLv3); with that unclear for a trained model
-distributed in an MIT crate, they are read at run time from a path you give.
+**The weights** (`cnn_binary_vessel_filling.pth`, a PyTorch state dict, 1.1 MB)
+are not part of this repository. They come from a third-party GPLv3 project that
+states no separate terms for them, so they are read at run time from a path you
+give and must not be added here.
 Convert them once to safetensors (needs torch):
 
 ```sh
-python reference-clearmap/convert_weights.py \
-  .../vessel_filling/resources/cnn_binary_vessel_filling.pth cnn_binary_vessel_filling.safetensors
+python scripts/convert_weights.py \
+  cnn_binary_vessel_filling.pth cnn_binary_vessel_filling.safetensors
 ```
 
-The script checks that the file reads back equal to the state dict. The
-reference's checkout may also hold a `.safetensors` next to the `.pth`; it has
-the same tensors.
+The script checks that the file reads back equal to the state dict.
 
 **Build and run.**
 
@@ -698,7 +695,7 @@ target/release/atlas-prepare ABA_25um_2017_1_2_3_z0-256.ome.zarr \
   --reference $S/ABA_25um_2017_reference.ome.zarr \
   --hemispheres $S/ABA_25um_2017_hemispheres.ome.zarr \
   --distance-to-surface $S/ABA_25um_2017_distance_to_surface.ome.zarr \
-  --ontology ClearMap/Resources/Atlas/ABA_annotation_last.json \
+  --ontology ABA_annotation_last.json \
   --orientation 1,2,3 --crop 0:256,:,:
 ```
 
@@ -771,105 +768,22 @@ coefficient of 0.923 (37 160 voxels against 37 681). `segment_attribution` and
 `segment_residency` (ignored) time the arms and measure the resident cost per
 voxel.
 
-Per channel role, against the reference's own binarisation at each role's
-defaults (`reference-clearmap/run.sh`, outputs in
-`/husky/henriksson/lightsheet-reference/vessels`; the ignored test
-`segment_roles` compares):
-
-| volume | role | ours | reference | Dice | wall time, ours / reference |
-|---|---|---|---|---|---|
-| recorded crop, 32 x 96 x 96 | vessel | 55 565 | 55 424 | 0.984 | 2.4 s / 4.1 s |
-| recorded crop | artery | 784 | 793 | 0.971 | 0.14 s / 0.51 s |
-| tile 05x05 z 1600–1664, 64 x 256 x 256, channel 0 | vessel | 666 043 | 664 797 | 0.982 | 22.6 s / 63.0 s |
-| same region, channel 1 | artery | 83 008 | 82 428 | 0.979 | 4.0 s / 8.7 s |
-
-The binarisation alone on both sides (no smoothing or filling); the
-reference ran serially (its in-memory sink needs `processes="serial"`), ours on
-every core in one block. The recorded crop is a vessel-channel crop, so its
-artery row checks the large-vessel parameter path rather than an artery
-stain.
-
-### Deep vessel filling against the reference
-
-`reference-clearmap/run_deep_fill.sh` (outputs in
-`/husky/henriksson/lightsheet-reference/vessel-filling`; the ignored tests in
-`tests/deep_fill_reference.rs` compare) fills the same masks on both sides: our
-`segment --no-deep-fill` of tile 05x05 of osf-sa3x8, z 1600–1728, y 400–912,
-all x (128 x 512 x 404, 1.6 x 1.625 x 1.625 µm), channel 0 as `vessel` and
-channel 1 as `artery`, each channel's mask after its smooth and fill. The
-reference runs `fill_vessels` with its TubeMap parameters (`reference-clearmap/fill_vessels.py`).
-
-The network's probability, over the whole crop as one block in evaluation mode:
-
-| channel | max abs. difference | correlation | voxels on the other side of 0.5 |
-|---|---|---|---|
-| vessel (resample 1) | 5.6e-4 | 0.9999999 | 2 107 of 25.6 M |
-| artery (resample 2) | 1.8e-4 | 1.0000000 | 20 of 24.9 M |
-
-(on a 62 x 126 x 126 crop: 4.8e-7.) The filled masks (input 4 974 142 and
-678 190 voxels):
-
-| | vessel: voxels added | Dice with ours | artery: voxels added | Dice with ours |
-|---|---|---|---|---|
-| ours | 1 893 238 | | 70 147 | |
-| reference network as one block, evaluation mode | | 0.99989 * | | 0.99999 * |
-| reference `fill_vessels`, evaluation mode, CPU | 1 739 556 | 0.966 (0.983 **) | 31 762 | 0.974 (1.000 **) |
-| reference `fill_vessels` as shipped (dropout), CPU, two runs | 2 620 080, 2 638 131 | 0.911, 0.910 (0.925 **) | 47 502, 44 986 | 0.963, 0.965 |
-| reference as shipped, GPU (float16) | 2 634 042 | 0.910 | 39 706 | 0.968 |
-
-\* where the reference's output reaches; \*\* without the last 8 (16) planes
-on each axis's far side. What the reference's `fill_vessels` adds beyond the
-network: at the far faces its sink is left at zero (215 764 and 38 370 mask
-voxels dropped here), and its blocks (500 voxels, overlap 50, so two along y
-here) see less than the network's reach at the seam. Its dropout, on at
-inference, adds about half again as many voxels and changes from run to run
-(two CPU runs: Dice 0.958 with each other on the vessel channel).
-
-The graph of each pair of filled masks (united, smoothed and filled,
-skeletonised, `graph` defaults with the largest component):
-
-| filled masks | mask voxels | vertices | edges | total length |
-|---|---|---|---|---|
-| none (deep fill off) | 5 324 291 | 23 678 | 33 493 | 508.0 mm |
-| ours | 7 225 860 | 19 270 | 25 970 | 425.0 mm |
-| reference, evaluation mode | 7 054 578 | 18 361 | 24 697 | 405.6 mm |
-| reference as shipped, CPU (two runs) | 7 938 544, 7 954 797 | 16 976, 17 000 | 22 752, 22 720 | 386.8 mm, 386.8 mm |
-| reference as shipped, GPU | 7 952 128 | 17 025 | 22 792 | 387.9 mm |
-
-`segment ... --deep-fill-weights` and `graph` on the crop give ours exactly.
-Filling removes 19 % of the vertices and 16 % of the length: the hollow
-vessels' double walls skeletonise to parallel strands that the filled lumen
-replaces with one centre line.
-
-Time and peak memory of the filling alone (same machine, 40 cores, loaded by
-other jobs; the reference with torch 2.6, without `no_grad` as it runs):
-
-| | vessel | artery |
-|---|---|---|
-| ours (one block, 40 threads) | 7.2–7.7 s, 0.73 GB | 1.1–1.2 s |
-| reference CPU, 20 / 40 threads | 7.8 / 7.1 s, 8.1 GB | 0.78 / 0.69 s, 1.8 GB |
-| reference GPU (Quadro RTX 5000, float16) | 0.88 s, 2.9 GB on the GPU | 2.1 s, 0.44 GB |
-
-The whole `segment` on the crop: 104.9 s and 5.6 GB with the deep filling,
-91–93 s and 5.3 GB without.
+### Deep vessel filling: GPU and CPU
 
 **On the GPU** (Quadro RTX 5000, 16 GB, CUDA 12.8 driver; `deep-fill-cuda`,
 float32; load averages 24–31; `tests/deep_fill_reference.rs`
-`crop_gpu_against_cpu` and `reference-clearmap/fill_vessels.py --device cuda`):
+`crop_gpu_against_cpu`), on tile 05x05 of osf-sa3x8, z 1600–1728, y 400–912, all
+x (128 x 512 x 404):
 
 | | vessel | artery |
 |---|---|---|
 | ours, CPU (40 threads) | 9.3–12.1 s | 1.35–1.73 s |
 | ours, GPU, warm | 0.92–1.0 s | 0.52–0.55 s |
 | ours, GPU, first pass of the process (device opened, kernels compiled) | 3.8 s | |
-| reference GPU, float16, as shipped (dropout) | 1.1–1.5 s, 2.7 GB on the GPU | 0.67–0.68 s, 0.41 GB |
-| reference GPU, float16, evaluation mode | 0.97–0.98 s, 2.6 GB | 0.75–0.84 s, 0.40 GB |
 
 Ours on the GPU against ours on the CPU, over the crop: probability max
 difference 7.8e-7 (vessel) and 4.2e-7 (artery), mean 2.8e-8 and 1.1e-8;
-the filled masks are identical. Against the reference the GPU's numbers are
-the CPU's above (Dice 0.9660 vessel, 0.9737 artery with its `fill_vessels` in
-evaluation mode). The whole `segment` with deep filling, alternating runs
+the filled masks are identical. The whole `segment` with deep filling, alternating runs
 (wall s / CPU s / peak GB; load averages 30–60, shared with other jobs; outputs
 under `/husky/henriksson/lightsheet-reference/round3/F`):
 
@@ -885,121 +799,6 @@ voxels of the vessel channel's mask differ (of 67 M; rounding at the
 threshold), one of the united mask, and the skeleton is identical. The
 GPU's peak host memory is 0.3–0.6 GB above the CPU's: the CUDA context and
 runtime compiler.
-
-### Graph against the reference
-
-`reference-clearmap/compare_graph.sh WORK` compares our graph with the
-reference's TubeMap graph (`benchmark/clearmap/vessels.py`, `vasculature.yml`
-v3.1, no deep filling) on the same two-channel image, and runs each side's
-graph half on the other side's skeleton and mask so the differences can be
-placed: `clearmap_graph.py` is the reference's graph half on any skeleton
-(`graph_from_skeleton`, radii, artery signals, `clean_graph`,
-`reduce_graph`, its classifier) and exports its graphs as arrays;
-`compare_graph.py` matches skeleton voxels, branch and end points (one to
-one, nearest first), edges (by their matched ends, then polyline distance),
-radii, lengths, tortuosity and artery labels, and in atlas space carries
-both graphs through the same registration. Outputs for the two volumes below
-are in `/husky/henriksson/lightsheet-reference/round3/B/{smoke,region}/compare`.
-
-Volumes: the benchmark's smoke crop (tile 05x05 of osf-sa3x8, 128 x 512 x
-404) and the fused region (512 x 512 x 256, z 160:672, y 896:1408, x 320:576
-of the fused osf-sa3x8, 1.6 x 1.625 x 1.625 µm), with the pipeline's
-registration (fused -> autofluorescence -> ABA 2017 25 µm, `(1,-2,3)`) for
-the atlas part. "a / b" is ours / the reference.
-
-| region volume | 1 full | 2 graph half, our skeleton | 3 graph half, its skeleton | 4 thinning, our mask | 5 mask only |
-|---|---|---|---|---|---|
-| a vs b | ours vs reference | ours vs its graph half | ours vs its graph half | ours vs its thinning | its chain on our mask vs on its mask |
-| vertices | 61 904 / 59 953 | identical | identical | 61 904 / 60 639 | 60 639 / 59 953 |
-| edges | 89 491 / 86 987 | identical | identical | 89 491 / 88 278 | 88 278 / 86 987 |
-| total length | 1293 / 1271 mm | identical | identical | 1293 / 1287 mm | 1287 / 1271 mm |
-| skeleton voxels, exact F1 (within 3 µm) | 0.517 (0.863) | | | 0.574 (0.893) | 0.772 (0.923) |
-| branch points within 5 µm, F1 (10 µm) | 0.793 (0.842) | 1 | 1 | 0.831 (0.870) | 0.875 (0.899) |
-| matched branch points of equal degree | 0.680 | 1 | 1 | 0.730 | 0.814 |
-| edges matched by ends, F1 | 0.523 | 1 | 1 | 0.592 | 0.707 |
-| polyline length within 3 µm of the other's | 0.920 / 0.928 | 1 / 1 | 1 / 1 | 0.946 / 0.946 | 0.947 / 0.955 |
-| `artery_binary` / `artery` kappa, matched edges | 0.927 / 0.882 | 0.9992 / 0.9988 | 0.9995 / 0.9996 | 0.933 / 0.896 | 0.963 / 0.938 |
-
-The smoke crop gives the same picture (full: 31 667 / 30 253 vertices,
-567 / 549 mm, skeleton exact F1 0.522, branch F1 0.776, edges F1 0.530; on
-one skeleton both graph halves agree exactly). What each step contributes:
-
-- **Graph half: none.** On the same skeleton and mask, both directions give
-  the same vertices, edges, polylines, lengths (`length` is the sum of
-  26-neighbour steps in µm on both sides, a clique centre being the
-  per-axis median of its members, the reference's
-  `medoid_vertex_coordinates`), voxel radii and distances to the surface,
-  and differ only in the radius walk's **tie order**: both walk the ellipsoid
-  of offsets by voxel length and stop at the first background voxel
-  (`radius_measurements.search_indices_sphere`, ours
-  `RadiusSearch::new`), but within a set of equally long offsets the
-  reference takes whichever numpy's unstable `argsort` puts first and ours
-  the lexicographic first. The voxel radius is the same; the µm radius
-  differs by up to 0.03 µm on 17 % of edges (z is 1.6 µm, y and x 1.625),
-  and the per-axis offset, from which both sides take the artery search
-  radius (`floor(max(radius_units_axial + shift) / spacing)`,
-  `tube_map._set_vertex_vessel_type_expression`, ours
-  `signal::search_radii`), on 2.4 % of vertices, which moves `artery_raw`
-  on 20 % of them and `artery_binary` on 10 of 61 904. After
-  classification: 11 of 86 987 edges, in atlas space too (pair 7, with the
-  distance to the surface identical on every edge). Defensible either way;
-  the reference's choice depends on numpy's sort.
-- **Thinning: the largest single difference, and only an axis convention.**
-  Both are the Palágyi–Kuba 12-subiteration thinning with the border set
-  taken once per pass (the reference's `PK12.skeletonize_index`, ours
-  `ops::directional`), but the reference applies its rotations and lookup
-  table to `(x, y, z)` arrays and ours to `[z, y, x]`. The reference's
-  thinning of our mask with the axes handed over reversed **is our skeleton
-  voxel for voxel** (both volumes; `compare/skeleton-in-our-frame.json`). In
-  its own frame it keeps a different, equally valid medial voxel about half
-  the time: exact F1 0.57, 0.89 within 3 µm, and 1–1.5 % more branch
-  points on ours. Neither frame is more correct, but thinning in the reference's
-  frame (the orientation table permuted, or the volume transposed) would make
-  this step exact; `directional_pass_with_sources_into` already takes the
-  table.
-- **Mask: the rest.** Our final mask is a 1.9 % larger near-superset of the
-  reference's (Dice 0.982; on the smoke crop 146 k voxels only ours, 47 k
-  only theirs, mostly the vessel channel after smoothing and filling: 135 k
-  / 46 k there, against +0.2 % for the binarisation alone on the tile region above). Through
-  the reference's own thinning and graph half that becomes +1.2 % length,
-  +1.4 % branch points and +0.6 % end points (pair 5), and it is what
-  remains once the thinning frame matches.
-
-Graph-level statistics (region; smoke in brackets): length density 4562 /
-4482 mm/mm³ (5071 / 4906), branch density 155 700 / 152 100 per mm³
-(158 100 / 151 500), components 1368 / 1336 (2857 / 2829), the largest
-holding 99.0 % / 99.0 % of the length, degree histograms of the same shape
-(degree 3: 28 640 / 28 169, 4: 8 863 / 8 553, 5: 3 506 / 3 352), self-loops
-903 / 897, median edge length 12.8 µm on both, median tortuosity 1.125 on
-both. On matched edges (full pair) the median polyline distance is 1.05 µm,
-the length difference median 0, and the edge radius (`radius_units`, the
-maximum along the edge on both sides) median difference 0 (Pearson 0.94).
-No edge is a vein on either side in this cortex box: no edge reaches the
-12.5 µm vein radius with an artery intensity at or below 2500.
-
-In atlas space (both graphs through the same registration; every 8th voxel
-of the box mapped for the region volumes; ours labels identically to its own
-`annotation` column), length and branch density per region:
-
-| region | volume in box | length density, mm/mm³ | branch points per mm³ |
-|---|---|---|---|
-| SSs2/3 | 0.095 mm³ | 6525 / 6425 (+1.6 %) | 219 900 / 215 500 (+2.0 %) |
-| SSs1 | 0.051 mm³ | 7314 / 7192 (+1.7 %) | 247 900 / 243 900 (+1.7 %) |
-| SSs4 | 0.034 mm³ | 7596 / 7420 (+2.4 %) | 270 500 / 260 000 (+4.0 %) |
-| SSp-n2/3 | 0.003 mm³ | 6601 / 6421 (+2.8 %) | 224 600 / 217 900 (+3.1 %) |
-| SSs (all layers) | 0.182 mm³ | 6939 / 6818 (+1.8 %) | 236 900 / 231 400 (+2.4 %) |
-
-and by depth (distance to the surface, 2-voxel = 50 µm bins inside the
-brain) ours is 0.8–3.9 % above the reference in length density in every bin
-with the same profile (3596 / 3556 at the surface, a peak of 9168 / 9013 at
-50–100 µm, 5890 / 5774 at 200–250 µm, 7848 / 7669 at 400–450 µm). The
-reference's classifier needs the atlas's distance to the surface (it indexes
-it unconditionally); without an atlas, `clearmap_graph.py classify` passes
-that test everywhere, as `graph` does.
-
-`benchmark/checks.py vessels` reports a summary of the same comparison per
-benchmark repeat (`graph`: skeleton, branch, end point and edge F1, length
-coverage, densities; about 30–50 s on the smoke crop).
 
 ### Out of core: before and after
 

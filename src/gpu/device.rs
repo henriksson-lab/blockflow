@@ -34,16 +34,18 @@ use crate::voxels::Voxels;
 #[cfg(not(any(feature = "gpu-cuda", feature = "gpu-wgpu")))]
 compile_error!("the `gpu` feature needs a runtime: enable `gpu-cuda` or `gpu-wgpu`");
 
-/// The CubeCL runtime this build launches on: CUDA when `gpu-cuda` is on,
-/// otherwise wgpu.
-#[cfg(feature = "gpu-cuda")]
-pub type Rt = cubecl::cuda::CudaRuntime;
-#[cfg(all(feature = "gpu-wgpu", not(feature = "gpu-cuda")))]
-pub type Rt = cubecl::wgpu::WgpuRuntime;
+/// The default device of the CubeCL runtime this build launches on: CUDA when
+/// `gpu-cuda` is on, otherwise wgpu.
+fn default_device() -> cubecl::Device {
+    #[cfg(feature = "gpu-cuda")]
+    return cubecl::Device::Cuda(Default::default());
+    #[cfg(all(feature = "gpu-wgpu", not(feature = "gpu-cuda")))]
+    return cubecl::Device::Wgpu(Default::default());
+}
 
 /// The process's GPU: a CubeCL client and the budgets blocks are admitted on.
 pub struct Device {
-    client: ComputeClient<Rt>,
+    client: Client,
     total_bytes: u64,
     slots: MemoryBudget,
     memory: MemoryBudget,
@@ -52,7 +54,7 @@ pub struct Device {
 impl std::fmt::Debug for Device {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Device")
-            .field("runtime", &Rt::name(&self.client))
+            .field("runtime", &self.client.name())
             .field("total_bytes", &self.total_bytes)
             .field("budget_bytes", &self.memory.total())
             .field("tasks", &self.slots.total())
@@ -78,7 +80,7 @@ fn open() -> Option<Device> {
     if off {
         return None;
     }
-    let client = std::panic::catch_unwind(|| Rt::client(&Default::default())).ok()?;
+    let client = std::panic::catch_unwind(|| default_device().client()).ok()?;
     // CUDA's `max_page_size` is a quarter of `cuDeviceTotalMem`; on wgpu it is
     // the largest buffer, and four of them is a guess the variable overrides.
     let total_bytes = client.properties().memory.max_page_size.saturating_mul(4);
@@ -97,7 +99,7 @@ fn env_u64(name: &str) -> Option<u64> {
 }
 
 impl Device {
-    pub fn client(&self) -> &ComputeClient<Rt> {
+    pub fn client(&self) -> &Client {
         &self.client
     }
 
@@ -316,7 +318,7 @@ impl DeviceBlock {
         self.len() == 0
     }
 
-    pub(crate) fn arg(&self) -> BufferArg<Rt> {
+    pub(crate) fn arg(&self) -> BufferArg {
         // SAFETY: the handle was allocated for exactly `len` elements of this
         // block's dtype, and the kernels index it below `len`.
         unsafe { BufferArg::from_raw_parts(self.handle.clone(), self.len()) }

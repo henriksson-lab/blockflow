@@ -15,7 +15,7 @@
 //
 // ```json
 // {
-//   "schema":  "clearmap-rs.block_ops.order_log",   // exact string, identifies the format
+//   "schema":  "blockflow.order_log",   // exact string, identifies the format
 //   "version": 1,                                    // integer, bumped only on a breaking change
 //   "strategy": "greedy",                            // which Strategy produced the run
 //   "volume":  [512, 512, 512],                      // voxels, axis order as below
@@ -950,7 +950,7 @@ pub fn order_log_to_json(log: &ExecutionLog, meta: &ExportMeta) -> Value {
         .collect();
 
     json!({
-        "schema": "clearmap-rs.block_ops.order_log",
+        "schema": "blockflow.order_log",
         "version": 1,
         "strategy": meta.strategy,
         "volume": meta.volume,
@@ -1051,7 +1051,7 @@ mod tests {
         ]);
         let document = order_log_to_json(&log, &meta);
 
-        assert_eq!(document["schema"], "clearmap-rs.block_ops.order_log");
+        assert_eq!(document["schema"], "blockflow.order_log");
         assert_eq!(document["version"], 1);
         assert_eq!(document["grid"], json!([2, 1, 1]));
         assert_eq!(document["volume"], json!([16, 4, 4]));

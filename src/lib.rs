@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 //
-// Original work. Extracted from `clearmap-rs`, where this lived as
-// `parallel_processing/block_ops/` and had grown to fifteen files.
+// Original work.
 //
 // > A mistake in which chunks we fetch should cost **performance**, never
 // > **correctness**.
@@ -18,29 +17,17 @@
 // **Dependency direction, not packaging.** Inside one crate `use
 // crate::image_processing::…` is frictionless, so coupling accumulates
 // silently. Across a crate boundary every dependency is deliberate, visible in
-// `Cargo.toml`, and one-way: `blockflow` must not depend on `clearmap-rs`;
-// `clearmap-rs` depends on `blockflow`. The intended direction of travel is
+// `Cargo.toml`, and one-way: applications depend on `blockflow`,
+// never the reverse. The intended direction of travel is
 // multi-node, out-of-core execution of general image-processing pipelines, and
 // this crate is the part of that which belongs to no particular pipeline.
 //
-// What that boundary cost, and how each cost was paid
-// ---------------------------------------------------
-// | outward dependency, before | now |
-// |---|---|
-// | `clearmap_rs::{ClearMapError, Result}` | `error::Error` — three variants, because the framework only ever raised two of ClearMap's thirty, plus one for foreign backends. `clearmap-rs` converts both ways at the boundary. |
-// | `parallel_processing::region_io` | `region` — the box, the two traits and the in-memory implementations moved; the Zarr backend stayed and implements this crate's traits. The npy backend stayed too, and that decision was later reversed and counted: twenty private re-implementations of one array format. It is `npy` now. |
-// | `io::source::DataType` | `dtype::Dtype` — a byte-width tag, which is all the cost model and the cache ever wanted from it. |
-// | `block_processing::valid_boxes_tile_volume` | `tiling::boxes_tile_exactly` — **reimplemented, not moved**: the original lives in a GPL-translated file. See `tiling`'s header; `clearmap-rs` carries a test that the two agree. |
-//
-// What could **not** come, and never can
-// --------------------------------------
-// This crate is MIT; `clearmap-rs` is a translation of GPL-3.0 ClearMap. A
-// translated op is a derivative work, and relocating it does not relicense it.
-// So the adapters stayed behind: `clearmap_rs::dataflow::binarize` implements
-// `BlockOp` over that crate's translated kernels, and depends on five of its
-// image-processing modules — which is precisely the boundary this extraction
-// drew. An op written from scratch may live here. An op translated from
-// anything GPL may not, however generic it looks. See `README.md`.
+// What may not be added
+// ---------------------
+// This crate is MIT. A translated op is a derivative work, and relocating it
+// does not relicense it. An op written from scratch may live here. An op
+// translated from anything GPL may not, however generic it looks. See
+// `README.md`.
 //
 // The layers, and what each is allowed to decide
 // ----------------------------------------------

@@ -18,9 +18,9 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use burn::prelude::*;
-#[cfg(any(feature = "yolo-cuda", feature = "yolo-libtorch"))]
+#[cfg(feature = "yolo-cuda")]
 use burn::tensor::DeviceIndex;
-#[cfg(not(any(feature = "yolo-cuda", feature = "yolo-libtorch")))]
+#[cfg(not(feature = "yolo-cuda"))]
 use burn::tensor::DeviceKind;
 use image::{DynamicImage, RgbImage};
 use ngff_object_table::{
@@ -197,11 +197,9 @@ struct YoloBlockDetector {
 
 impl YoloBlockDetector {
     fn new(config: &PredictConfig, source_dtype: Dtype, origin: [usize; 2]) -> Result<Self> {
-        #[cfg(feature = "yolo-libtorch")]
-        let device = Device::libtorch_cuda(DeviceIndex::Default);
-        #[cfg(all(feature = "yolo-cuda", not(feature = "yolo-libtorch")))]
+        #[cfg(feature = "yolo-cuda")]
         let device = Device::cuda(DeviceIndex::Default);
-        #[cfg(not(any(feature = "yolo-cuda", feature = "yolo-libtorch")))]
+        #[cfg(not(feature = "yolo-cuda"))]
         let device = Device::wgpu(DeviceKind::DefaultDevice);
         let yolo_config = yolov11::train::config::Config::load(&config.config)?;
         let num_classes = yolo_config.num_classes();

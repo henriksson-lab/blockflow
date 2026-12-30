@@ -4,7 +4,7 @@
 set -euo pipefail
 port=${PORT:-9877}
 zarr_root=${ZARR_ROOT:-/husky/otherdataset/teresa/4d_elegans/zarr}
-newvolim=${NEWVOLIM:-$HOME/github/claude/newvolim}
+newvolim=${NEWVOLIM:-$HOME/github/claude/rozt}
 state=${STATE_DIR:-/tmp/rozt-elegans-state}
 cd "$newvolim"
 exec target/release/newvolim-server --bind "0.0.0.0:$port" \

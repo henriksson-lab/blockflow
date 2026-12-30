@@ -31,7 +31,7 @@ use crate::ops::ridge::Boundary;
 use crate::ops::smooth::{Gaussian, SmoothOp};
 use crate::voxels::Voxels;
 
-use super::device::{check_indexable, device, launch_shape, Rt};
+use super::device::{check_indexable, device, launch_shape};
 use super::{admit, Accelerated, DevicePolicy, GpuKernel};
 
 /// `Boundary::index` for one tap. `reflect` is comptime, so each convention is
@@ -150,7 +150,7 @@ impl GpuSmooth {
             // SAFETY: every buffer holds `n0 * n1 * n2` (or `taps`) elements and
             // the kernel indexes them only below that, guarded by `total`.
             unsafe {
-                convolve_axis::launch_unchecked::<Rt>(
+                convolve_axis::launch_unchecked(
                     client,
                     count.clone(),
                     dim,

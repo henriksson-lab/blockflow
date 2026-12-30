@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Original work for this crate.
 
-//! Deep vessel filling against the reference's, on masks of a real
-//! vasculature crop that `reference-clearmap/run_deep_fill.sh` prepared and
-//! ran the reference on. Needs the `deep-fill` feature, the converted weights
-//! (`$VESSEL_FILL_WEIGHTS`) and the reference's outputs under
+//! Deep vessel filling on masks of a real vasculature crop: a recorded
+//! probability, timing, and GPU against CPU. Needs the `deep-fill` feature, the
+//! converted weights (`$VESSEL_FILL_WEIGHTS`) and the recorded volumes under
 //! `$VESSEL_FILL_REFERENCE` (default
 //! `/husky/henriksson/lightsheet-reference/vessel-filling`).
 
@@ -104,198 +103,6 @@ fn small_crop_probability_matches_the_reference_network() {
     assert!(max < 1e-3, "max difference {max}");
 }
 
-fn count(mask: &Array3<bool>) -> usize {
-    mask.iter().filter(|set| **set).count()
-}
-
-fn dice(a: &Array3<bool>, b: &Array3<bool>) -> f64 {
-    let both = a.iter().zip(b).filter(|(x, y)| **x && **y).count();
-    2.0 * both as f64 / (count(a) + count(b)).max(1) as f64
-}
-
-/// `mask` without its last `margin` planes on each axis's far side: where the
-/// reference's sink is left at zero (its network output is shorter than its
-/// input).
-fn inner(mask: &Array3<bool>, margin: usize) -> Array3<bool> {
-    let s = mask.shape();
-    mask.slice(ndarray::s![
-        ..s[0] - margin,
-        ..s[1] - margin,
-        ..s[2] - margin
-    ])
-    .to_owned()
-}
-
-/// The two channels' filled masks united, smoothed and filled again,
-/// skeletonised and made a graph, as `segment` and `graph` do: vertices,
-/// edges and total edge length in µm.
-fn graph_of(vessel: &Array3<bool>, artery: &Array3<bool>) -> (usize, usize, f64, usize) {
-    use blockflow_vessel_graph::graph::{vessel_graph, GraphParams, Inputs};
-    use blockflow_vessel_graph::segment::{mask_steps, MaskSteps, PostProcess, SkeletonParams};
-
-    let union = ndarray::Zip::from(vessel)
-        .and(artery)
-        .map_collect(|a, b| *a || *b);
-    let shape = [union.shape()[0], union.shape()[1], union.shape()[2]];
-    let (_, mask, skeleton) = mask_steps(
-        Voxels::Bool(union),
-        &MaskSteps {
-            post: Some(PostProcess::default()),
-            skeleton: Some(SkeletonParams {
-                delete_border: true,
-                ..SkeletonParams::default()
-            }),
-        },
-        [64, 256, 256].map(|b: usize| b.min(shape[0].max(shape[1]).max(shape[2]))),
-    )
-    .unwrap();
-    let skeleton = skeleton.unwrap();
-    let artery = Voxels::Bool(artery.clone());
-    let spacing = [1.6, 1.625, 1.625];
-    let inputs = Inputs {
-        vessels: Some(&mask),
-        artery_mask: Some(&artery),
-        ..Inputs::new(&skeleton, spacing)
-    };
-    let graph = vessel_graph(&inputs, &GraphParams::default()).unwrap();
-    let (_, um) = graph.edge_lengths(spacing).unwrap();
-    let mask_voxels = mask.view::<bool>().unwrap().iter().filter(|s| **s).count();
-    (
-        graph.n_vertices(),
-        graph.n_edges(),
-        um.iter().sum(),
-        mask_voxels,
-    )
-}
-
-#[test]
-#[ignore = "needs the converted weights ($VESSEL_FILL_WEIGHTS) and the crop's masks and the \
-            reference's filled masks under $VESSEL_FILL_REFERENCE/crop, made by \
-            reference-clearmap/run_deep_fill.sh"]
-fn crop_against_the_reference() {
-    let dir = reference().join("crop");
-    let roles = [
-        ("vessel", "vessel-vessel-mask", 1usize),
-        ("artery", "vessel-artery-mask", 2),
-    ];
-    let variants = ["cpu-eval", "cpu", "cpu-2", "gpu"];
-    let mut ours_filled = Vec::new();
-    let mut theirs_filled: Vec<Vec<Option<Array3<bool>>>> = Vec::new();
-    for (role, label, resample) in roles {
-        let input: Array3<bool> = load(&dir.join("input").join(format!("{label}.npy")));
-        let shape = [input.shape()[0], input.shape()[1], input.shape()[2]];
-        let params = DeepFillParams::resampled(resample);
-        let setup = setup();
-        let started = Instant::now();
-        let filled = deep_fill(
-            Voxels::Bool(input.clone()),
-            &params,
-            &setup,
-            DeepFillOutput::Filled,
-        )
-        .unwrap()
-        .view::<bool>()
-        .unwrap()
-        .to_owned();
-        let filled_seconds = started.elapsed().as_secs_f64();
-        let started = Instant::now();
-        let probability = deep_fill(
-            Voxels::Bool(input.clone()),
-            &params,
-            &setup,
-            DeepFillOutput::Probability,
-        )
-        .unwrap()
-        .view::<f32>()
-        .unwrap()
-        .to_owned();
-        let probability_seconds = started.elapsed().as_secs_f64();
-        let n_in = count(&input);
-        println!(
-            "{role} {shape:?}, resample {resample}: input {n_in} voxels; ours fills to {} (+{}) in \
-             {filled_seconds:.2}s (probability {probability_seconds:.2}s)",
-            count(&filled),
-            count(&filled) - n_in
-        );
-        let reference_probability = dir
-            .join("clearmap")
-            .join(format!("{role}-cpu-eval/probability.npy"));
-        if reference_probability.exists() {
-            let want: Array3<f32> = load(&reference_probability);
-            let (max, r, n) = agreement(&probability, &want);
-            let flips = probability
-                .iter()
-                .zip(&want)
-                .filter(|(a, b)| !b.is_nan() && ((**a >= 0.5) != (**b >= 0.5)))
-                .count();
-            println!(
-                "  probability against the reference's network (whole crop, evaluation mode, \
-                 {n} voxels): max |diff| {max:.2e}, r {r:.7}, {flips} voxels on the other side of 0.5"
-            );
-            assert!(max < 1e-3, "{role}: probability max difference {max}");
-            // The reference's network over the crop as one block, thresholded
-            // and OR-ed with the mask as its `fill_vessels` does, where its
-            // output reaches.
-            let reached = want.mapv(|p| !p.is_nan());
-            let one_block = ndarray::Zip::from(&input)
-                .and(&want)
-                .map_collect(|m, p| *m || *p >= 0.5);
-            let ours_reached = ndarray::Zip::from(&filled)
-                .and(&reached)
-                .map_collect(|f, r| *f && *r);
-            let theirs_reached = ndarray::Zip::from(&one_block)
-                .and(&reached)
-                .map_collect(|f, r| *f && *r);
-            println!(
-                "  against that network as one block, OR the mask, where it reaches: Dice {:.5}",
-                dice(&ours_reached, &theirs_reached)
-            );
-        }
-        let mut row = Vec::new();
-        for variant in variants {
-            let path = dir
-                .join("clearmap")
-                .join(format!("{role}-{variant}/filled.npy"));
-            if !path.exists() {
-                row.push(None);
-                continue;
-            }
-            let theirs: Array3<bool> = load(&path);
-            let margin = 8 * resample;
-            println!(
-                "  reference {variant:8}: {} (+{}); Dice {:.4}, without the far {margin} planes {:.4}; \
-                 input voxels it drops {}",
-                count(&theirs),
-                count(&theirs) as i64 - n_in as i64,
-                dice(&filled, &theirs),
-                dice(&inner(&filled, margin), &inner(&theirs, margin)),
-                input.iter().zip(&theirs).filter(|(a, b)| **a && !**b).count()
-            );
-            row.push(Some(theirs));
-        }
-        ours_filled.push(filled);
-        theirs_filled.push(row);
-    }
-    let (v, e, length, mask) = graph_of(&ours_filled[0], &ours_filled[1]);
-    println!(
-        "graph, ours:             mask {mask}, {v} vertices, {e} edges, length {length:.0} µm"
-    );
-    for (index, variant) in variants.iter().enumerate() {
-        if let (Some(a), Some(b)) = (&theirs_filled[0][index], &theirs_filled[1][index]) {
-            let (v, e, length, mask) = graph_of(a, b);
-            println!(
-                "graph, reference {variant:8}: mask {mask}, {v} vertices, {e} edges, length {length:.0} µm"
-            );
-        }
-    }
-    let input_v: Array3<bool> = load(&dir.join("input/vessel-vessel-mask.npy"));
-    let input_a: Array3<bool> = load(&dir.join("input/vessel-artery-mask.npy"));
-    let (v, e, length, mask) = graph_of(&input_v, &input_a);
-    println!(
-        "graph, no deep fill:     mask {mask}, {v} vertices, {e} edges, length {length:.0} µm"
-    );
-}
-
 #[test]
 #[ignore = "timing; needs the converted weights ($VESSEL_FILL_WEIGHTS) and the crop's masks under \
             $VESSEL_FILL_REFERENCE/crop/input"]
@@ -324,6 +131,17 @@ fn crop_timing() {
             );
         }
     }
+}
+
+#[cfg(feature = "deep-fill-gpu")]
+fn count(mask: &Array3<bool>) -> usize {
+    mask.iter().filter(|set| **set).count()
+}
+
+#[cfg(feature = "deep-fill-gpu")]
+fn dice(a: &Array3<bool>, b: &Array3<bool>) -> f64 {
+    let both = a.iter().zip(b).filter(|(x, y)| **x && **y).count();
+    2.0 * both as f64 / (count(a) + count(b)).max(1) as f64
 }
 
 #[cfg(feature = "deep-fill-gpu")]

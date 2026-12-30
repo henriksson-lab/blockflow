@@ -94,15 +94,8 @@
 //
 // Provenance
 // ----------
-// `clearmap-rs` has a predicate answering the same question
-// (`parallel_processing::block_processing::valid_boxes_tile_volume`). It lives
-// inside a file translated from ClearMap and is therefore GPL-encumbered by
-// association, so this crate could not take it. It is reimplemented here from
-// the statement of the theorem above rather than copied, and `clearmap-rs`
-// carries a test asserting the two agree on every case where both are defined —
-// which is the property that matters. Where they differ, this one is stricter:
-// it rejects boxes of the wrong rank and boxes that leave the volume, both of
-// which the older predicate accepts by silently truncating a `zip`.
+// Written from the statement of the theorem above. It rejects boxes of the wrong
+// rank and boxes that leave the volume.
 
 use std::cell::Cell;
 

@@ -281,7 +281,7 @@ pub struct SegmentArgs {
     pub no_deep_fill: bool,
     /// The deep-filling network's weights, a safetensors file converted from
     /// the reference's `cnn_binary_vessel_filling.pth` by
-    /// `reference-clearmap/convert_weights.py` (default: $VESSEL_FILL_WEIGHTS).
+    /// `scripts/convert_weights.py` (default: $VESSEL_FILL_WEIGHTS).
     /// Giving it switches the deep filling on.
     #[arg(long)]
     pub deep_fill_weights: Option<PathBuf>,

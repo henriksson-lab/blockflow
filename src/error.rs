@@ -4,18 +4,14 @@
 //
 // Why this exists at all
 // ----------------------
-// The framework used to return `clearmap_rs::ClearMapError`, a thirty-variant
-// enum covering everything from Elastix invocation to npy header parsing.
-// Depending on it would have inverted the dependency this crate was extracted
-// to establish, and the whole framework raises exactly two kinds of failure
-// anyway — plus `Backend`, which deliberately carries a foreign error's message
-// rather than modelling it: this crate has no way to interpret "zarrs chunk
-// grid has no chunk at the origin" and no business trying.
+// The framework raises exactly two kinds of failure, plus `Backend`, which
+// deliberately carries a foreign error's message rather than modelling it: this
+// crate has no way to interpret "zarrs chunk grid has no chunk at the origin"
+// and no business trying.
 //
 // Conversion is the *caller's* job, and is stated once at the boundary rather
-// than at every call site: `clearmap-rs` implements `From<Error> for
-// ClearMapError` and `From<ClearMapError> for Error`, and nothing here needs to
-// know that either type exists.
+// than at every call site: an application implements the `From` conversions
+// between its own error type and this one.
 
 use std::fmt;
 

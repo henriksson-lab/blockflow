@@ -34,7 +34,7 @@ SIGNAL_TILES=""                     # directory of tiles, relative to SAMPLE_DIR
 SIGNAL_CHANNEL=0
 AUTOFLUORESCENCE=""                 # relative to SAMPLE_DIR
 ATLAS=""                            # prepared atlas (atlas-prepare), sample orientation
-ALIGNMENT_DIR=/data/henriksson/github/claude/clearmap-rs/ClearMap-py/ClearMap/Resources/Alignment
+ALIGNMENT_DIR="${ALIGNMENT_DIR:-}"   # directory of align_affine.txt and align_bspline.txt (elastix); required by register
 # stitching
 STITCH_LEVEL=1                      # level the alignment runs on
 STITCH_OVERLAP=""                   # Y,X level-0 voxels; empty: the tiles' NGFF translations

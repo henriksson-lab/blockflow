@@ -24,7 +24,7 @@ deep-fill-wgpu = ["deep-fill-gpu", "burn/wgpu", "blockflow/gpu-wgpu"]
 
 [dependencies]
 blockflow = { path = "../..", features = ["zarr"] }
-burn = { version = "0.22.0-pre.2", default-features = false, features = ["std", "flex"], optional = true }
+burn = { version = "=0.23.0-pre.4", default-features = false, features = ["std", "flex"], optional = true }
 atlas-regions = { path = "../../crates/atlas-regions", features = ["zarr"] }
 blockflow-atlas-registration = { path = "../atlas-registration" }
 clap = { version = "4.5", features = ["derive"] }

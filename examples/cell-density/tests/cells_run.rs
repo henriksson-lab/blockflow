@@ -92,14 +92,12 @@ fn an_invalid_parameter_point_is_refused_before_the_run() {
 }
 
 /// The README's validation crop: Brain-39L tile 05x06, level 0, channel 0,
-/// `z 1792..2048, y 640..1024, x 16..400`. Needs the converted tile under
-/// `/husky/otherdataset/teresa/clearmap_em` (or `CELL_DENSITY_TILE`).
+/// `z 1792..2048, y 640..1024, x 16..400`. Needs `CELL_DENSITY_TILE` set
+/// to the converted tile.
 #[test]
 #[ignore = "reads a real tile (CELL_DENSITY_TILE); run with --release --ignored"]
 fn a_run_over_a_real_crop() {
-    let tile = PathBuf::from(std::env::var("CELL_DENSITY_TILE").unwrap_or_else(|_| {
-        "/husky/otherdataset/teresa/clearmap_em/osf-sa3x8/tiles/tile_05x06.zarr".to_string()
-    }));
+    let tile = PathBuf::from(std::env::var("CELL_DENSITY_TILE").expect("set CELL_DENSITY_TILE"));
     if !tile.exists() {
         eprintln!("skipping: {} is not on this machine", tile.display());
         return;

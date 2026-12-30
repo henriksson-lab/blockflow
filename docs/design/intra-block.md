@@ -4,7 +4,7 @@
 of parallelism here is the block, a sibling implementation threads the inside of
 one instead, and would that pay. It is measurement and a design that others can
 build from. **Nothing in `src/` was changed to take these figures** — the
-threading is a harness in `clearmap-ng/tests/intra_block.rs`, which slices a
+threading is a harness in an application outside this repository, which slices a
 shipped op from outside the crate through its public `ArrayView3` /
 `ArrayViewMut3` signature. That this was possible at all is the first finding.*
 
@@ -33,8 +33,7 @@ Consequences, and they are not decoration:
   a way wall time is not, and the strongest result in this note (§3) is one that
   only appears there.
 
-The op is `clearmap_ng::vesselize::tubeness_into` at ClearMap's own
-`TubifyOptions::default()` — a truncated separable Gaussian at `sigma = 1.0`, a
+The op is that application's tubeness filter at its default options — a truncated separable Gaussian at `sigma = 1.0`, a
 second-difference Hessian, a closed-form eigenvalue solve, and a fold. Its reach
 is `gaussian_radius(1.0) + 1 = 5` planes. It was chosen because it is the arm
 that dominates this pipeline's binarisation and because the sibling's version of
@@ -113,8 +112,7 @@ term. Threads cost exactly the redundant arithmetic the halo creates and nothing
 else.
 
 This is the same conclusion the session log kept outside this repository reached
-from the other side — `clearmap-rs/forme2.md` §28, which is not part of this
-crate and is named here only so the provenance is followable — *"It
+from the other side — *"It
 is redundant work, not contention. If workers contended for memory the
 all-workers time would rise as blocks were added; it does not"* — and it
 **refutes the mechanism** offered elsewhere in the record for why 21 blocks on a
@@ -183,7 +181,7 @@ by signature (`fn apply(&self, input: &Voxels, out: &mut Voxels, ...)`).
 
 `unsafe` is needed for exactly one shape: an op that **reads and writes the same
 buffer**, where the write set of one thread interleaves with the read set of
-another. `clearmap-rs`'s `gaussian_filter_3d` is that case and is the model for
+another. An in-place 3-D Gaussian filter is that case and is the model for
 how to state it — its `SharedVolume` carries a raw pointer with `Send`/`Sync`
 impls, and the invariant is written at the construction site rather than at the
 type: *the caller hands each task a disjoint index set; every element is read by
@@ -321,12 +319,7 @@ Read across and down:
 * **One block: 4.6-5.4x, and it is the whole of the case for the feature.** A
   stage that plans to one block has thirty-nine parked workers and no other way
   to use them. This is the regime the outside session log already names — *"this
-  only bites when block count < core count"*, in `clearmap-rs/forme.md` under the
-  heading *"And none of the 19x was parallelism"*. That file is not part of this
-  crate and is named here only so the provenance is followable; it is cited by
-  heading rather than by line because it is a live document that has been
-  rewritten several times under this one, and a line number would rot silently
-  where a heading does not. Two stages have now been measured in the regime
+  only bites when block count < core count"*. Two stages have now been measured in the regime
   independently (`vesselize` here; the cells `maxima` chain reported alongside).
 * **Four blocks: 1.85-1.99x, peaking at four threads each and falling after.**
   The halo is being paid twice, once by the block cut and once by the slab cut,
@@ -489,7 +482,7 @@ been caught by already.
 
 ---
 
-*Harnesses: `clearmap-ng/tests/intra_block.rs` (`cargo test --release --test
+*Harnesses: `intra_block.rs`, outside this repository (`cargo test --release --test
 intra_block -- --ignored --nocapture`; `INTRA_BLOCK_EDGE`, `INTRA_BLOCK_ROUNDS`
 and `INTRA_BLOCK_BUDGET` set the geometry). The two non-ignored tests in it are
 the bit-identity control and the halo arithmetic, and they run in the default

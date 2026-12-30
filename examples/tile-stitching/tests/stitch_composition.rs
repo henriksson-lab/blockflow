@@ -310,7 +310,7 @@ fn the_ome_zarr_round_trip_stitches_the_scene() {
 
 /// Two neighbouring real tiles, 240 planes of each, stitched end to end.
 #[test]
-#[ignore = "reads two light-sheet tiles (about 500 MB) from TILE_STITCHING_TILES or /husky and fuses about 460 MB; run with --release --ignored"]
+#[ignore = "reads two light-sheet tiles (about 500 MB) from TILE_STITCHING_TILES and fuses about 460 MB; run with --release --ignored"]
 fn a_real_pair_is_stitched_end_to_end() {
     let root = common::real_tiles_root();
     let paths = [root.join("tile_04x05.zarr"), root.join("tile_04x06.zarr")];

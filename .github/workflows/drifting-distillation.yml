@@ -8,7 +8,6 @@ on:
       - 'src/bin/blockflow_drifting_export.rs'
       - 'tests/drifting_adapter.rs'
       - 'src/ome_zarr.rs'
-      - 'vendor/burn-tch/**'
       - 'Cargo.toml'
       - '.github/workflows/drifting-distillation.yml'
   pull_request:
@@ -19,7 +18,6 @@ on:
       - 'src/bin/blockflow_drifting_export.rs'
       - 'tests/drifting_adapter.rs'
       - 'src/ome_zarr.rs'
-      - 'vendor/burn-tch/**'
       - 'Cargo.toml'
       - '.github/workflows/drifting-distillation.yml'
   workflow_dispatch:
@@ -51,7 +49,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: Linux-drifting-torch210-${{ hashFiles('Cargo.toml', 'crates/drifting-distillation/Cargo.toml', 'crates/drifting-distillation/build.rs', 'vendor/burn-tch/Cargo.toml') }}
+          key: Linux-drifting-torch210-${{ hashFiles('Cargo.toml', 'crates/drifting-distillation/Cargo.toml', 'crates/drifting-distillation/build.rs') }}
           restore-keys: Linux-drifting-torch210-
       - name: Release tests against committed numerical oracles
         run: >-
@@ -60,10 +58,5 @@ jobs:
 
       - name: Blockflow patch selection and export
         run: cargo test --release -p blockflow --features zarr --test drifting_adapter
-      - name: Burn shared LibTorch compatibility
-        run: >-
-          python crates/drifting-distillation/tools/with_libtorch.py
-          cargo test --release -p burn-tch --lib
-
       - name: Float interchange format
         run: cargo test --release -p blockflow-image-dataset --all-targets

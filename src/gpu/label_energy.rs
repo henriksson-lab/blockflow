@@ -37,7 +37,7 @@ use ndarray::{Array3, ArrayView3};
 
 use crate::dtype::Dtype;
 use crate::error::{ensure, Error, Result};
-use crate::gpu::device::{check_indexable, device, launch_shape, Device, DeviceBlock, Rt};
+use crate::gpu::device::{check_indexable, device, launch_shape, Device, DeviceBlock};
 use crate::gpu::{admit, Accelerated, DevicePolicy, GpuKernel};
 use crate::op::{Anchor, SourceInputs};
 use crate::ops::label_energy::{
@@ -613,7 +613,7 @@ pub fn label_energy_sweeps_gpu(
     let voxels = shape.iter().product::<usize>();
     let arg_u32 = |handle: &Handle, len: usize| unsafe {
         // SAFETY: each handle was allocated for `len` four-byte elements.
-        BufferArg::<Rt>::from_raw_parts(handle.clone(), len)
+        BufferArg::from_raw_parts(handle.clone(), len)
     };
     let [n0, n1, n2] = shape.map(|n| n as u32);
     let origin = at.offset.map(|o| o as u32);
@@ -644,7 +644,7 @@ pub fn label_energy_sweeps_gpu(
             // tables below their lengths (edge rows and `p` levels are in
             // range by construction), and the counters at `2 * slot + 1`.
             unsafe {
-                sweep_class_kernel::launch_unchecked::<Rt>(
+                sweep_class_kernel::launch_unchecked(
                     client,
                     count,
                     dim,

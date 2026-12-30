@@ -77,17 +77,10 @@ fn points_along_a_polyline_get_regions_sides_and_a_minimum_distance() {
 /// The shipped Allen region tree.
 ///
 /// Needs `ABA_annotation_last.jsonl`; set `ATLAS_REGIONS_TREE` to its path.
-/// The default is where it sat on the development machine.
 #[test]
 #[ignore = "needs the shipped ABA_annotation_last.jsonl (set ATLAS_REGIONS_TREE)"]
 fn the_shipped_allen_tree_loads_and_collapses() {
-    let path = std::env::var("ATLAS_REGIONS_TREE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(
-                "/husky/otherdataset/teresa/clearmap_em/downloads/atlas/clearmap-work/ABA_annotation_last.jsonl",
-            )
-        });
+    let path = PathBuf::from(std::env::var("ATLAS_REGIONS_TREE").expect("set ATLAS_REGIONS_TREE"));
     let tree = Ontology::from_jsonl_file(&path).unwrap();
     assert_eq!(tree.len(), 1328);
     assert_eq!(tree.acronym(0), Some("universe"));
@@ -127,14 +120,9 @@ fn the_shipped_allen_tree_loads_and_collapses() {
 #[test]
 #[ignore = "needs the shipped ABA_annotation_last.json (set ATLAS_REGIONS_NESTED_TREE)"]
 fn the_nested_allen_tree_agrees_with_the_json_lines_copy() {
-    let nested_path = std::env::var("ATLAS_REGIONS_NESTED_TREE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            PathBuf::from(
-                "/data/henriksson/github/claude/clearmap-rs/ClearMap-py/ClearMap/Resources/Atlas/\
-                 ABA_annotation_last.json",
-            )
-        });
+    let nested_path = PathBuf::from(
+        std::env::var("ATLAS_REGIONS_NESTED_TREE").expect("set ATLAS_REGIONS_NESTED_TREE"),
+    );
     let nested = Ontology::from_ontology_json_file(&nested_path, OntologyLevel::TreeDepth).unwrap();
     let lines = Ontology::from_jsonl_file(nested_path.with_extension("jsonl")).unwrap();
     assert_eq!(nested.len(), 1328);
