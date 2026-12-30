@@ -1,0 +1,31 @@
+schema_version = 1
+
+[input]
+format = "stitched_tiffs"
+path = "slide-a"
+colors = "ACGT"
+
+[input.grid]
+tile_size_xy = [2000, 2000]
+tiles_xy = [3, 2]
+cycles = [
+  { dapi = "base1_c1.tif", signals = ["base1_c2.tif", "base1_c3.tif", "base1_c4.tif", "base1_c5.tif"] },
+  { dapi = "base2_c1.tif", signals = ["base2_c2.tif", "base2_c3.tif", "base2_c4.tif", "base2_c5.tif"] },
+  { dapi = "base3_c1.tif", signals = ["base3_c2.tif", "base3_c3.tif", "base3_c4.tif", "base3_c5.tif"] },
+  { dapi = "base4_c1.tif", signals = ["base4_c2.tif", "base4_c3.tif", "base4_c4.tif", "base4_c5.tif"] },
+]
+
+[registration]
+mode = "dapi_translation"
+
+[placement]
+mode = "spacetx_pixel_bounds"
+clip_padding = true
+
+[assignment]
+codebook = "slide-a/ID_NatMeth.csv"
+
+[output]
+image = "slide-a.ome.zarr"
+reference_tiff = "slide-a/DO_c2.tif"
+layer = "iss_spots"

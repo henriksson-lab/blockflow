@@ -5,10 +5,14 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use blockflow::ome_zarr::OmeImage;
+use blockflow::ome_zarr::resolve_ome_image_group;
+use blockflow::zarr_env::{PyramidSpec, ZarrEnvironment};
+use blockflow::Voxels;
+use ndarray::Array3;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::grid::{self, Grid};
 use crate::{Args, Coordinates, Spot, DEFAULT_ANCHOR_MINIMUM, DEFAULT_THRESHOLD};
 
 #[derive(Deserialize, Serialize)]
@@ -30,6 +34,7 @@ struct Input {
     format: InputFormat,
     path: PathBuf,
     colors: String,
+    grid: Option<Grid>,
     #[serde(default)]
     fields: Vec<String>,
 }
@@ -38,6 +43,7 @@ struct Input {
 #[serde(rename_all = "snake_case")]
 enum InputFormat {
     Spacetx,
+    StitchedTiffs,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -77,6 +83,7 @@ struct Assignment {
 #[serde(deny_unknown_fields)]
 struct Output {
     image: PathBuf,
+    reference_tiff: Option<PathBuf>,
     layer: String,
 }
 
@@ -101,7 +108,16 @@ impl Default for Detection {
 }
 
 impl Manifest {
-    pub(crate) fn load(path: &Path, inputs: &mut InputFiles) -> Result<(Self, Args)> {
+    fn excluded_grid_field(&self, field: &str) -> bool {
+        matches!(self.input.format, InputFormat::StitchedTiffs)
+            && !self.input.fields.is_empty()
+            && !self.input.fields.iter().any(|name| name == field)
+    }
+
+    pub(crate) fn load(
+        path: &Path,
+        inputs: &mut InputFiles,
+    ) -> Result<(Self, Args, Option<tempfile::TempDir>)> {
         let path = path
             .canonicalize()
             .with_context(|| format!("locating {}", path.display()))?;
@@ -118,11 +134,23 @@ impl Manifest {
         manifest.input.path = base.join(&manifest.input.path);
         manifest.assignment.codebook = base.join(&manifest.assignment.codebook);
         manifest.output.image = base.join(&manifest.output.image);
+        if let Some(reference) = &mut manifest.output.reference_tiff {
+            *reference = base.join(&*reference);
+        }
         for anchor in manifest.detection.anchors.values_mut() {
             *anchor = base.join(&*anchor);
         }
+        let register = matches!(
+            manifest.registration.mode,
+            RegistrationMode::DapiTranslation
+        );
+        let mut prepared = None;
         let experiment = match manifest.input.format {
             InputFormat::Spacetx => {
+                ensure!(
+                    manifest.input.grid.is_none(),
+                    "input.grid applies only to stitched_tiffs"
+                );
                 ensure!(
                     manifest
                         .input
@@ -139,6 +167,29 @@ impl Manifest {
                     .context("experiment directory is missing")?
                     .to_owned()
             }
+            InputFormat::StitchedTiffs => {
+                let grid = manifest
+                    .input
+                    .grid
+                    .as_ref()
+                    .context("stitched_tiffs requires input.grid")?;
+                let temp = tempfile::Builder::new()
+                    .prefix("blockflow-iss-tiles-")
+                    .tempdir()?;
+                grid::prepare(
+                    grid,
+                    &manifest.input.path,
+                    temp.path(),
+                    manifest.input.colors.chars().count(),
+                    register,
+                    &manifest.input.fields,
+                    inputs,
+                )?;
+                let path = temp.path().canonicalize()?;
+                inputs.generated.push(path.clone());
+                prepared = Some(temp);
+                path
+            }
         };
         let args = Args {
             run_manifest: None,
@@ -147,17 +198,14 @@ impl Manifest {
             fov: manifest.input.fields.clone(),
             colors: manifest.input.colors.clone(),
             threshold: manifest.detection.threshold,
-            register: matches!(
-                manifest.registration.mode,
-                RegistrationMode::DapiTranslation
-            ),
+            register,
             anchor: None,
             anchor_minimum: manifest.detection.anchor_minimum,
             peak_calls: manifest.detection.peak_calls,
             reference: None,
             match_radius: crate::DEFAULT_MATCH_RADIUS,
         };
-        Ok((manifest, args))
+        Ok((manifest, args, prepared))
     }
 }
 
@@ -165,14 +213,18 @@ impl Manifest {
 pub(crate) struct InputFiles {
     pub(crate) capture: bool,
     hashes: BTreeMap<PathBuf, String>,
+    generated: Vec<PathBuf>,
 }
 
 impl InputFiles {
     pub(crate) fn read(&mut self, path: &Path) -> Result<Vec<u8>> {
         let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         if self.capture {
-            let hash = format!("{:x}", Sha256::digest(&bytes));
             let path = path.canonicalize()?;
+            if self.generated.iter().any(|root| path.starts_with(root)) {
+                return Ok(bytes);
+            }
+            let hash = format!("{:x}", Sha256::digest(&bytes));
             if let Some(previous) = self.hashes.insert(path.clone(), hash.clone()) {
                 ensure!(
                     previous == hash,
@@ -272,6 +324,7 @@ pub(crate) struct Publication {
     codebook: Codebook,
     shape_xy: [usize; 2],
     reference_root: PathBuf,
+    staged_reference: Option<tempfile::TempDir>,
     destination: PathBuf,
     staging: tempfile::TempDir,
     writer: csv::Writer<File>,
@@ -288,14 +341,14 @@ impl Publication {
         if let Placement::FieldOrigins { origins, .. } = &manifest.placement {
             for field in origins.keys() {
                 ensure!(
-                    fields.contains_key(field),
+                    fields.contains_key(field) || manifest.excluded_grid_field(field),
                     "placement names unknown field {field}"
                 );
             }
         }
         for field in manifest.detection.anchors.keys() {
             ensure!(
-                fields.contains_key(field),
+                fields.contains_key(field) || manifest.excluded_grid_field(field),
                 "anchor names unknown field {field}"
             );
         }
@@ -309,21 +362,16 @@ impl Publication {
             !layer.is_empty() && !layer.starts_with('.') && !layer.contains(['/', '\\']),
             "output.layer must be a non-hidden directory name"
         );
-        let image =
-            OmeImage::open(&manifest.output.image).context("opening registered reference image")?;
-        let level = image.dataset(0)?;
-        let x = image.axis("x").context("reference image has no x axis")?;
-        let y = image.axis("y").context("reference image has no y axis")?;
-        let shape_xy = [level.shape[x], level.shape[y]];
-        ensure!(!shape_xy.contains(&0), "reference image is empty");
-        let reference_root = image.root().canonicalize()?;
-        let (group_metadata, array_metadata) = if image.zarr_format() == 3 {
-            ("zarr.json", "zarr.json")
+        let staged_reference = if let Some(source) = &manifest.output.reference_tiff {
+            Some(create_reference(source, &manifest.output.image, inputs)?)
         } else {
-            (".zattrs", ".zarray")
+            None
         };
-        inputs.read(&reference_root.join(group_metadata))?;
-        inputs.read(&reference_root.join(&level.path).join(array_metadata))?;
+        let open_path = staged_reference
+            .as_ref()
+            .map(tempfile::TempDir::path)
+            .unwrap_or(&manifest.output.image);
+        let (reference_root, shape_xy) = reference_geometry(open_path, inputs)?;
         let destination = reference_root.join("tables").join(layer);
         ensure_available(&destination)?;
         // RoZT discovers children of tables/, so stage elsewhere on the image filesystem.
@@ -349,6 +397,7 @@ impl Publication {
             codebook,
             shape_xy,
             reference_root,
+            staged_reference,
             destination,
             staging,
             writer,
@@ -451,6 +500,7 @@ impl Publication {
             manifest,
             shape_xy,
             reference_root,
+            staged_reference,
             destination,
             staging,
             mut writer,
@@ -468,7 +518,7 @@ impl Publication {
                 "schema_version": 1,
                 "blockflow_iss_version": env!("CARGO_PKG_VERSION"),
                 "coordinate_system": "zero-based reference level-zero pixel centers",
-                "reference_image": reference_root,
+                "reference_image": if staged_reference.is_some() { &manifest.output.image } else { &reference_root },
                 "reference_shape_xy": shape_xy,
                 "settings": manifest,
                 "input_sha256": inputs.hashes,
@@ -485,9 +535,118 @@ impl Publication {
         // A concurrent successful publisher creates a nonempty directory. Rename cannot replace it.
         fs::rename(staging.path(), &destination)
             .with_context(|| format!("publishing {}", destination.display()))?;
-        println!("Published {written} spots to {}", destination.display());
+        if let Some(reference) = staged_reference {
+            ensure_available(&manifest.output.image)?;
+            fs::rename(reference.path(), &manifest.output.image)
+                .with_context(|| format!("publishing {}", manifest.output.image.display()))?;
+            println!(
+                "Published {written} spots to {}",
+                manifest
+                    .output
+                    .image
+                    .join("tables")
+                    .join(&manifest.output.layer)
+                    .display()
+            );
+        } else {
+            println!("Published {written} spots to {}", destination.display());
+        }
         Ok(())
     }
+}
+
+fn create_reference(
+    source: &Path,
+    image: &Path,
+    inputs: &mut InputFiles,
+) -> Result<tempfile::TempDir> {
+    ensure_available(image)?;
+    let parent = image
+        .parent()
+        .context("output image needs a parent directory")?;
+    fs::create_dir_all(parent)?;
+    let stage = tempfile::Builder::new()
+        .prefix(".iss-reference-")
+        .tempdir_in(parent)?;
+    let ([width, height], pixels) = grid::read_plane(source, inputs)?;
+    let mut smallest = width.min(height);
+    let mut levels = Vec::new();
+    while smallest > 256 {
+        levels.push([1, 2, 2]);
+        smallest /= 2;
+    }
+    let spec = PyramidSpec::new(levels)?.with_chunk([1, 256, 256]);
+    let input = Voxels::U16(Array3::from_shape_vec((1, height, width), pixels)?);
+    ZarrEnvironment::build_multiscale(stage.path(), &input, &spec)?;
+    inputs.generated.push(stage.path().canonicalize()?);
+    Ok(stage)
+}
+
+// A projected reference can omit z, so read the level-zero x and y axes.
+fn reference_geometry(path: &Path, inputs: &mut InputFiles) -> Result<(PathBuf, [usize; 2])> {
+    let root = resolve_ome_image_group(path)
+        .context("opening registered reference image")?
+        .canonicalize()?;
+    let (group_file, array_file) = if root.join("zarr.json").is_file() {
+        ("zarr.json", "zarr.json")
+    } else {
+        (".zattrs", ".zarray")
+    };
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&inputs.read(&root.join(group_file))?)?;
+    let attrs = metadata.get("attributes").unwrap_or(&metadata);
+    let scale = attrs
+        .pointer("/ome/multiscales/0")
+        .or_else(|| attrs.pointer("/multiscales/0"))
+        .context("reference image has no multiscales")?;
+    let axes = scale
+        .get("axes")
+        .or_else(|| scale.pointer("/coordinateSystems/0/axes"))
+        .and_then(serde_json::Value::as_array)
+        .context("reference image has no axes")?;
+    let level = scale
+        .pointer("/datasets/0/path")
+        .and_then(serde_json::Value::as_str)
+        .context("reference image has no level zero")?;
+    let path = Path::new(level);
+    ensure!(
+        !level.is_empty()
+            && path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))),
+        "reference level zero requires a relative dataset path"
+    );
+    let array: serde_json::Value =
+        serde_json::from_slice(&inputs.read(&root.join(path).join(array_file))?)?;
+    let shape = array
+        .get("shape")
+        .and_then(serde_json::Value::as_array)
+        .context("reference array has no shape")?;
+    ensure!(
+        shape.len() == axes.len(),
+        "reference array rank differs from axis count"
+    );
+    let axis_size = |name| -> Result<usize> {
+        let mut matches = axes.iter().enumerate().filter(|(_, axis)| {
+            axis.as_str()
+                .or_else(|| axis.get("name").and_then(serde_json::Value::as_str))
+                .is_some_and(|axis_name| axis_name.eq_ignore_ascii_case(name))
+        });
+        let (index, _) = matches
+            .next()
+            .with_context(|| format!("reference image has no {name} axis"))?;
+        ensure!(
+            matches.next().is_none(),
+            "reference image has duplicate {name} axes"
+        );
+        let length = shape[index]
+            .as_u64()
+            .and_then(|size| usize::try_from(size).ok())
+            .with_context(|| format!("invalid {name} axis length"))?;
+        ensure!(length > 0, "reference {name} axis is empty");
+        Ok(length)
+    };
+    Ok((root, [axis_size("x")?, axis_size("y")?]))
 }
 
 fn ensure_available(path: &Path) -> Result<()> {

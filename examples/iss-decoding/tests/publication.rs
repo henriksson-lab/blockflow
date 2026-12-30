@@ -215,3 +215,67 @@ origins = { left = [0, 0], right = [64, 0] }"#,
     );
     Ok(())
 }
+
+#[test]
+fn stitched_tiffs_publish_image_and_table_in_one_run() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    make_fixture(root.path())?;
+    let path = root.path().join("native.toml");
+    fs::write(
+        &path,
+        r#"schema_version = 1
+
+[input]
+format = "stitched_tiffs"
+path = "tiles"
+colors = "AC"
+
+[input.grid]
+tile_size_xy = [32, 32]
+tiles_xy = [1, 1]
+cycles = [
+  { signals = ["right-0-0.tif", "right-0-1.tif"] },
+  { signals = ["right-1-0.tif", "right-1-1.tif"] },
+]
+
+[registration]
+mode = "already_aligned"
+
+[placement]
+mode = "spacetx_pixel_bounds"
+
+[assignment]
+codebook = "codebook.csv"
+
+[output]
+image = "native.ome.zarr"
+reference_tiff = "tiles/right-0-0.tif"
+layer = "iss_spots"
+"#,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_blockflow-iss"))
+        .arg("--run-manifest")
+        .arg(&path)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let image = root.path().join("native.ome.zarr");
+    assert!(image.join("0/zarr.json").is_file());
+    let layer = image.join("tables/iss_spots");
+    let mut reader = csv::Reader::from_path(layer.join("table.csv"))?;
+    let rows = reader.records().collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows
+        .iter()
+        .any(|row| &row[1] == "8" && &row[2] == "16" && &row[5] == "AC"));
+    let report: Value = serde_json::from_slice(&fs::read(layer.join("run.json"))?)?;
+    assert_eq!(report["reference_image"], json!(image));
+    let hashes = report["input_sha256"].as_object().unwrap();
+    assert_eq!(hashes.len(), 6);
+    assert!(hashes.keys().any(|path| path.ends_with("right-0-0.tif")));
+    Ok(())
+}

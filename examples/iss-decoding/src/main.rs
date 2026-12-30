@@ -17,6 +17,7 @@ use ndarray::{Array2, Array3, Axis, Zip};
 use serde::{Deserialize, Serialize};
 use tiff::decoder::{Decoder, DecodingResult};
 
+mod grid;
 mod run;
 
 use run::{FieldGeometry, InputFiles, Manifest, Publication};
@@ -565,12 +566,12 @@ fn main() -> Result<()> {
     let parsed = Args::parse();
     ensure!(!cfg!(debug_assertions), "run the example with --release");
     let mut inputs = InputFiles::default();
-    let (manifest, args) = if let Some(path) = &parsed.run_manifest {
+    let (manifest, args, _prepared) = if let Some(path) = &parsed.run_manifest {
         inputs.capture = true;
-        let (manifest, args) = Manifest::load(path, &mut inputs)?;
-        (Some(manifest), args)
+        let (manifest, args, prepared) = Manifest::load(path, &mut inputs)?;
+        (Some(manifest), args, prepared)
     } else {
-        (None, parsed)
+        (None, parsed, None)
     };
     ensure!(
         args.threshold.is_finite() && args.threshold > 0.0,
