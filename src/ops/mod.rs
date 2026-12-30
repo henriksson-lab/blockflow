@@ -381,6 +381,8 @@ pub mod reconstruct;
 pub mod regional;
 pub mod resample;
 pub mod ridge;
+/// Source bytes for recording the compiled ridge implementation in experiment archives.
+pub const RIDGE_SOURCE: &[u8] = include_bytes!("ridge.rs");
 pub mod rows;
 /// **BSD-3-Clause, not this crate's MIT.** A translation of scikit-image's
 /// seeded watershed, kept in a file of its own so the notice travels with it;
@@ -845,6 +847,8 @@ pub use watershed::{
 /// sweeps and a pointwise finish. `ops::watershed`'s "a caller who wants a
 /// distance-transform watershed passes the distance" is what this supplies.
 pub mod distance;
+/// Source bytes for recording the compiled distance implementation in experiment archives.
+pub const DISTANCE_SOURCE: &[u8] = include_bytes!("distance.rs");
 pub use distance::{
     append_to as append_distance, brute_force_distance, chamfer_distance,
     cost_report as distance_cost_report, distance_transform, plan as distance_plan,
