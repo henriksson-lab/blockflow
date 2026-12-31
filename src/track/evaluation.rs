@@ -25,7 +25,13 @@ fn metric<T: Ord>(reference: &BTreeSet<T>, predicted: &BTreeSet<T>) -> Associati
     let tp = reference.intersection(predicted).count();
     let fp = predicted.len() - tp;
     let fn_ = reference.len() - tp;
-    let ratio = |a: usize, b: usize| (b > 0).then(|| a as f64 / b as f64);
+    let ratio = |a: usize, b: usize| {
+        if b > 0 {
+            Some(a as f64 / b as f64)
+        } else {
+            None
+        }
+    };
     AssociationMetric {
         true_positive: tp,
         false_positive: fp,

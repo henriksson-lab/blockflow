@@ -22,7 +22,7 @@
 //!
 //! One `Vec<Node>` for the whole forest, with a root index per tree. A node is
 //! 24 bytes and carries a feature column, a threshold, and two child indices; a
-//! leaf is marked by [`LEAF`](crate::forest::LEAF) in its feature field and its
+//! leaf is marked by [`LEAF`] in its feature field and its
 //! `left` becomes an offset into the forest's flat vote array.
 //!
 //! **Every child index is strictly greater than its parent's.** That is checked

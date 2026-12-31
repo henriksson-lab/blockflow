@@ -25,7 +25,7 @@
 //! Every entrant is scored twice, and the finding is the *disagreement*:
 //!
 //! * [`Verdict::priced_ns`](crate::arena::Verdict::priced_ns) — the **planner's own objective**, the sum over
-//!   phases of [`phase_price`](crate::strategy::phase_price)'s makespan. This is not a re-implementation of
+//!   phases of [`phase_price`]'s makespan. This is not a re-implementation of
 //!   it: `PhasePricer` calls the same function while it sweeps candidates, so a
 //!   change to the objective moves both sides of this comparison at once. What
 //!   the arena adds is the ability to apply it to a plan the search did *not*
@@ -40,7 +40,7 @@
 //! regret of `1.0` says the model picked the simulator's winner. Nothing here
 //! asserts that it does.
 //!
-//! Each [`Verdict`](crate::arena::Verdict) also states whether the entrant was
+//! Each [`Verdict`] also states whether the entrant was
 //! admissible under its own constraints. Inadmissible entrants keep their
 //! prices and simulated outcomes in the table, but winner selection skips them,
 //! so a faster-looking plan can be shown and rejected in the same report.
@@ -70,7 +70,7 @@
 //! traversal per image read, writing the image after it. A fragment phase owns
 //! no slots and reads no image that way, so pricing one with the pixel rule
 //! would be inventing a number for the half of the comparison that is supposed
-//! to be the planner's. [`price_plan`](crate::arena::price_plan) refuses such a
+//! to be the planner's. [`price_plan`] refuses such a
 //! phase rather than charging it something. `simulate` itself is happy with
 //! fragment and iterative work, so what this file would need to judge one is an
 //! objective to compare against, which the planner does not have.
@@ -219,7 +219,11 @@ impl Judgement {
     pub fn regret(&self) -> Option<f64> {
         let picked = self.model_pick()?.simulated_ns();
         let best = self.simulated_pick()?.simulated_ns();
-        (best > 0.0).then(|| picked / best)
+        if best > 0.0 {
+            Some(picked / best)
+        } else {
+            None
+        }
     }
 
     /// Pairs the two judges order differently, as `(cheaper by the model,

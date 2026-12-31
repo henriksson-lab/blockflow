@@ -638,8 +638,11 @@ impl Fold {
             })
             .collect();
         let percent = ratio(completed, total);
-        let eta_ms = (percent > 0.0 && percent < 1.0)
-            .then(|| ((self.elapsed_ms as f64) * (1.0 - percent) / percent) as u64);
+        let eta_ms = if percent > 0.0 && percent < 1.0 {
+            Some((self.elapsed_ms as f64 * (1.0 - percent) / percent) as u64)
+        } else {
+            None
+        };
         Some(RunProgress {
             header,
             phases,

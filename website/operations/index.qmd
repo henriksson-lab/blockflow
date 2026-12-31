@@ -84,6 +84,7 @@ eigensystems and support-weighted tensors are exported by `structure_tensor`.
 | `ops::deconvolution` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#deconvolution) |
 | `ops::deconvolve` | [Calibration, unmixing and deconvolution](calibration-restoration.qmd#deconvolve) |
 | `ops::destripe` | [Specialised imaging and tracing](specialised.qmd#destripe) |
+| `ops::destriping` | [Specialised imaging and tracing](specialised.qmd#destriping) |
 | `ops::detect` | [Components, watershed and region cleanup](segmentation.qmd#detect) |
 | `ops::dic` | [Specialised imaging and tracing](specialised.qmd#dic) |
 | `ops::diffuse` | [Filters, derivatives and feature images](filtering.qmd#diffuse) |
@@ -97,6 +98,7 @@ eigensystems and support-weighted tensors are exported by `structure_tensor`.
 | `ops::features` | [Filters, derivatives and feature images](filtering.qmd#features) |
 | `ops::fft` | [Resampling, warps and sampling](geometry.qmd#fft) |
 | `ops::fill` | [Morphology, topology and distance](morphology.qmd#fill) |
+| `ops::halo` | [Specialised imaging and tracing](specialised.qmd#halo) |
 | `ops::intensity_statistics` | [Intensity, background and thresholds](intensity.qmd#intensity_statistics) |
 | `ops::interest` | [Spots, templates and fitted objects](detection.qmd#interest) |
 | `ops::interior` | [Spots, templates and fitted objects](detection.qmd#interior) |

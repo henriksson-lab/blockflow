@@ -639,8 +639,11 @@ impl CacheStats {
     /// `Tier::Encoded` is worth it for a given stage, and it is measured rather
     /// than assumed.
     pub fn encoded_ratio(&self) -> Option<f64> {
-        (self.encoded_bytes_stored > 0)
-            .then(|| self.decoded_bytes_seen as f64 / self.encoded_bytes_stored as f64)
+        if self.encoded_bytes_stored > 0 {
+            Some(self.decoded_bytes_seen as f64 / self.encoded_bytes_stored as f64)
+        } else {
+            None
+        }
     }
 }
 

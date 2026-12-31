@@ -17,7 +17,7 @@
 //! Judging a planner change on the evidence of whichever machine happened to be
 //! under it is overfitting, and it is not visible from inside.
 //!
-//! A [`Scenario`](crate::scenario::Scenario) is therefore a **machine that need not exist**: a snapshot of
+//! A [`Scenario`] is therefore a **machine that need not exist**: a snapshot of
 //! coefficients, the machine the simulator models, and what the planner is
 //! allowed to spend. `costs/` holds one per plausible shape of machine, and
 //! they are files in the repository rather than figures embedded in tests.
@@ -37,7 +37,7 @@
 //!
 //! What a snapshot has no term for is held beside it and named: the chunk
 //! geometry, the two `Rates` fields no coefficient covers, and the whole of
-//! [`Machine`](crate::simulate::Machine) — worker count, cache bytes, IO channels, contention — which are
+//! [`Machine`] — worker count, cache bytes, IO channels, contention — which are
 //! properties of a machine that no *cost* coefficient can express.
 //!
 //! # Deriving one scenario from another

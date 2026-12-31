@@ -12,7 +12,22 @@ fn fixture(root: &Path) -> (std::path::PathBuf, DatasetSpec) {
         (z * 300 + y * 7 + x) as f64 + 0.125
     });
     ZarrEnvironment::create(&source, &Voxels::from(image), [1, 4, 5]).unwrap();
-    fs::write(source.join("zarr.json"),serde_json::to_vec(&serde_json::json!({"zarr_format":3,"node_type":"group","attributes":{"ome":{"multiscales":[{"axes":[{"name":"z"},{"name":"y"},{"name":"x"}],"datasets":[{"path":"level0"}]}]}}})).unwrap()).unwrap();
+    let metadata = serde_json::json!({
+        "zarr_format": 3,
+        "node_type": "group",
+        "attributes": {"ome": {"multiscales": [{
+            "axes": [{"name": "z"}, {"name": "y"}, {"name": "x"}],
+            "datasets": [{
+                "path": "level0",
+                "coordinateTransformations": [{"type": "scale", "scale": [1.0, 1.0, 1.0]}]
+            }]
+        }]}}
+    });
+    fs::write(
+        source.join("zarr.json"),
+        serde_json::to_vec(&metadata).unwrap(),
+    )
+    .unwrap();
     let patch = |z| Patch {
         source: source.clone(),
         source_revision: "demo-v1".into(),

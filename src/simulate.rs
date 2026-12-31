@@ -754,7 +754,11 @@ impl Outcome {
     ///
     /// `None` for a run of no length, where the ratio is not a number.
     pub fn phase_overlap(self) -> Option<f64> {
-        (self.makespan_ns > 0).then(|| self.phase_span_ns as f64 / self.makespan_ns as f64)
+        if self.makespan_ns > 0 {
+            Some(self.phase_span_ns as f64 / self.makespan_ns as f64)
+        } else {
+            None
+        }
     }
 
     /// Worker-seconds of idleness as a fraction of the whole run. A scheduler
@@ -985,83 +989,6 @@ fn short_circuits(index: [usize; 3], fraction: f64) -> bool {
         ^ index[1].wrapping_mul(19_349_663)
         ^ index[2].wrapping_mul(83_492_791)) as u64;
     (mixed % 10_000) < (fraction * 10_000.0) as u64
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::decomposition::PhaseDecomposition;
-    use crate::dtype::Dtype;
-    use crate::geometry::BlockGrid;
-    use crate::reach::Reach;
-
-    #[test]
-    fn machine_topology_normalizes_zero_workers_and_nodes() {
-        let machine = Machine {
-            nodes: 0,
-            workers: 0,
-            cache_shared: true,
-            ..Machine::default()
-        };
-
-        let topology = MachineTopology::new(&machine);
-
-        assert_eq!(topology.nodes, 1);
-        assert_eq!(topology.workers, 1);
-        assert_eq!(topology.node_of(0), 0);
-        assert_eq!(topology.pool_of(0), 0);
-        assert_eq!(topology.pools(), 1);
-        assert_eq!(topology.workers_per_node(), 1);
-        assert_eq!(topology.cache_pools_per_node(), 1);
-    }
-
-    #[test]
-    fn measured_per_phase_derives_short_circuit_fraction_from_the_log() {
-        let volume = [8, 4, 4];
-        let grid = BlockGrid::along(volume, &[0], 4).unwrap();
-        let decomposition = Decomposition {
-            volume,
-            dtype: Dtype::F64,
-            phases: vec![
-                PhaseDecomposition::derive(
-                    vec![0],
-                    vec!["a".to_string()],
-                    Reach::from([0, 0, 0]),
-                    Reach::from([0, 0, 0]),
-                    grid.clone(),
-                ),
-                PhaseDecomposition::derive(
-                    vec![1],
-                    vec!["b".to_string()],
-                    Reach::from([0, 0, 0]),
-                    Reach::from([0, 0, 0]),
-                    grid,
-                ),
-            ],
-            chain_reach: [0, 0, 0],
-        };
-        let log = ExecutionLog::new();
-        for phase in 0..2 {
-            for x in 0..2 {
-                log.push(Event::TaskAdmitted {
-                    phase,
-                    index: [x, 0, 0],
-                });
-            }
-        }
-        log.push(Event::BlockShortCircuited {
-            phase: 1,
-            index: [0, 0, 0],
-            from: 0.0,
-            to: 0.0,
-            slots: vec![1],
-            names: vec!["b".to_string()],
-        });
-
-        let measured = MeasuredPerPhase::from_log(&decomposition, &log);
-        assert_eq!(measured.constant_fraction, vec![0.0, 0.5]);
-        assert_eq!(measured.as_per_phase().constant_fraction, &[0.0, 0.5]);
-    }
 }
 
 /// What a [`Scheduler`] may look at when it chooses.
@@ -3289,4 +3216,81 @@ pub fn simulate(
     outcome.phase_span_ns = phases.phase_span_ns();
 
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decomposition::PhaseDecomposition;
+    use crate::dtype::Dtype;
+    use crate::geometry::BlockGrid;
+    use crate::reach::Reach;
+
+    #[test]
+    fn machine_topology_normalizes_zero_workers_and_nodes() {
+        let machine = Machine {
+            nodes: 0,
+            workers: 0,
+            cache_shared: true,
+            ..Machine::default()
+        };
+
+        let topology = MachineTopology::new(&machine);
+
+        assert_eq!(topology.nodes, 1);
+        assert_eq!(topology.workers, 1);
+        assert_eq!(topology.node_of(0), 0);
+        assert_eq!(topology.pool_of(0), 0);
+        assert_eq!(topology.pools(), 1);
+        assert_eq!(topology.workers_per_node(), 1);
+        assert_eq!(topology.cache_pools_per_node(), 1);
+    }
+
+    #[test]
+    fn measured_per_phase_derives_short_circuit_fraction_from_the_log() {
+        let volume = [8, 4, 4];
+        let grid = BlockGrid::along(volume, &[0], 4).unwrap();
+        let decomposition = Decomposition {
+            volume,
+            dtype: Dtype::F64,
+            phases: vec![
+                PhaseDecomposition::derive(
+                    vec![0],
+                    vec!["a".to_string()],
+                    Reach::from([0, 0, 0]),
+                    Reach::from([0, 0, 0]),
+                    grid.clone(),
+                ),
+                PhaseDecomposition::derive(
+                    vec![1],
+                    vec!["b".to_string()],
+                    Reach::from([0, 0, 0]),
+                    Reach::from([0, 0, 0]),
+                    grid,
+                ),
+            ],
+            chain_reach: [0, 0, 0],
+        };
+        let log = ExecutionLog::new();
+        for phase in 0..2 {
+            for x in 0..2 {
+                log.push(Event::TaskAdmitted {
+                    phase,
+                    index: [x, 0, 0],
+                });
+            }
+        }
+        log.push(Event::BlockShortCircuited {
+            phase: 1,
+            index: [0, 0, 0],
+            from: 0.0,
+            to: 0.0,
+            slots: vec![1],
+            names: vec!["b".to_string()],
+        });
+
+        let measured = MeasuredPerPhase::from_log(&decomposition, &log);
+        assert_eq!(measured.constant_fraction, vec![0.0, 0.5]);
+        assert_eq!(measured.as_per_phase().constant_fraction, &[0.0, 0.5]);
+    }
 }
