@@ -150,10 +150,13 @@ dependencies = [
 name = "blockflow"
 version = "0.1.0"
 dependencies = [
+ "blockflow-cluster",
+ "blockflow-image-dataset",
  "blockflow-label-edit",
  "blockflow-progress",
  "flate2",
  "fs2",
+ "libc",
  "ndarray",
  "ngff-object-table",
  "rayon",
@@ -164,6 +167,23 @@ dependencies = [
  "serde_json",
  "sha2",
  "zarrs",
+]
+
+[[package]]
+name = "blockflow-cluster"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "blockflow-image-dataset"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
