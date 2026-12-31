@@ -21,7 +21,8 @@ pub struct Bspline {
 
 impl Bspline {
     pub fn from_json(doc: &Value) -> Result<Self> {
-        let field: BSplineDisplacementV1 = serde::Deserialize::deserialize(doc).map_err(|e| Error(format!("field: {e}")))?;
+        let field: BSplineDisplacementV1 =
+            serde::Deserialize::deserialize(doc).map_err(|e| Error(format!("field: {e}")))?;
         field.validate().map_err(|e| Error(format!("field: {e}")))?;
         let axes = field.field_axes().map_err(Error)?;
         Ok(Self { field, axes })
@@ -46,7 +47,10 @@ fn nums(v: &Value, what: &str) -> Result<Vec<f64>> {
     v.as_array()
         .ok_or(Error(format!("field: {what} is not an array")))?
         .iter()
-        .map(|x| x.as_f64().ok_or(Error(format!("field: {what}: not a number"))))
+        .map(|x| {
+            x.as_f64()
+                .ok_or(Error(format!("field: {what}: not a number")))
+        })
         .collect()
 }
 
@@ -71,7 +75,9 @@ fn aff(m: &[[f64; 4]; 3], x: [f64; 3]) -> [f64; 3] {
 
 pub fn mat34(v: &Value) -> Result<[[f64; 4]; 3]> {
     let mut m = [[0f64; 4]; 3];
-    let rows = v.as_array().ok_or(Error("expected a 3 x 4 matrix".into()))?;
+    let rows = v
+        .as_array()
+        .ok_or(Error("expected a 3 x 4 matrix".into()))?;
     if rows.len() != 3 {
         return err("expected a 3 x 4 matrix");
     }
@@ -88,8 +94,16 @@ pub fn mat34(v: &Value) -> Result<[[f64; 4]; 3]> {
 impl PieceField {
     /// The manifest entry `field` of a piece; the document is read from `dir/<file>` (once per piece).
     pub fn load(entry: &Value, dir: &std::path::Path) -> Result<PieceField> {
-        let file = entry["file"].as_str().ok_or(Error("field: no file".into()))?.to_string();
-        if entry.get("frame").and_then(Value::as_str).unwrap_or("layer_physical_um") != "layer_physical_um" {
+        let file = entry["file"]
+            .as_str()
+            .ok_or(Error("field: no file".into()))?
+            .to_string();
+        if entry
+            .get("frame")
+            .and_then(Value::as_str)
+            .unwrap_or("layer_physical_um")
+            != "layer_physical_um"
+        {
             return err("field: frame is not layer_physical_um");
         }
         let doc = crate::zarr::read_json(&dir.join(&file))?;
@@ -97,7 +111,10 @@ impl PieceField {
             ka: mat34(&entry["out_um_to_layer_um"])?,
             kb: mat34(&entry["layer_um_to_q_mm"])?,
             d: Bspline::from_json(&doc)?,
-            mirrored: entry.get("mirrored").and_then(Value::as_bool).unwrap_or(false),
+            mirrored: entry
+                .get("mirrored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             file,
         })
     }
@@ -132,9 +149,15 @@ mod tests {
                          "shape": [3, 4], "ctrl_um": c});
         let b = Bspline::from_json(&doc).unwrap();
         let d = b.displacement([1875.0, 2500.0, 123.0]);
-        assert!((d[0] - 37.45185).abs() < 1e-4 && (d[1] + 11.57023).abs() < 1e-4 && d[2] == 0.0, "{d:?}");
+        assert!(
+            (d[0] - 37.45185).abs() < 1e-4 && (d[1] + 11.57023).abs() < 1e-4 && d[2] == 0.0,
+            "{d:?}"
+        );
         let k = b.displacement([2000.0, 2400.0, 0.0]);
-        assert!((k[0] - 44.444444).abs() < 1e-5 && (k[1] + 6.666667).abs() < 1e-5, "{k:?}");
+        assert!(
+            (k[0] - 44.444444).abs() < 1e-5 && (k[1] + 6.666667).abs() < 1e-5,
+            "{k:?}"
+        );
         // two spacings outside the grid: zero
         assert_eq!(b.displacement([1000.0 - 1000.0, 2000.0, 0.0]), [0.0; 3]);
     }
@@ -149,7 +172,11 @@ mod tests {
             for k in 0..2 {
                 let mut ys = vec![];
                 for i in 0..2 {
-                    ys.push((0..3).map(|j| vals[((c * 2 + k) * 2 + i) * 3 + j]).collect::<Vec<_>>());
+                    ys.push(
+                        (0..3)
+                            .map(|j| vals[((c * 2 + k) * 2 + i) * 3 + j])
+                            .collect::<Vec<_>>(),
+                    );
                 }
                 zs.push(ys);
             }
@@ -183,9 +210,17 @@ mod tests {
         let mut a = base.clone();
         a["ctrl_um"] = json!(nested);
         let mut b = base;
-        b["ctrl_um"] = json!({"encoding": "f64le_shuffle_zlib_base64", "shape": [3, 2, 2, 3], "data": s});
-        let (fa, fb) = (Bspline::from_json(&a).unwrap(), Bspline::from_json(&b).unwrap());
-        for p in [[50.0, 70.0, 100.0], [-30.0, 200.0, 400.0], [130.0, 11.0, -100.0]] {
+        b["ctrl_um"] =
+            json!({"encoding": "f64le_shuffle_zlib_base64", "shape": [3, 2, 2, 3], "data": s});
+        let (fa, fb) = (
+            Bspline::from_json(&a).unwrap(),
+            Bspline::from_json(&b).unwrap(),
+        );
+        for p in [
+            [50.0, 70.0, 100.0],
+            [-30.0, 200.0, 400.0],
+            [130.0, 11.0, -100.0],
+        ] {
             assert_eq!(fa.displacement(p), fb.displacement(p));
         }
         assert_ne!(fa.displacement([50.0, 70.0, 100.0]), [0.0; 3]);

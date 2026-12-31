@@ -417,7 +417,16 @@ impl<'a> Renderer<'a> {
         if self.cfg.source_channel || self.cfg.labels {
             attrs["source_index"] = self.source_index();
         }
-        let fields: Vec<Value> = self.man.pieces.iter().filter_map(|p| p.field.as_ref().map(|f| json!({"id": p.id, "file": f.file, "mirrored": f.mirrored}))).collect();
+        let fields: Vec<Value> = self
+            .man
+            .pieces
+            .iter()
+            .filter_map(|p| {
+                p.field
+                    .as_ref()
+                    .map(|f| json!({"id": p.id, "file": f.file, "mirrored": f.mirrored}))
+            })
+            .collect();
         if !fields.is_empty() {
             // recorded only when the manifest has fields (field-free outputs keep their attrs)
             attrs["assembly_render"]["fields"] = json!({"pieces": fields,

@@ -11,13 +11,24 @@ pub fn bspline_derivative_weights(t: f64) -> (i64, [f64; 4]) {
     let f2 = f * f;
     (
         base as i64 - 1,
-        [-(1.0 - f) * (1.0 - f) / 2.0, 1.5 * f2 - 2.0 * f, -1.5 * f2 + f + 0.5, f2 / 2.0],
+        [
+            -(1.0 - f) * (1.0 - f) / 2.0,
+            1.5 * f2 - 2.0 * f,
+            -1.5 * f2 + f + 0.5,
+            f2 / 2.0,
+        ],
     )
 }
 
 /// `J[c][d] = dD_c / dp_d` of one grid at `p` (field axes; per micrometre). Rows and columns past
 /// `dims` are zero.
-fn evaluate_grid_jacobian(dims: usize, origin: &[f64], spacing: &[f64], ctrl: &ControlGrid, p: [f64; 3]) -> [[f64; 3]; 3] {
+fn evaluate_grid_jacobian(
+    dims: usize,
+    origin: &[f64],
+    spacing: &[f64],
+    ctrl: &ControlGrid,
+    p: [f64; 3],
+) -> [[f64; 3]; 3] {
     let counts = ctrl.counts();
     let t = |d: usize| (p[d] - origin[d]) / spacing[d];
     let (j0, wx) = bspline_weights(t(0));
@@ -49,7 +60,11 @@ fn evaluate_grid_jacobian(dims: usize, origin: &[f64], spacing: &[f64], ctrl: &C
                 let g = [
                     wk[c_k] * wy[a] * dwx[b] / spacing[0],
                     wk[c_k] * dwy[a] * wx[b] / spacing[1],
-                    if dims == 3 { dwk[c_k] * wy[a] * wx[b] / spacing[2] } else { 0.0 },
+                    if dims == 3 {
+                        dwk[c_k] * wy[a] * wx[b] / spacing[2]
+                    } else {
+                        0.0
+                    },
                 ];
                 for (c, row) in out.iter_mut().enumerate().take(dims) {
                     let v = ctrl.get(c, k as usize, i as usize, j as usize);
@@ -67,9 +82,16 @@ impl BSplineDisplacementV1 {
     /// `J[c][d] = dD_c / dp_d` at a point given along the field axes (base grid plus every level).
     pub fn jacobian3(&self, p: [f64; 3]) -> [[f64; 3]; 3] {
         let dims = self.dims();
-        let mut out = evaluate_grid_jacobian(dims, &self.origin_um, &self.spacing_um, &self.ctrl_um, p);
+        let mut out =
+            evaluate_grid_jacobian(dims, &self.origin_um, &self.spacing_um, &self.ctrl_um, p);
         for level in &self.levels {
-            let j = evaluate_grid_jacobian(dims, &level.origin_um, &level.spacing_um, &level.ctrl_um, p);
+            let j = evaluate_grid_jacobian(
+                dims,
+                &level.origin_um,
+                &level.spacing_um,
+                &level.ctrl_um,
+                p,
+            );
             for c in 0..3 {
                 for d in 0..3 {
                     out[c][d] += j[c][d];
@@ -92,8 +114,11 @@ impl BSplineDisplacementV1 {
             return self.det_in_plane(p);
         }
         let j = self.jacobian3(p);
-        let m: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| j[r][c] + if r == c { 1.0 } else { 0.0 }));
-        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        let m: [[f64; 3]; 3] = std::array::from_fn(|r| {
+            std::array::from_fn(|c| j[r][c] + if r == c { 1.0 } else { 0.0 })
+        });
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
             + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
     }
 }
@@ -101,12 +126,17 @@ impl BSplineDisplacementV1 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{BSplineLevel, BSPLINE_BASIS_UNIFORM_CUBIC, BSPLINE_DISPLACEMENT_V1, BSPLINE_FRAME_LAYER_PHYSICAL_UM};
+    use crate::{
+        BSplineLevel, BSPLINE_BASIS_UNIFORM_CUBIC, BSPLINE_DISPLACEMENT_V1,
+        BSPLINE_FRAME_LAYER_PHYSICAL_UM,
+    };
 
     fn field3() -> BSplineDisplacementV1 {
         let mut seed = 7u64;
         let mut rnd = move || {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             ((seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
         };
         let mut ctrl = ControlGrid::zeros(3, [6, 5, 4]);
@@ -143,7 +173,12 @@ mod tests {
     fn jacobian_matches_central_differences() {
         let f = field3();
         let h = 1e-3;
-        for p in [[123.0, 456.0, 200.0], [10.0, 300.0, 333.3], [655.5, 701.0, 50.0], [-150.0, 40.0, 900.0]] {
+        for p in [
+            [123.0, 456.0, 200.0],
+            [10.0, 300.0, 333.3],
+            [655.5, 701.0, 50.0],
+            [-150.0, 40.0, 900.0],
+        ] {
             let j = f.jacobian3(p);
             for d in 0..3 {
                 let mut a = p;
@@ -153,7 +188,11 @@ mod tests {
                 let (da, db) = (f.displacement3(a), f.displacement3(b));
                 for c in 0..3 {
                     let fd = (da[c] - db[c]) / (2.0 * h);
-                    assert!((fd - j[c][d]).abs() < 1e-6, "c {c} d {d}: {fd} vs {}", j[c][d]);
+                    assert!(
+                        (fd - j[c][d]).abs() < 1e-6,
+                        "c {c} d {d}: {fd} vs {}",
+                        j[c][d]
+                    );
                 }
             }
         }

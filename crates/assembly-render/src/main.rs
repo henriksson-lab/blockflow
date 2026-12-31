@@ -67,13 +67,27 @@ fn probe(man_path: &Path, pts_path: &Path) -> Result<()> {
     let pts = read_json(pts_path)?;
     let mut out = serde_json::Map::new();
     let mut worst = 0f64;
-    for (id, e) in pts["pieces"].as_object().ok_or(Error("probe: no pieces".into()))? {
-        let pc = man.pieces.iter().find(|p| &p.id == id).ok_or(Error(format!("probe: piece {id} not in the manifest")))?;
+    for (id, e) in pts["pieces"]
+        .as_object()
+        .ok_or(Error("probe: no pieces".into()))?
+    {
+        let pc = man
+            .pieces
+            .iter()
+            .find(|p| &p.id == id)
+            .ok_or(Error(format!("probe: piece {id} not in the manifest")))?;
         let xs = e["x_um"].as_array().ok_or(Error("probe: x_um".into()))?;
-        let want = e["source_um"].as_array().ok_or(Error("probe: source_um".into()))?;
+        let want = e["source_um"]
+            .as_array()
+            .ok_or(Error("probe: source_um".into()))?;
         let mut m = 0f64;
         for (x, w) in xs.iter().zip(want) {
-            let x: Vec<f64> = x.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+            let x: Vec<f64> = x
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect();
             let p = pc.p(pc.q(x[0], x[1], x[2]));
             for a in 0..3 {
                 let s = pc.anchor_um[a] + 1000.0 * p[a];
@@ -81,9 +95,15 @@ fn probe(man_path: &Path, pts_path: &Path) -> Result<()> {
             }
         }
         worst = worst.max(m);
-        out.insert(id.clone(), json!({"n": xs.len(), "max_abs_um": m, "field": pc.field.is_some()}));
+        out.insert(
+            id.clone(),
+            json!({"n": xs.len(), "max_abs_um": m, "field": pc.field.is_some()}),
+        );
     }
-    println!("{}", serde_json::to_string_pretty(&json!({"max_abs_um": worst, "pieces": out}))?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"max_abs_um": worst, "pieces": out}))?
+    );
     Ok(())
 }
 
