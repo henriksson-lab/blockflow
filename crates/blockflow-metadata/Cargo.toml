@@ -1,0 +1,15 @@
+[package]
+name = "blockflow-metadata"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Storage-independent image metadata and assembly render documents"
+
+[features]
+schema = ["dep:schemars"]
+assembly = ["dep:serde_json"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+schemars = { version = "1", optional = true }
+serde_json = { version = "1", optional = true }

@@ -31,6 +31,9 @@ pub fn read_npy_f32(path: &Path) -> Result<(Vec<f32>, Vec<usize>)> {
     if b.len() < 10 || &b[..6] != b"\x93NUMPY" {
         return err(format!("{}: not an npy file", path.display()));
     }
+    if b[6] != 1 && b.len() < 12 {
+        return err("truncated npy header");
+    }
     let (hlen, hstart) = if b[6] == 1 {
         (u16::from_le_bytes([b[8], b[9]]) as usize, 10)
     } else {
@@ -39,6 +42,9 @@ pub fn read_npy_f32(path: &Path) -> Result<(Vec<f32>, Vec<usize>)> {
             12,
         )
     };
+    if hlen > b.len() - hstart || (b.len() - hstart - hlen) % 4 != 0 {
+        return err("invalid npy length");
+    }
     let h = String::from_utf8_lossy(&b[hstart..hstart + hlen]).to_string();
     if !h.contains("'descr': '<f4'") || h.contains("'fortran_order': True") {
         return err(format!(
@@ -54,13 +60,17 @@ pub fn read_npy_f32(path: &Path) -> Result<(Vec<f32>, Vec<usize>)> {
     let shape: Vec<usize> = s
         .split(',')
         .filter(|x| !x.trim().is_empty())
-        .map(|x| x.trim().parse().unwrap())
-        .collect();
+        .map(|x| {
+            x.trim()
+                .parse()
+                .map_err(|_| Error("invalid npy shape".into()))
+        })
+        .collect::<Result<_>>()?;
     let data: Vec<f32> = b[hstart + hlen..]
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
         .collect();
-    if data.len() != shape.iter().product::<usize>() {
+    if Some(data.len()) != shape.iter().try_fold(1usize, |n, &x| n.checked_mul(x)) {
         return err(format!("{}: size mismatch", path.display()));
     }
     Ok((data, shape))
@@ -135,103 +145,69 @@ pub struct Manifest {
     pub sha256: String,
 }
 
-fn f3(v: &Value) -> Result<[f64; 3]> {
-    let a = v
-        .as_array()
-        .ok_or(Error(format!("expected 3-vector, got {v}")))?;
-    if a.len() != 3 {
-        return err("expected 3-vector");
-    }
-    Ok([
-        a[0].as_f64().unwrap(),
-        a[1].as_f64().unwrap(),
-        a[2].as_f64().unwrap(),
-    ])
-}
-fn f2(v: &Value) -> [f64; 2] {
-    [v[0].as_f64().unwrap(), v[1].as_f64().unwrap()]
-}
-
 impl Manifest {
     pub fn load(path: &Path) -> Result<Self> {
         let json = read_json(path)?;
-        if json["schema"] != "assembly_render_manifest_v1" {
-            return err("manifest schema is not assembly_render_manifest_v1");
-        }
+        let doc = blockflow_metadata::assembly::Manifest::parse(&json).map_err(Error)?;
         let dir = path.parent().unwrap_or(Path::new("."));
-        let cv = &json["canvas"];
-        let origin_um = f3(&cv["origin_um_xyz"])?;
-        let extent_um = f3(&cv["extent_um_xyz"])?;
-        let channels = json["channels"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| c["label"].as_str().unwrap().to_string())
-            .collect();
+        let origin_um = doc.canvas.origin_um_xyz;
+        let extent_um = doc.canvas.extent_um_xyz;
+        let channels = doc.channels.into_iter().map(|c| c.label).collect();
         use rayon::prelude::*;
-        let pieces: Vec<Piece> = json["pieces"]
-            .as_array()
-            .unwrap()
-            .par_iter()
+        let pieces = doc
+            .pieces
+            .into_par_iter()
             .map(|p| -> Result<Piece> {
-                let src = &p["source"];
-                let spath = PathBuf::from(src["path"].as_str().unwrap());
-                let mut levels = vec![];
-                let mut arrays = vec![];
-                for l in src["levels"].as_array().unwrap() {
-                    let sh = l["shape_tczyx"].as_array().unwrap();
-                    let s = f3(&l["scale_zyx_um"])?;
-                    let t = f3(&l["translation_zyx_um"])?;
-                    let lv = SourceLevel {
-                        path: l["path"].as_str().unwrap().to_string(),
-                        shape_xyz: [
-                            sh[4].as_u64().unwrap() as usize,
-                            sh[3].as_u64().unwrap() as usize,
-                            sh[2].as_u64().unwrap() as usize,
-                        ],
-                        channels: sh[1].as_u64().unwrap() as usize,
-                        scale_um: [s[2], s[1], s[0]],
-                        trans_um: [t[2], t[1], t[0]],
-                    };
-                    arrays.push(ZArray::open(spath.join(&lv.path))?);
-                    levels.push(lv);
+                let spath = PathBuf::from(p.source.path);
+                let mut arrays = Vec::new();
+                let mut levels = Vec::new();
+                for level in p.source.levels {
+                    let [_, channels, z, y, x] = level.shape_tczyx;
+                    let [sz, sy, sx] = level.scale_zyx_um;
+                    let [tz, ty, tx] = level.translation_zyx_um;
+                    arrays.push(ZArray::open(spath.join(&level.path))?);
+                    levels.push(SourceLevel {
+                        path: level.path,
+                        shape_xyz: [x, y, z],
+                        channels,
+                        scale_um: [sx, sy, sz],
+                        trans_um: [tx, ty, tz],
+                    });
                 }
-                let fl = &p["flatten"]["off"];
-                let (data, shape) = read_npy_f32(&dir.join(fl["file"].as_str().unwrap()))?;
+                let fl = p.flatten.off;
+                let (data, shape) = read_npy_f32(&dir.join(&fl.file))?;
+                let shape: [usize; 3] = shape
+                    .try_into()
+                    .map_err(|_| Error(format!("{}: expected 3-D offset grid", fl.file)))?;
+                if shape.contains(&0) || fl.shape_zyx.is_some_and(|s| s != shape) {
+                    return err(format!("{}: invalid offset grid shape", fl.file));
+                }
                 let off = Grid3 {
                     data,
-                    shape: [shape[0], shape[1], shape[2]],
-                    origin: f3(&fl["origin_mm_xyz"])?,
-                    spacing: f3(&fl["spacing_mm_xyz"])?,
+                    shape,
+                    origin: fl.origin_mm_xyz,
+                    spacing: fl.spacing_mm_xyz,
                 };
-                let mj = p["out_um_to_q_mm"].as_array().unwrap();
-                let mut m = [[0f64; 4]; 3];
-                for r in 0..3 {
-                    for c in 0..4 {
-                        m[r][c] = mj[r][c].as_f64().unwrap();
-                    }
-                }
-                let clip = &p["clip_um"];
-                let field = match p.get("field") {
-                    Some(f) if f.is_object() => Some(crate::field::PieceField::load(f, dir)?),
-                    _ => None,
-                };
+                let field = p
+                    .field
+                    .map(|field| crate::field::PieceField::open(field, dir))
+                    .transpose()?;
                 Ok(Piece {
-                    id: p["id"].as_str().unwrap().to_string(),
-                    label: p["label"].as_u64().unwrap() as u16,
-                    disk: p["disk"].as_i64().unwrap_or(0),
+                    id: p.id,
+                    label: p.label,
+                    disk: p.disk,
                     source_path: spath,
                     levels,
                     arrays,
-                    anchor_um: f3(&src["anchor_um_xyz"])?,
-                    m,
+                    anchor_um: p.source.anchor_um_xyz,
+                    m: p.out_um_to_q_mm,
                     off,
                     field,
-                    z_base_um: p["gate"]["z_base_um"].as_f64().unwrap(),
-                    thickness_um: p["gate"]["thickness_um"].as_f64().unwrap(),
-                    clip: [f2(&clip["x"]), f2(&clip["y"]), f2(&clip["z"])],
-                    src_lo: f3(&p["source_box_mm_xyz"]["lo"])?,
-                    src_hi: f3(&p["source_box_mm_xyz"]["hi"])?,
+                    z_base_um: p.gate.z_base_um,
+                    thickness_um: p.gate.thickness_um,
+                    clip: [p.clip_um.x, p.clip_um.y, p.clip_um.z],
+                    src_lo: p.source_box_mm_xyz.lo,
+                    src_hi: p.source_box_mm_xyz.hi,
                 })
             })
             .collect::<Result<_>>()?;
@@ -316,5 +292,19 @@ impl Piece {
             b[a] = [i0, i1];
         }
         Some(b)
+    }
+}
+
+#[cfg(test)]
+mod malformed {
+    use super::*;
+    #[test]
+    fn rejects_bad_document_before_opening_sources() {
+        let path =
+            std::env::temp_dir().join(format!("assembly-malformed-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"schema":"assembly_render_manifest_v1","canvas":{"origin_um_xyz":[0,0,0],"extent_um_xyz":[1,2,3]},"channels":[{"label":1}],"pieces":[]}"#).unwrap();
+        let result = Manifest::load(&path);
+        std::fs::remove_file(path).unwrap();
+        assert!(matches!(result,Err(Error(e)) if e.contains("assembly manifest")));
     }
 }

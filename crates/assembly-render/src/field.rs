@@ -94,28 +94,22 @@ pub fn mat34(v: &Value) -> Result<[[f64; 4]; 3]> {
 impl PieceField {
     /// The manifest entry `field` of a piece; the document is read from `dir/<file>` (once per piece).
     pub fn load(entry: &Value, dir: &std::path::Path) -> Result<PieceField> {
-        let file = entry["file"]
-            .as_str()
-            .ok_or(Error("field: no file".into()))?
-            .to_string();
-        if entry
-            .get("frame")
-            .and_then(Value::as_str)
-            .unwrap_or("layer_physical_um")
-            != "layer_physical_um"
-        {
-            return err("field: frame is not layer_physical_um");
-        }
-        let doc = crate::zarr::read_json(&dir.join(&file))?;
-        Ok(PieceField {
-            ka: mat34(&entry["out_um_to_layer_um"])?,
-            kb: mat34(&entry["layer_um_to_q_mm"])?,
+        let field: blockflow_metadata::assembly::Field =
+            serde::Deserialize::deserialize(entry).map_err(|e| Error(e.to_string()))?;
+        field.validate().map_err(Error)?;
+        Self::open(field, dir)
+    }
+    pub(crate) fn open(
+        field: blockflow_metadata::assembly::Field,
+        dir: &std::path::Path,
+    ) -> Result<Self> {
+        let doc = crate::zarr::read_json(&dir.join(&field.file))?;
+        Ok(Self {
+            ka: field.out_um_to_layer_um,
+            kb: field.layer_um_to_q_mm,
             d: Bspline::from_json(&doc)?,
-            mirrored: entry
-                .get("mirrored")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            file,
+            mirrored: field.mirrored,
+            file: field.file,
         })
     }
 

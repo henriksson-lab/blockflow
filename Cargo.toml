@@ -5,6 +5,7 @@ members = [
     ".",
     "crates/blockflow-progress",
     "crates/blockflow-bspline",
+    "crates/blockflow-metadata",
     "crates/blockflow-cluster",
     "crates/blockflow-image-dataset",
     "crates/drifting-distillation",
@@ -76,6 +77,7 @@ schemars = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 fs2 = "0.4"
 blockflow-progress = { path = "crates/blockflow-progress" }
+blockflow-metadata = { path = "crates/blockflow-metadata" }
 # Transport, client, bind policy and rendezvous; also the opaque-task coordinator
 # other programs use. std + serde_json only.
 blockflow-cluster = { path = "crates/blockflow-cluster" }
