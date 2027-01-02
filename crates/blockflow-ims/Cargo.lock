@@ -104,6 +104,7 @@ dependencies = [
  "blockflow-cluster",
  "blockflow-image-dataset",
  "blockflow-label-edit",
+ "blockflow-metadata",
  "blockflow-progress",
  "flate2",
  "fs2",
@@ -151,6 +152,13 @@ dependencies = [
 [[package]]
 name = "blockflow-label-edit"
 version = "0.1.0"
+
+[[package]]
+name = "blockflow-metadata"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "blockflow-progress"
@@ -610,7 +618,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 [[package]]
 name = "hdf5-pure-rust"
 version = "0.3.12"
-source = "git+https://github.com/henriksson-lab/hdf5-pure-rs.git?rev=38ab6ad898d052274270c3f4a9fed6a986675a90#38ab6ad898d052274270c3f4a9fed6a986675a90"
+source = "git+https://github.com/henriksson-lab/hdf5-pure-rs.git?rev=8a2798c5da39fe2157cbafe40393af1dbaa5f38d#8a2798c5da39fe2157cbafe40393af1dbaa5f38d"
 dependencies = [
  "bitflags",
  "crc32fast",

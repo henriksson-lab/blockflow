@@ -28,7 +28,7 @@ zarr = ["blockflow/zarr"]
 [dependencies]
 blockflow = { path = "../.." }
 # BSD-3-Clause, pure Rust: no libhdf5.
-hdf5-pure-rust = { git = "https://github.com/henriksson-lab/hdf5-pure-rs.git", rev = "38ab6ad898d052274270c3f4a9fed6a986675a90", default-features = false }
+hdf5-pure-rust = { git = "https://github.com/henriksson-lab/hdf5-pure-rs.git", rev = "8a2798c5da39fe2157cbafe40393af1dbaa5f38d", default-features = false }
 ndarray = "0.17"
 rayon = "1"
 serde_json = "1"
