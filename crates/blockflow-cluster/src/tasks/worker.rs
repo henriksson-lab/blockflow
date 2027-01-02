@@ -49,6 +49,10 @@ pub struct WorkerConfig {
     pub idle_exit: Option<Duration>,
     /// Give up when the coordinator has been unreachable this long.
     pub unreachable_exit: Duration,
+    /// Optional run-specific file held for the lifetime of a coordinator.
+    /// On a failed connection, its removal means the session has ended.
+    /// Only use for private, single-use files. Never use a reusable rendezvous.
+    pub session_file: Option<std::path::PathBuf>,
     /// The coordinator's job token (`TaskServer::token`). Filled from the
     /// rendezvous record or `BLOCKFLOW_CLUSTER_TOKEN`.
     pub token: Option<String>,
@@ -64,10 +68,18 @@ impl WorkerConfig {
             max_tasks: None,
             idle_exit: None,
             unreachable_exit: Duration::from_secs(60),
+            session_file: None,
             token: std::env::var(crate::local::TOKEN_ENV)
                 .ok()
                 .filter(|t| !t.is_empty()),
         }
+    }
+
+    fn session_ended(&self) -> bool {
+        // An IO error (e.g. unavailable mount) is not evidence of shutdown.
+        self.session_file
+            .as_ref()
+            .is_some_and(|path| matches!(path.try_exists(), Ok(false)))
     }
 
     /// Resolve the coordinator through a rendezvous spec (`file:PATH`, ...).
@@ -130,7 +142,7 @@ where
         resources: config.resources.clone(),
     };
     let mut client = config.client();
-    let lease = join(&mut client, &info, config.unreachable_exit)?;
+    let lease = join(&mut client, &info, &config)?;
     client.set_timeout(reply_timeout(lease, client.timeout()));
     let (task_tx, task_rx) = channel::<TaskEnvelope>();
     let (out_tx, out_rx) = channel::<Outcome>();
@@ -184,7 +196,7 @@ where
 /// Join, resending while nobody answers (a join is idempotent: a repeat under
 /// the same id only hands back what this worker held, which is nothing yet).
 /// A refusal (wrong protocol, wrong token) is final.
-fn join(client: &mut Client, info: &WorkerInfo, give_up: Duration) -> Result<Option<Duration>> {
+fn join(client: &mut Client, info: &WorkerInfo, config: &WorkerConfig) -> Result<Option<Duration>> {
     let started = Instant::now();
     let reply = loop {
         match client.post(
@@ -192,7 +204,11 @@ fn join(client: &mut Client, info: &WorkerInfo, give_up: Duration) -> Result<Opt
             &json!({"protocol": TASK_PROTOCOL_VERSION, "worker": info}),
         ) {
             Ok(reply) => break reply,
-            Err(err) if client.last_status().is_none() && started.elapsed() < give_up => {
+            Err(err)
+                if client.last_status().is_none()
+                    && started.elapsed() < config.unreachable_exit
+                    && !config.session_ended() =>
+            {
                 let _ = err;
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -322,6 +338,9 @@ fn communicate(
                 drop(task_tx);
                 return Err(err);
             }
+            Err(_) if client.last_status().is_none() && config.session_ended() => {
+                return Ok("finished".into());
+            }
             Err(err) => {
                 let since = *unreachable_since.get_or_insert(now);
                 if now.duration_since(since) >= config.unreachable_exit {
@@ -357,7 +376,7 @@ fn communicate(
             "finished" => finished = true,
             "rejoin" => {
                 held.clear();
-                lease = join(&mut client, &info, config.unreachable_exit)?;
+                lease = join(&mut client, &info, &config)?;
                 client.set_timeout(reply_timeout(lease, Duration::from_secs(30)));
             }
             _ => {

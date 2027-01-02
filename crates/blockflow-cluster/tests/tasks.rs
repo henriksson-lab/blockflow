@@ -1050,3 +1050,28 @@ fn worker_activity_tracks_current_membership_and_accepted_reports() {
     server.worker_lost("w", "test");
     assert!(server.worker_activity().is_empty());
 }
+
+#[test]
+fn disconnected_worker_retries_until_its_private_session_is_removed() {
+    let server = server(Some(1_000));
+    let file = std::env::temp_dir().join(format!(
+        "bf-session-{}-{}",
+        std::process::id(),
+        server.addr().port()
+    ));
+    std::fs::File::create_new(&file).unwrap();
+    let mut config = WorkerConfig::new(server.addr());
+    config.token = Some(server.token().to_string());
+    config.session_file = Some(file.clone());
+    config.unreachable_exit = Duration::from_secs(6);
+    let worker = std::thread::spawn(move || run_worker(config, |_| unreachable!()).unwrap());
+    assert!(matches!(
+        server.next_event(Duration::from_secs(5)),
+        Some(TaskEvent::WorkerJoined(_))
+    ));
+    server.shutdown();
+    std::thread::sleep(Duration::from_millis(450));
+    assert!(!worker.is_finished());
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(worker.join().unwrap().reason, "finished");
+}
