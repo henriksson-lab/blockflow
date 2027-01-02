@@ -298,7 +298,21 @@ struct Lease {
     deadline: Option<Instant>,
 }
 
+/// Activity for one currently registered worker since its most recent join.
+/// Leases include prefetched tasks. Only accepted reports affect the counters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorkerActivity {
+    pub info: WorkerInfo,
+    pub last_contact: Duration,
+    pub leased: usize,
+    pub completed: u64,
+    pub failed_attempts: u64,
+}
+
 struct WorkerRec {
+    last_contact: Instant,
+    completed: u64,
+    failed_attempts: u64,
     info: WorkerInfo,
     last_locality: Option<String>,
 }
@@ -418,6 +432,9 @@ impl State {
         self.done.insert(id.to_string());
         self.stats.done += 1;
         self.stats.cost_done += task.cost_estimate;
+        if let Some(rec) = self.workers.get_mut(worker) {
+            rec.completed += 1;
+        }
         self.emit(TaskEvent::Completed {
             id: id.to_string(),
             worker: worker.to_string(),
@@ -437,6 +454,9 @@ impl State {
         }
         let lease = self.leased.remove(id).expect("checked above");
         let final_ = self.out_of_attempts(id);
+        if let Some(rec) = self.workers.get_mut(worker) {
+            rec.failed_attempts += 1;
+        }
         if final_ {
             self.done.insert(id.to_string());
             self.stats.failed += 1;
@@ -556,6 +576,9 @@ impl State {
         self.workers.insert(
             info.id.clone(),
             WorkerRec {
+                last_contact: Instant::now(),
+                completed: 0,
+                failed_attempts: 0,
                 info: info.clone(),
                 last_locality: None,
             },
@@ -578,6 +601,9 @@ impl State {
             .get("seq")
             .and_then(Value::as_u64)
             .ok_or("a pull without \"seq\" (task protocol 2)")?;
+        if let Some(rec) = self.workers.get_mut(&worker) {
+            rec.last_contact = Instant::now();
+        }
         if let Some((last, reply)) = self.replies.get(&worker) {
             if seq == *last {
                 // The same pull again: its reply was lost. Same answer, and
@@ -880,6 +906,30 @@ impl TaskServer {
 
     pub fn stats(&self) -> TaskStats {
         self.lock().snapshot()
+    }
+
+    /// One consistent snapshot without changing task order or lease expiry.
+    pub fn worker_activity(&self) -> Vec<WorkerActivity> {
+        let state = self.lock();
+        let now = Instant::now();
+        let mut held = HashMap::new();
+        for lease in state.leased.values() {
+            *held.entry(lease.worker.as_str()).or_insert(0) += 1;
+        }
+        let mut activity: Vec<_> = state
+            .workers
+            .values()
+            .map(|w| WorkerActivity {
+                info: w.info.clone(),
+                last_contact: now.duration_since(w.last_contact),
+                leased: held.get(w.info.id.as_str()).copied().unwrap_or(0),
+                completed: w.completed,
+                failed_attempts: w.failed_attempts,
+            })
+            .collect();
+        drop(state);
+        activity.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+        activity
     }
 
     /// The workers currently joined.

@@ -1018,3 +1018,35 @@ fn an_unauthenticated_request_is_refused_before_its_body_is_read() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(server.stats().unauthorized, 1);
 }
+
+#[test]
+fn worker_activity_tracks_current_membership_and_accepted_reports() {
+    let server = server(Some(5000));
+    let mut c = client(&server);
+    join(&mut c, "w");
+    for id in ["a", "b"] {
+        server.submit(TaskEnvelope::new(id, json!(null)));
+    }
+    c.post(path::PULL, &json!({"worker":"w","seq":1,"want":2}))
+        .unwrap();
+    assert_eq!(server.worker_activity()[0].leased, 2);
+    let response = json!({"worker":"w","seq":2,"want":0,
+        "completed":[{"id":"a","attempt":1,"result":true}],
+        "failed":[{"id":"b","attempt":1,"error":"test"}]});
+    for _ in 0..2 {
+        c.post(path::PULL, &response).unwrap();
+    }
+    let table = server.worker_activity();
+    assert_eq!(
+        (
+            table[0].leased,
+            table[0].completed,
+            table[0].failed_attempts
+        ),
+        (0, 1, 1)
+    );
+    join(&mut c, "w");
+    assert_eq!(server.worker_activity()[0].completed, 0);
+    server.worker_lost("w", "test");
+    assert!(server.worker_activity().is_empty());
+}
