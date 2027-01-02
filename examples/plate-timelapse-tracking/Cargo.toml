@@ -17,7 +17,7 @@ cellpose-cuda = ["cellpose", "blockflow/cellpose-cuda"]
 
 [dependencies]
 blockflow = { path = "../..", features = ["zarr", "model-segment"] }
-cellpose = { git = "https://github.com/henriksson-lab/cellpose-rs.git", rev = "4e428d0d20da2b6ac7f12b59d8f3263d2e9c362f", optional = true }
+cellpose = { git = "https://github.com/henriksson-lab/cellpose-rs.git", rev = "05e3deb110a357a06125fc548e4eb34f90939593", optional = true }
 clap = { version = "4.5", features = ["derive"] }
 ndarray = "0.17"
 ngff-object-table = { path = "../../crates/ngff-object-table" }

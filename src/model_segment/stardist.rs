@@ -123,26 +123,16 @@ impl StardistBackend {
         let config = predictor.config.clone();
 
         #[cfg(feature = "stardist-candle-cuda")]
-        let (network, device) = {
-            let device = CandleDevice::new_cuda(0)
-                .map_err(|error| Error::backend(format!("stardist cuda: {error:?}")))?;
-            let keras = stardist_rs::weights::load_keras_hdf5_weights(weights)
-                .map_err(|error| Error::backend(format!("stardist weights: {error:?}")))?;
-            let network = Network::init(config.clone(), &device)
-                .load_keras_weights(&keras, &device)
-                .map_err(|error| Error::backend(format!("stardist weights: {error:?}")))?;
-            (network, device)
-        };
-
+        let device = CandleDevice::new_cuda(0)
+            .map_err(|error| Error::backend(format!("stardist cuda: {error:?}")))?;
         #[cfg(not(feature = "stardist-candle-cuda"))]
-        let network = {
-            let device = network_device();
-            let keras = stardist_rs::weights::load_keras_hdf5_weights(weights)
-                .map_err(|error| Error::backend(format!("stardist weights: {error:?}")))?;
-            Network::init(config.clone(), &device)
-                .load_keras_weights(&keras, &device)
-                .map_err(|error| Error::backend(format!("stardist weights: {error:?}")))?
-        };
+        let device = network_device();
+        let keras = stardist_rs::weights::load_keras_hdf5_weights(weights)
+            .map_err(|error| Error::backend(format!("stardist weights: {error:?}")))?;
+        let network = Network::init(config.clone(), &device)
+            .map_err(|error| Error::backend(format!("stardist model: {error:?}")))?
+            .load_keras_weights(&keras, &device)
+            .map_err(|error| Error::backend(format!("stardist weights: {error:?}")))?;
 
         Ok(Self {
             inner: Mutex::new(Inner {
@@ -299,6 +289,7 @@ impl Stardist3dBackend {
         let keras = stardist_rs::weights::load_keras_hdf5_weights(weights)
             .map_err(|error| Error::backend(format!("stardist 3d weights: {error:?}")))?;
         let network = Network3d::init(config.clone(), &device)
+            .map_err(|error| Error::backend(format!("stardist 3d model: {error:?}")))?
             .load_keras_weights(&keras, &device)
             .map_err(|error| Error::backend(format!("stardist 3d weights: {error:?}")))?;
         Ok(Self {

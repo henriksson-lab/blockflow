@@ -9,4 +9,4 @@ description = "Anisotropy-aware 3D center detector for dense volumetric microsco
 burn = { version = "=0.23.0-pre.4", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
-yolov11 = { git = "https://github.com/henriksson-lab/YOLOv11-rs.git", rev = "94934041f3bddf535ba099bfb899cc81b8bd6f04" }
+yolov11 = { git = "https://github.com/henriksson-lab/YOLOv11-rs.git", rev = "2e306990d4d598a8ad3a3bf260d542df7dc5aa1f" }
