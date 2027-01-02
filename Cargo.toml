@@ -270,7 +270,7 @@ csv = { version = "1", optional = true }
 image = { version = "0.25", optional = true }
 ndarray16 = { package = "ndarray", version = "0.16", optional = true }
 cellpose = { git = "https://github.com/henriksson-lab/cellpose-rs.git", rev = "05e3deb110a357a06125fc548e4eb34f90939593", optional = true }
-stardist-rs = { git = "https://github.com/henriksson-lab/stardist-rs.git", rev = "a8a6ee7441c93c6ae6739a649839ef61944ab99f", optional = true }
+stardist-rs = { git = "https://github.com/henriksson-lab/stardist-rs.git", rev = "03b1ee65f0aaadaa067d0e8cadc11f8970b1ed9d", optional = true }
 # SAM and the StarDist patches share one exact Candle source identity. Optional
 # dependencies are still resolved on non-SAM builds: never use sibling paths here.
 sam2-rs = { git = "https://github.com/henriksson-lab/sam2-rs.git", rev = "9ec5f99fb3629d6221a1af34a9c1362433df6ac1", optional = true }
