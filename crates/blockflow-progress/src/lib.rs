@@ -7,7 +7,7 @@
 //! without making jobman depend on Blockflow's image-processing dependencies.
 
 mod work;
-pub use work::{WorkSnapshot, WorkWriter};
+pub use work::{WorkSnapshot, WorkWriter, WorkerSnapshot};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};

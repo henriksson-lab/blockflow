@@ -7,6 +7,20 @@ use std::io;
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+/// A single registered worker at sampling time. CPU capacity describes the
+/// worker's view of the host and must not be summed across colocated workers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkerSnapshot {
+    pub id: String,
+    pub host: String,
+    pub cpus: Option<u64>,
+    pub leased: u64,
+    pub completed: u64,
+    pub failed_attempts: u64,
+    pub since_contact_ms: u64,
+}
+
 /// One stage's current counters. A changing queue is not an estimate of total work.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -22,6 +36,8 @@ pub struct WorkSnapshot {
     pub cached: u64,
     pub reissued: u64,
     pub workers_live: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub workers: Vec<WorkerSnapshot>,
 }
 
 fn unix_ms() -> u64 {
