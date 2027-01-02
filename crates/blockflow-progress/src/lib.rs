@@ -6,6 +6,9 @@
 //! the durable-write cadence.  That makes it usable by a small jobman reader
 //! without making jobman depend on Blockflow's image-processing dependencies.
 
+mod work;
+pub use work::{WorkSnapshot, WorkWriter};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -103,6 +106,8 @@ pub struct EventLine {
 /// A summary emitted periodically even when no detailed events arrive.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Heartbeat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkSnapshot>,
     pub t_unix_ms: u64,
     pub elapsed_ms: u64,
     pub seq: u64,
@@ -217,6 +222,10 @@ impl Record {
 
     /// Encode this record without its trailing JSONL newline.
     pub fn json(&self) -> Result<Vec<u8>, Error> {
+        Ok(serde_json::to_vec(&self.value()?)?)
+    }
+
+    fn value(&self) -> Result<Value, serde_json::Error> {
         let mut value = match self {
             Self::Header(value) => serde_json::to_value(value)?,
             Self::Event(value) => serde_json::to_value(value)?,
@@ -232,7 +241,7 @@ impl Record {
         if let Some(object) = value.as_object_mut() {
             object.insert("type".into(), Value::String(kind.into()));
         }
-        Ok(serde_json::to_vec(&value)?)
+        Ok(value)
     }
 }
 
@@ -349,6 +358,10 @@ impl StreamWriter {
         )?;
         self.truncated = true;
         Ok(false)
+    }
+
+    pub fn write_record(&mut self, record: &Record) -> io::Result<()> {
+        self.write(&record.value()?, matches!(record, Record::Trailer(_)))
     }
 
     /// Write an envelope record. Terminal records pass `force_sync = true`.
@@ -512,7 +525,8 @@ pub struct PhaseProgress {
 pub struct RunProgress {
     pub header: Header,
     pub phases: Vec<PhaseProgress>,
-    pub percent: f64,
+    pub percent: Option<f64>,
+    pub work: Option<WorkSnapshot>,
     pub elapsed_ms: u64,
     pub eta_ms: Option<u64>,
     pub outcome: Option<Outcome>,
@@ -523,6 +537,7 @@ pub struct RunProgress {
 /// Incrementally reconstruct [`RunProgress`] from an append-only stream.
 #[derive(Debug, Default)]
 pub struct Fold {
+    work: Option<WorkSnapshot>,
     header: Option<Header>,
     admitted: Vec<u64>,
     done: Vec<u64>,
@@ -534,15 +549,21 @@ pub struct Fold {
 }
 
 impl Fold {
+    pub fn work(&self) -> Option<&WorkSnapshot> {
+        self.work.as_ref()
+    }
+
     pub fn feed(&mut self, record: &Record) {
         match record {
             Record::Header(header) => {
+                *self = Self::default();
                 self.admitted = vec![0; header.phases.len()];
                 self.done = vec![0; header.phases.len()];
                 self.tiles = vec![BTreeMap::new(); header.phases.len()];
                 self.header = Some(header.clone());
             }
             Record::Heartbeat(heartbeat) => {
+                self.work.clone_from(&heartbeat.work);
                 self.elapsed_ms = heartbeat.elapsed_ms;
                 self.admitted.clone_from(&heartbeat.admitted);
                 self.done.clone_from(&heartbeat.done);
@@ -637,13 +658,12 @@ impl Fold {
                 }
             })
             .collect();
-        let percent = ratio(completed, total);
-        let eta_ms = if percent > 0.0 && percent < 1.0 {
-            Some((self.elapsed_ms as f64 * (1.0 - percent) / percent) as u64)
-        } else {
-            None
-        };
+        let percent = (!header.phases.is_empty()).then(|| ratio(completed, total));
+        let eta_ms = percent
+            .filter(|p| *p > 0.0 && *p < 1.0)
+            .map(|p| (self.elapsed_ms as f64 * (1.0 - p) / p) as u64);
         Some(RunProgress {
+            work: self.work.clone(),
             header,
             phases,
             percent,
@@ -784,6 +804,8 @@ mod tests {
             fold.feed(&record);
         }
         let progress = fold.progress().unwrap();
+        assert_eq!(progress.percent, Some(0.0));
+        assert_eq!(progress.work, None);
         assert_eq!(progress.phases[0].tiles[0].ops, ["median"]);
     }
 }
